@@ -1,0 +1,1146 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using FastShare.Windows.Background;
+using FastShare.Windows.Networking;
+using Microsoft.Win32;
+using QRCoder;
+
+namespace FastShare.Windows;
+
+public sealed record DeviceRow(NearbyPeer Peer, string Title, string Subtitle, Brush SubtitleBrush)
+{
+    /// <summary>What screen readers say for the tile, instead of the raw record.</summary>
+    public override string ToString() => $"{Title}, {Subtitle}";
+
+    private static readonly Geometry Phone = Freeze(Geometry.Parse("M9.5,2.5 H14.5 A2.5,2.5 0 0 1 17,5 V19 A2.5,2.5 0 0 1 14.5,21.5 H9.5 A2.5,2.5 0 0 1 7,19 V5 A2.5,2.5 0 0 1 9.5,2.5 Z M10.5,18.5 H13.5"));
+    private static readonly Geometry Computer = Freeze(Geometry.Parse("M5.8,5 H18.2 A1.8,1.8 0 0 1 20,6.8 V14.2 A1.8,1.8 0 0 1 18.2,16 H5.8 A1.8,1.8 0 0 1 4,14.2 V6.8 A1.8,1.8 0 0 1 5.8,5 Z M2,19.5 H22"));
+    private static Geometry Freeze(Geometry geometry) { geometry.Freeze(); return geometry; }
+
+    /// <summary>The device's outline on its tile: a phone, or a computer.</summary>
+    public Geometry Glyph => Peer.IsPhone ? Phone : Computer;
+
+    /// <summary>The photo a paired device chose for its circle, or null (then the outline shows).</summary>
+    public ImageSource? Photo { get; } = FastShare.Windows.Networking.DeviceProfile.PeerImage(Peer.CertificateFingerprint);
+    public Visibility PhotoVisibility => Photo is null ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility GlyphVisibility => Photo is null ? Visibility.Visible : Visibility.Collapsed;
+}
+
+public partial class MainWindow : Window
+{
+    private readonly List<string> _selectedFiles = [];
+    private readonly Dictionary<string, string> _folders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _fileIds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly DispatcherTimer _queryTimer = new() { Interval = TimeSpan.FromSeconds(15) };
+    private BackgroundHost? _host;
+    private IDisposable? _busy;
+    private CancellationTokenSource? _transferStop;
+    private CancellationTokenSource? _turboSendStop;
+    private CancellationTokenSource? _turboReceiveStop;
+    private Stopwatch? _transferClock;
+    private long _transferBytesAtStart;
+    private DeviceRow? _waitingForFiles;
+    private string? _sendingTo;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        _host = (Application.Current as App)?.Host;
+        Closing += MainWindow_Closing;
+        Closed += MainWindow_Closed;
+        _queryTimer.Tick += async (_, _) => { if (_host is not null) await _host.QueryNearbyAsync(); };
+        Root.Background = Ui.Frost.SceneBrush();
+        Ui.Frost.Changed += OnWallpaperChanged;
+        Closed += (_, _) => Ui.Frost.Changed -= OnWallpaperChanged;
+        ShowWallpaperChoice();
+        Loaded += (_, _) =>
+        {
+            SaveFolderText.Text = BackgroundHost.Downloads;
+            History.Changed += OnHistoryChanged;
+            if (_host is not { } host) return;
+            host.ReceiveStarted += OnReceiveStarted;
+            host.Received += OnReceived;
+            _busy = PowerProfile.Busy();
+            VisibleAsText.Text = $"Visible as {host.Name}";
+            StartAtLoginCheck.IsChecked = host.Settings.StartAtLogin;
+            ExplorerMenuCheck.IsChecked = host.Settings.ShowInExplorerMenu;
+            BluetoothCheck.IsChecked = host.Settings.UseBluetooth;
+            (host.Settings.LinkMode switch { "direct" => SpeedDirect, "wifi" => SpeedWifi, _ => SpeedAuto }).IsChecked = true;
+            ShowSpeedDetail(host.Settings.LinkMode);
+            OnlyMineCheck.IsChecked = host.Settings.OnlyMyDevices;
+            _openWindowTimer.Tick += (_, _) => ShowOpenWindow();
+            ShowOpenWindow();
+            ShowSharedFolders();
+            ShowOwnProfile();
+            // A paired device's photo arrived or changed: draw the circles again.
+            FastShare.Windows.Networking.DeviceProfile.Changed += OnProfileChanged;
+            host.PeersChanged += OnDevicesChanged;
+            host.Trust.Changed += OnDevicesChanged;
+            host.ProgressChanged += OnProgress;
+            host.StatusChanged += OnStatus;
+            host.SetWindowOpen(true);
+            _queryTimer.Start();
+            RefreshDevices();
+            // Show the real state straight away, not the "Ready" placeholder.
+            OnStatus("");
+        };
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        ApplyGlass();
+    }
+
+    /// <summary>Real Windows 11 acrylic: the desktop blurs behind the window. Windows draws it, so it costs this app nothing.</summary>
+    private void ApplyGlass()
+    {
+        if (Environment.OSVersion.Version.Build < 22621) return;
+        var handle = new WindowInteropHelper(this).Handle;
+        var dark = 1;
+        DwmSetWindowAttribute(handle, DwmUseImmersiveDarkMode, ref dark, sizeof(int));
+        return; // The dusk scene is the window's background now (as on the phone), so no desktop acrylic.
+#pragma warning disable CS0162
+        var backdrop = DwmBackdropAcrylic;
+        if (DwmSetWindowAttribute(handle, DwmSystemBackdropType, ref backdrop, sizeof(int)) != 0) return;
+        var margins = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+        DwmExtendFrameIntoClientArea(handle, ref margins);
+        // A dark tint over the blur, so the window matches the design whether or not it has focus.
+        Background = new SolidColorBrush(Color.FromArgb(0x8C, 0x10, 0x12, 0x1A));
+        if (HwndSource.FromHwnd(handle)?.CompositionTarget is { } target) target.BackgroundColor = Colors.Transparent;
+#pragma warning restore CS0162
+    }
+
+    /// <summary>"Phone not showing?": opens Settings at the code section, so the phone can scan it.</summary>
+    private void UseCode_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsNav.IsChecked = true;
+        Dispatcher.BeginInvoke(() => CodeSection.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (SendPage is null || HistoryPage is null) return;
+        ShowPage();
+        FrameworkElement shown = SendNav.IsChecked == true ? (_view switch { SendView.Transfer => TransferView, SendView.Done => DoneView, _ => SendPage })
+            : HistoryNav.IsChecked == true ? HistoryPage : DevicesNav.IsChecked == true ? DevicesPage : SettingsPage;
+        GlideIn(shown);
+        // New pairings are only allowed under "Only my devices" while this screen is open.
+        if (_host is { } host)
+        {
+            host.Policy.PairingOpen = DevicesNav.IsChecked == true;
+            _ = host.QueryNearbyAsync();
+        }
+    }
+
+    /// <summary>A device that shows up rises into place, a little after the one before it, instead of popping in.</summary>
+    private void DeviceTile_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement tile || tile.Tag is not DeviceRow row) return;
+        var index = Math.Max(0, _rows.ToList().FindIndex(item => item.Peer.CertificateFingerprint == row.Peer.CertificateFingerprint));
+        var shift = tile.RenderTransform as TranslateTransform ?? new TranslateTransform();
+        tile.RenderTransform = shift;
+        var delay = TimeSpan.FromMilliseconds(Math.Min(index, 6) * 60);
+        var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+        tile.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240)) { BeginTime = delay });
+        shift.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(320)) { BeginTime = delay, EasingFunction = ease });
+    }
+
+    /// <summary>A short fade and rise, used for pages and panels as they appear.</summary>
+    private static void GlideIn(FrameworkElement element)
+    {
+        var shift = element.RenderTransform as TranslateTransform ?? new TranslateTransform();
+        element.RenderTransform = shift;
+        var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+        element.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)));
+        shift.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(12, 0, TimeSpan.FromMilliseconds(280)) { EasingFunction = ease });
+    }
+
+    private void Window_DragEnter(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop) || _transferStop is not null) return;
+        // The drop zone lights up and grows slightly, so it's obvious where the files will go.
+        DropZone.BorderBrush = (Brush)FindResource("Mint");
+        AnimateDropZone(1.02);
+    }
+
+    private void Window_DragLeave(object sender, DragEventArgs e) => ResetDropZone();
+
+    private void ResetDropZone()
+    {
+        DropZone.BorderBrush = (Brush)FindResource("GlassEdge");
+        AnimateDropZone(1.0);
+    }
+
+    private void AnimateDropZone(double scale)
+    {
+        var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+        foreach (var property in new[] { ScaleTransform.ScaleXProperty, ScaleTransform.ScaleYProperty })
+            DropScale.BeginAnimation(property, new System.Windows.Media.Animation.DoubleAnimation(scale, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+    }
+
+    // What each device tile says during a send: "Connecting…", "Sending 45%", "Sent".
+    private readonly Dictionary<string, string> _tileStatus = new(StringComparer.Ordinal);
+    private int _lastTilePercent = -1;
+
+    private void SetTileStatus(string fingerprint, string? status)
+    {
+        if (status is null) _tileStatus.Remove(fingerprint); else _tileStatus[fingerprint] = status;
+        RefreshDevices();
+    }
+
+    private readonly System.Collections.ObjectModel.ObservableCollection<DeviceRow> _rows = [];
+
+    /// <summary>Changes only the tiles that changed, so the rest don't flicker or lose a click mid-refresh.</summary>
+    private void SyncRows(IReadOnlyList<DeviceRow> rows)
+    {
+        if (PeerDevices.ItemsSource != _rows) PeerDevices.ItemsSource = _rows;
+        for (var i = _rows.Count - 1; i >= 0; i--)
+            if (rows.All(row => row.Peer.CertificateFingerprint != _rows[i].Peer.CertificateFingerprint)) _rows.RemoveAt(i);
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var existing = -1;
+            for (var j = 0; j < _rows.Count; j++)
+                if (_rows[j].Peer.CertificateFingerprint == rows[i].Peer.CertificateFingerprint) { existing = j; break; }
+            if (existing < 0) _rows.Insert(Math.Min(i, _rows.Count), rows[i]);
+            else
+            {
+                if (existing != i) _rows.Move(existing, Math.Min(i, _rows.Count - 1));
+                if (!Equals(_rows[i], rows[i])) _rows[i] = rows[i];
+            }
+        }
+    }
+
+    private void OnDevicesChanged() => Dispatcher.InvokeAsync(RefreshDevices);
+
+    private void RefreshDevices()
+    {
+        if (_host is not { } host) return;
+        var nearby = host.Peers;
+        var trusted = host.Trust.All;
+        var rows = new List<DeviceRow>();
+        var mint = (Brush)FindResource("Mint");
+        var muted = (Brush)FindResource("MutedOnScene");
+        foreach (var device in trusted)
+        {
+            var seen = nearby.FirstOrDefault(peer => peer.CertificateFingerprint == device.Fingerprint);
+            if (seen is not null) rows.Add(new DeviceRow(seen, device.Name, _tileStatus.GetValueOrDefault(device.Fingerprint, "My device"), mint));
+            else if (device.Address is not null)
+            {
+                // Not heard recently, usually because it's asleep. Connecting wakes it.
+                var remembered = new NearbyPeer(device.DeviceId, device.Name, device.Address, device.Port, device.DeviceId, device.Fingerprint);
+                rows.Add(new DeviceRow(remembered, device.Name, _tileStatus.GetValueOrDefault(device.Fingerprint, "My device"), _tileStatus.ContainsKey(device.Fingerprint) ? mint : muted));
+            }
+        }
+        foreach (var peer in nearby.Where(peer => !host.Trust.IsTrusted(peer.CertificateFingerprint)))
+            rows.Add(new DeviceRow(peer, peer.DisplayName, _tileStatus.GetValueOrDefault(peer.CertificateFingerprint, "Nearby"), _tileStatus.ContainsKey(peer.CertificateFingerprint) ? mint : muted));
+        foreach (var device in trusted.Where(device => device.Address is null && device.LinkSecret is not null &&
+                                                       nearby.All(peer => peer.CertificateFingerprint != device.Fingerprint)))
+        {
+            // Never seen on a network: reachable over Bluetooth only.
+            var viaBluetooth = new NearbyPeer(device.DeviceId, device.Name, "0.0.0.0", device.Port, device.DeviceId, device.Fingerprint);
+            rows.Add(new DeviceRow(viaBluetooth, device.Name, "My device", muted));
+        }
+        SyncRows(rows);
+        DiscoveryStatus.Text = rows.Count == 0
+            ? "Open FastShare on your phone, on the same Wi-Fi as this PC."
+            : _selectedFiles.Count == 0 ? "Choose files, or choose a device first." : "Choose a device to send to.";
+        TrustedList.ItemsSource = trusted;
+        NoDevicesText.Visibility = trusted.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        PairableList.ItemsSource = nearby.Where(peer => !host.Trust.IsTrusted(peer.CertificateFingerprint)).ToArray();
+    }
+
+    private void OnStatus(string status) => Dispatcher.InvokeAsync(() =>
+    {
+        if (_host is null) return;
+        var reachable = _host.IsReachable;
+        ReadyText.Text = reachable ? "Ready" : "Waiting for Wi-Fi";
+        ReadyDot.Stroke = reachable ? (Brush)FindResource("Mint") : (Brush)FindResource("Muted");
+        if (status.StartsWith("Transfer stopped:", StringComparison.Ordinal) && _transferStop is null && _view == SendView.Transfer)
+        {
+            TransferStatus.Text = "The transfer stopped. Ask them to send again.";
+            CancelButton.IsEnabled = false;
+            LiquidStop.IsEnabled = false;
+            _ = Task.Delay(TimeSpan.FromSeconds(3)).ContinueWith(_ => Dispatcher.InvokeAsync(() => { if (_view == SendView.Transfer && _transferStop is null) SetView(SendView.Choose); }));
+        }
+    });
+
+    private void OnProgress(TransferProgress progress) => Dispatcher.InvokeAsync(() => UpdateProgress(progress));
+
+    private void ChooseFiles_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Choose files to send",
+            Multiselect = true,
+            CheckFileExists = true,
+            CheckPathExists = true,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        SetSelection(dialog.FileNames);
+    }
+
+    /// <summary>Sends whatever text or link is on the clipboard, as a small text file the other device recognizes.</summary>
+    private void SendClipboard_Click(object sender, RoutedEventArgs e)
+    {
+        string? text = null;
+        try { if (Clipboard.ContainsText()) text = Clipboard.GetText(); }
+        catch (System.Runtime.InteropServices.COMException) { }
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            SelectedFilesSummary.Text = "Copy some text or a link first, then press Send clipboard.";
+            return;
+        }
+        try
+        {
+            SetSelection([FastShare.Windows.Storage.TextShare.CreateFile(text, Path.Combine(Path.GetTempPath(), "FastShare"))]);
+        }
+        catch (ArgumentException error)
+        {
+            SelectedFilesSummary.Text = error.Message;
+        }
+    }
+
+    private void ChooseFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = "Choose folders to send", Multiselect = true };
+        if (dialog.ShowDialog(this) != true) return;
+        SetSelection(dialog.FolderNames);
+    }
+
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) && _transferStop is null ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    /// <summary>Drop files or whole folders anywhere on the window.</summary>
+    private void Window_Drop(object sender, DragEventArgs e)
+    {
+        ResetDropZone();
+        if (_transferStop is not null || e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
+        SendNav.IsChecked = true;
+        SetSelection(paths);
+    }
+
+    /// <summary>
+    /// Files are picked, so a send is coming: your paired phones nearby start setting up the direct link
+    /// now, so the files start at full speed when one is tapped instead of waiting for the link.
+    /// </summary>
+    private void WarmLinks()
+    {
+        if (_host is not { } host || host.Settings.LinkMode == "wifi") return;
+        foreach (var peer in host.Peers.Where(peer => host.Trust.Get(peer.CertificateFingerprint) is not null))
+            _ = TurboCoordinator.RequestHoldAsync(peer, host.Identity, CancellationToken.None);
+    }
+
+    private void SetSelection(IEnumerable<string> paths)
+    {
+        var (files, folders) = LanTransferClient.ExpandSelection(paths);
+        if (files.Count == 0) return;
+        if (files.Count > 10_000)
+        {
+            SelectedFilesSummary.Text = "Choose up to 10,000 files at a time.";
+            return;
+        }
+        _selectedFiles.Clear();
+        _selectedFiles.AddRange(files);
+        WarmLinks();
+        _folders.Clear();
+        foreach (var pair in folders) _folders[pair.Key] = pair.Value;
+        foreach (var path in _selectedFiles)
+            if (!_fileIds.ContainsKey(path)) _fileIds[path] = Guid.NewGuid().ToString("N");
+        // New files go straight in, even from the "Sent" screen: no need to press Done first.
+        if (_view == SendView.Done) SetView(SendView.Choose);
+        ShowSelection();
+        if (_waitingForFiles is { } device)
+        {
+            _waitingForFiles = null;
+            _ = SendToAsync(device);
+        }
+    }
+
+    /// <summary>Shows the chosen files (or the empty drop zone when there are none).</summary>
+    private void ShowSelection()
+    {
+        if (_selectedFiles.Count == 0)
+        {
+            SelectedFilesSummary.Text = "Any type and any size";
+            QueueList.ItemsSource = null;
+            QueuePanel.Visibility = Visibility.Collapsed;
+            ClearSelectionButton.Visibility = Visibility.Collapsed;
+            UpdatePreview();
+            RefreshDevices();
+            return;
+        }
+        var total = _selectedFiles.Sum(path => new FileInfo(path).Length);
+        var folderCount = _folders.Values.Select(folder => folder.Split('/')[0]).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var count = _selectedFiles.Count;
+        SelectedFilesSummary.Text = folderCount > 0
+            ? $"{Plural(folderCount, "folder")}, {Plural(count, "file")} · {FormatBytes(total)}"
+            : $"{Plural(count, "file")} · {FormatBytes(total)}";
+        QueueList.ItemsSource = _selectedFiles.Take(50).Select(path =>
+        {
+            var info = new FileInfo(path);
+            return new FileRow(info.Name, FormatBytes(info.Length), path);
+        }).ToArray();
+        QueuePanel.Visibility = Visibility.Visible;
+        ClearSelectionButton.Visibility = Visibility.Visible;
+        UpdatePreview();
+        RefreshDevices();
+    }
+
+    /// <summary>Wrong files chosen: remove them all (not while they're being sent).</summary>
+    private void ClearSelection_Click(object sender, RoutedEventArgs e)
+    {
+        if (_transferStop is not null) return;
+        _selectedFiles.Clear();
+        _folders.Clear();
+        _waitingForFiles = null;
+        ShowSelection();
+    }
+
+    /// <summary>Removes one wrongly chosen file from the list.</summary>
+    private void RemoveFile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_transferStop is not null || (sender as FrameworkElement)?.Tag is not string path) return;
+        _selectedFiles.Remove(path);
+        _folders.Remove(path);
+        ShowSelection();
+    }
+
+    /// <summary>
+    /// The right column: the first chosen file's real preview while choosing; the list of files (with
+    /// Sent / 58% / Next, then Saved) during and after a transfer. Hidden on the other pages.
+    /// </summary>
+    private void UpdatePreview()
+    {
+        var send = SendNav.IsChecked == true;
+        var list = send && _view != SendView.Choose;
+        var preview = send && _view == SendView.Choose && _selectedFiles.Count > 0;
+        PreviewPanel.Visibility = list || preview ? Visibility.Visible : Visibility.Collapsed;
+        PreviewColumn.Width = list || preview ? new GridLength(322) : new GridLength(0);
+        PreviewContent.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
+        SideListContent.Visibility = list ? Visibility.Visible : Visibility.Collapsed;
+        if (!preview) return;
+        var path = _selectedFiles[0];
+        var info = new FileInfo(path);
+        PreviewName.Text = info.Name;
+        PreviewDetail.Text = FormatBytes(info.Length) + (_selectedFiles.Count > 1 ? $" · and {Plural(_selectedFiles.Count - 1, "more file")}" : "");
+        PreviewImage.Source = null;
+        PreviewKind.Text = "";
+        _ = Ui.Thumbnails.GetAsync(path, 640).ContinueWith(task => Dispatcher.InvokeAsync(() =>
+        {
+            if (_selectedFiles.Count == 0 || _selectedFiles[0] != path) return;
+            PreviewImage.Source = task.Result;
+            PreviewKind.Text = task.Result is null ? KindOf(info.Extension).Kind : "";
+        }), TaskScheduler.Default);
+    }
+
+    private async void Device_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: DeviceRow device } || _transferStop is not null) return;
+        if (_selectedFiles.Count == 0)
+        {
+            _waitingForFiles = device;
+            ChooseFiles_Click(sender, e);
+            _waitingForFiles = null;
+            return;
+        }
+        await SendToAsync(device);
+    }
+
+    private async Task SendToAsync(DeviceRow device)
+    {
+        if (_host is not { } host || _transferStop is not null) return;
+        _transferStop = new CancellationTokenSource();
+        SetTransferEnabled(false);
+        _transferClock = null;
+        _sendingTo = device.Peer.CertificateFingerprint;
+        _lastTilePercent = -1;
+        SetTileStatus(_sendingTo, "Connecting…");
+        var files = _selectedFiles.ToList();
+        var paired = host.Trust.Get(device.Peer.CertificateFingerprint) is not null;
+        BeginTransferView(device.Title, received: false,
+            files.Select(path => new FileRow(Path.GetFileName(path), FormatBytes(new FileInfo(path).Length), path)).ToList(),
+            directLink: paired && host.Settings.LinkMode != "wifi");
+        var clock = Stopwatch.StartNew();
+        var sent = false;
+        try
+        {
+            var result = await TurboCoordinator.SendToPhoneAsync(device.Peer, host.Name, files,
+                files.Select(path => _fileIds[path]).ToArray(), new Progress<TransferProgress>(UpdateProgress),
+                status => Dispatcher.InvokeAsync(() => { TransferStatus.Text = status; ShowRoute(status); }), _transferStop.Token, _folders, host.Identity,
+                host.Trust.Get(device.Peer.CertificateFingerprint), host.Settings.UseBluetooth, host.Settings.LinkMode);
+            var seconds = clock.Elapsed.TotalSeconds;
+            SetTileStatus(device.Peer.CertificateFingerprint, "Sent");
+            var sentTo = device.Peer.CertificateFingerprint;
+            _ = Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_ => Dispatcher.InvokeAsync(() => { if (_sendingTo is null) SetTileStatus(sentTo, null); }));
+            History.Add(new HistoryEntry(DateTime.Now, false, device.Title, files, result.TotalBytes, seconds));
+            ShowDone(false, device.Title, files, result.TotalBytes, seconds);
+            sent = true;
+        }
+        catch (OperationCanceledException)
+        {
+            SetView(SendView.Choose);
+            DiscoveryStatus.Text = "Sending cancelled. Your files are still chosen.";
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("Send failed", error);
+            SetView(SendView.Choose);
+            DiscoveryStatus.Text = $"The transfer stopped: {error.Message}";
+        }
+        finally
+        {
+            _transferStop?.Dispose();
+            _transferStop = null;
+            if (_sendingTo is { } fingerprint && _tileStatus.GetValueOrDefault(fingerprint) != "Sent") SetTileStatus(fingerprint, null);
+            _sendingTo = null;
+            SetTransferEnabled(true);
+            // Delivered: the result stays on screen, but the files are no longer chosen, so the next send starts fresh.
+            // (Cancelled or failed sends keep them, to try again.)
+            if (sent) ClearSelection_Click(this, new RoutedEventArgs());
+            // The window was closed during the transfer, which kept going. Finish closing now.
+            if (!IsVisible) Close();
+        }
+    }
+
+    private async void CancelButton_Click(object sender, RoutedEventArgs e)
+    {
+        CancelButton.IsEnabled = false;
+        LiquidStop.IsEnabled = false;
+        if (_transferStop is not null)
+        {
+            TransferStatus.Text = "Cancelling…";
+            await _transferStop.CancelAsync();
+            return;
+        }
+        // Nothing being sent: this stops files arriving from the phone.
+        _host?.CancelIncoming();
+        TransferStatus.Text = "Stopped. Incomplete files were removed.";
+        await Task.Delay(1500);
+        if (_view == SendView.Transfer && _transferStop is null) SetView(SendView.Choose);
+    }
+
+    private bool _pairing;
+
+    private async void Pair_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: NearbyPeer peer } button || _host is not { } host || _pairing) return;
+        _pairing = true;
+        button.IsEnabled = false;
+        PairStatus.Text = $"Connecting to {peer.DisplayName}…";
+        try
+        {
+            var paired = await Pairing.InitiateAsync(peer, host.Identity, host.Trust, host.Name, (request, token) => PromptWindow.AskAsync(
+                $"Pair with {request.PeerName}?", "Check that this code is the same on both devices. Once paired, files arrive without asking.",
+                request.Code, "Pair", "Cancel", token), CancellationToken.None);
+            PairStatus.Text = paired ? $"{peer.DisplayName} is now one of your devices." : "Pairing cancelled.";
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException
+            or System.Net.Sockets.SocketException or System.Security.Authentication.AuthenticationException
+            or ArgumentException or System.Text.Json.JsonException or UnauthorizedAccessException)
+        {
+            AppLog.Warn("Pairing failed", error);
+            PairStatus.Text = $"Couldn't pair with {peer.DisplayName}. Check that FastShare is open on it, then try again.";
+        }
+        finally
+        {
+            _pairing = false;
+            button.IsEnabled = true;
+        }
+    }
+
+    private async void Unpair_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: TrustedDevice device } || _host is not { } host) return;
+        var confirmed = await PromptWindow.AskAsync($"Remove {device.Name}?",
+            "It will need your approval to send files again, and it will forget this PC too if it can be reached right now.",
+            null, "Remove", "Keep", CancellationToken.None);
+        if (!confirmed) return;
+        try { await Pairing.UnpairAsync(device, host.Identity, host.Trust, CancellationToken.None); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            AppLog.Warn("Remove failed", error);
+            PairStatus.Text = $"Couldn't remove {device.Name}. Try again.";
+        }
+    }
+
+    /// <summary>The wallpaper changed: repaint the window background and the Settings text.</summary>
+    private void OnWallpaperChanged()
+    {
+        Root.Background = Ui.Frost.SceneBrush();
+        ShowWallpaperChoice();
+    }
+
+    private void ShowWallpaperChoice()
+    {
+        var custom = Ui.Frost.HasWallpaper;
+        WallpaperText.Text = custom ? "Your picture is behind the glass." : "The dusk scene is behind the glass. Choose any picture instead.";
+        WallpaperResetButton.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+        WallpaperChooseButton.Content = custom ? "Change picture" : "Choose picture";
+    }
+
+    private async void WallpaperChoose_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choose a wallpaper for FastShare",
+            Filter = "Pictures|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.heic|All files|*.*",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        WallpaperChooseButton.IsEnabled = false;
+        WallpaperText.Text = "Opening your picture…";
+        try
+        {
+            // Decoding a big photo takes a moment; it happens off the screen thread so the window never freezes.
+            if (!await Ui.Frost.SetWallpaperAsync(dialog.FileName))
+                WallpaperText.Text = "That picture couldn't be opened or saved. Try another.";
+        }
+        finally { WallpaperChooseButton.IsEnabled = true; }
+    }
+
+    private void WallpaperReset_Click(object sender, RoutedEventArgs e) => Ui.Frost.ClearWallpaper();
+
+    private void OnProfileChanged() => Dispatcher.InvokeAsync(() => { RefreshDevices(); ShowOwnProfile(); });
+
+    /// <summary>Shows this PC's name and photo in Settings.</summary>
+    private void ShowOwnProfile()
+    {
+        if (_host is not { } host) return;
+        DeviceNameBox.Text = host.Name;
+        DeviceNameResetButton.Visibility = string.IsNullOrWhiteSpace(host.Settings.DeviceName) ? Visibility.Collapsed : Visibility.Visible;
+        OwnInitial.Text = host.Name.Trim().Length > 0 ? host.Name.Trim()[..1].ToUpperInvariant() : "?";
+        var photo = FastShare.Windows.Networking.DeviceProfile.OwnImage();
+        OwnPhotoBrush.ImageSource = photo;
+        OwnPhoto.Visibility = photo is null ? Visibility.Collapsed : Visibility.Visible;
+        OwnPhotoRemoveButton.Visibility = photo is null ? Visibility.Collapsed : Visibility.Visible;
+        OwnPhotoChooseButton.Content = photo is null ? "Choose photo" : "Change photo";
+        VisibleAsText.Text = $"Visible as {host.Name}";
+        PhotoPublicCheck.IsChecked = host.Settings.PhotoPublic;
+        PhotoPublicText.Text = host.Settings.PhotoPublic
+            ? "On. Anyone on this Wi-Fi can see your photo."
+            : "Off. Only devices you've paired can see your photo.";
+    }
+
+    private void PhotoPublic_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host) return;
+        host.Settings.PhotoPublic = PhotoPublicCheck.IsChecked == true;
+        host.Settings.Save();
+        ShowOwnProfile();
+    }
+
+    private async void ChooseOwnPhoto_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host) return;
+        var dialog = new OpenFileDialog
+        {
+            Title = "Choose a photo for your device",
+            Filter = "Pictures|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.heic|All files|*.*",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        var picture = FastShare.Windows.Networking.DeviceProfile.LoadForCrop(dialog.FileName);
+        if (picture is null)
+        {
+            OwnProfileText.Text = "That picture couldn't be used. Try another.";
+            return;
+        }
+        // The circle editor: the person moves and zooms until the circle shows what they want others to see.
+        var editor = new PhotoCropWindow(picture) { Owner = this };
+        if (editor.ShowDialog() != true || editor.Result is not { } crop) return;
+        if (!FastShare.Windows.Networking.DeviceProfile.SetOwnFromCrop(editor.Source, crop.Left, crop.Top, crop.Side))
+        {
+            OwnProfileText.Text = "That picture couldn't be used. Try another.";
+            return;
+        }
+        OwnProfileText.Text = "How you appear on other devices.";
+        ShowOwnProfile();
+        await host.ApplyProfileAsync();
+    }
+
+    private async void RemoveOwnPhoto_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host) return;
+        FastShare.Windows.Networking.DeviceProfile.ClearOwn();
+        ShowOwnProfile();
+        await host.ApplyProfileAsync();
+    }
+
+    private async void SaveDeviceName_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host) return;
+        var name = new string(DeviceNameBox.Text.Where(character => !char.IsControl(character)).ToArray()).Trim();
+        host.Settings.DeviceName = name.Length == 0 || string.Equals(name, Environment.MachineName, StringComparison.Ordinal) ? null : name[..Math.Min(40, name.Length)];
+        host.Settings.Save();
+        ShowOwnProfile();
+        await host.ApplyProfileAsync();
+    }
+
+    private async void ResetDeviceName_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host) return;
+        host.Settings.DeviceName = null;
+        host.Settings.Save();
+        ShowOwnProfile();
+        await host.ApplyProfileAsync();
+    }
+
+    private sealed record SharedFolderRow(string Path, bool Writable);
+
+    /// <summary>The folders a paired phone may browse and pull from ("Pull from PC").</summary>
+    private void ShowSharedFolders()
+    {
+        if (_host is not { } host) return;
+        var folders = host.Settings.SharedFolders;
+        SharedFoldersList.ItemsSource = folders.Select(folder => new SharedFolderRow(folder,
+            !host.Settings.ReadOnlyFolders.Contains(folder, StringComparer.OrdinalIgnoreCase))).ToArray();
+        SharedFoldersText.Text = folders.Count == 0
+            ? "Nothing is shared. Add a folder and your paired phones can browse it and download files from it."
+            : "Paired phones can browse these folders, download from them and change files in them. Turn the switch off for a folder you only want to share.";
+    }
+
+    private void AddSharedFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host) return;
+        var dialog = new OpenFolderDialog { Title = "Choose a folder to share with your phone" };
+        if (dialog.ShowDialog(this) != true) return;
+        var folder = Path.GetFullPath(dialog.FolderName).TrimEnd(Path.DirectorySeparatorChar);
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd(Path.DirectorySeparatorChar);
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd(Path.DirectorySeparatorChar);
+        // A whole drive, the Windows folder or the whole user profile would share far more than anyone means to.
+        if (Path.GetPathRoot(folder)?.TrimEnd(Path.DirectorySeparatorChar) == folder ||
+            string.Equals(folder, profile, StringComparison.OrdinalIgnoreCase) ||
+            folder.StartsWith(windows, StringComparison.OrdinalIgnoreCase))
+        {
+            SharedFoldersText.Text = "Choose a specific folder, such as Documents or Videos, not a whole drive or your whole profile.";
+            return;
+        }
+        if (!host.Settings.SharedFolders.Contains(folder, StringComparer.OrdinalIgnoreCase))
+        {
+            host.Settings.SharedFolders.Add(folder);
+            host.Settings.Save();
+        }
+        ShowSharedFolders();
+    }
+
+    private void WritableFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host || sender is not System.Windows.Controls.CheckBox { Tag: string folder } box) return;
+        host.Settings.ReadOnlyFolders.RemoveAll(item => string.Equals(item, folder, StringComparison.OrdinalIgnoreCase));
+        if (box.IsChecked != true) host.Settings.ReadOnlyFolders.Add(folder);
+        host.Settings.Save();
+        ShowSharedFolders();
+    }
+
+    private void RemoveSharedFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host || (sender as FrameworkElement)?.Tag is not string folder) return;
+        host.Settings.SharedFolders.RemoveAll(item => string.Equals(item, folder, StringComparison.OrdinalIgnoreCase));
+        host.Settings.ReadOnlyFolders.RemoveAll(item => string.Equals(item, folder, StringComparison.OrdinalIgnoreCase));
+        host.Settings.Save();
+        ShowSharedFolders();
+    }
+
+    /// <summary>Choose where received files go. Takes effect for the next file, even on a link that's already up.</summary>
+    private void ChangeSaveFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host) return;
+        var dialog = new OpenFolderDialog { Title = "Save received files to", InitialDirectory = BackgroundHost.Downloads };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            host.SetSaveFolder(dialog.FolderName);
+            SaveFolderText.Text = BackgroundHost.Downloads;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            AppLog.Warn("Couldn't change the save folder", error);
+            SaveFolderText.Text = $"{BackgroundHost.Downloads} (couldn't change it: {error.Message})";
+        }
+    }
+
+    private void ExplorerMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host) return;
+        host.Settings.ShowInExplorerMenu = ExplorerMenuCheck.IsChecked == true;
+        try { host.Settings.Save(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AppLog.Warn("Couldn't save settings", error); }
+        ShellMenu.Apply(host.Settings.ShowInExplorerMenu);
+    }
+
+    /// <summary>Files chosen with "Send with FastShare" in Explorer: ready to send, pick a device.</summary>
+    public void SelectFromShell(string[] paths)
+    {
+        SendNav.IsChecked = true;
+        SetSelection(paths);
+    }
+
+    private void StartAtLogin_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host) return;
+        host.Settings.StartAtLogin = StartAtLoginCheck.IsChecked == true;
+        try
+        {
+            host.Settings.Save();
+            host.Settings.ApplyStartAtLogin();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            AppLog.Warn("Couldn't change start with Windows", error);
+        }
+    }
+
+    private void Speed_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host || sender is not RadioButton { Tag: string mode }) return;
+        host.Settings.LinkMode = mode;
+        try { host.Settings.Save(); } catch (IOException error) { AppLog.Warn("Couldn't save settings", error); }
+        ShowSpeedDetail(mode);
+    }
+
+    private void ShowSpeedDetail(string mode) => SpeedDetail.Text = mode switch
+    {
+        "direct" => "Always Wi-Fi Direct: straight to your phone, skipping the router, at up to about 75 MB/s. Both stay on your Wi-Fi.",
+        "wifi" => "Always through your router, at about 15 MB/s. Nothing extra is switched on.",
+        _ => "Wi-Fi Direct for big files, your router for small ones. Both stay on your Wi-Fi either way.",
+    };
+
+    private void Bluetooth_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host) return;
+        host.Settings.UseBluetooth = BluetoothCheck.IsChecked == true;
+        try { host.Settings.Save(); } catch (IOException error) { AppLog.Warn("Couldn't save settings", error); }
+        host.ApplyBluetooth();
+    }
+
+    private async void OnlyMine_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is null) return;
+        try { await _host.SetOnlyMyDevicesAsync(OnlyMineCheck.IsChecked == true); }
+        catch (IOException error) { AppLog.Warn("Couldn't save settings", error); }
+        ShowOpenWindow();
+    }
+
+    private readonly DispatcherTimer _openWindowTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+
+    /// <summary>"Receive from anyone for a while": shown only while "Only my devices" is on, with a countdown while it is open.</summary>
+    private void ShowOpenWindow()
+    {
+        var host = _host;
+        var only = host?.Policy.OnlyMyDevices == true;
+        OpenWindowRow.Visibility = only ? Visibility.Visible : Visibility.Collapsed;
+        var open = only && host!.Policy.Window.IsOpen;
+        OpenWindowButton.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
+        CloseWindowButton.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (open)
+        {
+            var left = host!.Policy.Window.Remaining;
+            OpenWindowStatus.Text = $"Open to anyone · closes in {(int)left.TotalMinutes}:{left.Seconds:00}";
+            OpenWindowStatus.Visibility = Visibility.Visible;
+        }
+        else OpenWindowStatus.Visibility = Visibility.Collapsed;
+        if (only && open && !_openWindowTimer.IsEnabled) _openWindowTimer.Start();
+        else if (!open) _openWindowTimer.Stop();
+    }
+
+    private void OpenWindow_Click(object sender, RoutedEventArgs e)
+    {
+        _host?.Policy.Window.Open(FastShare.Windows.Networking.ReceiveWindow.DefaultMinutes);
+        ShowOpenWindow();
+    }
+
+    private void CloseWindow_Click(object sender, RoutedEventArgs e)
+    {
+        _host?.Policy.Window.Close();
+        ShowOpenWindow();
+    }
+
+    private void OpenDownloads_Click(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo(BackgroundHost.Downloads) { UseShellExecute = true }); }
+        catch (System.ComponentModel.Win32Exception error) { AppLog.Warn("Couldn't open Downloads", error); }
+    }
+
+    private void UpdateProgress(TransferProgress progress)
+    {
+        if (_transferClock is null)
+        {
+            _transferClock = Stopwatch.StartNew();
+            _transferBytesAtStart = progress.CompletedBytes;
+        }
+        var fraction = progress.TotalBytes <= 0 ? 0 : (double)progress.CompletedBytes / progress.TotalBytes;
+        var percent = (int)(fraction * 100);
+        if (_sendingTo is { } target && progress.Direction == "Sending" && percent / 5 != _lastTilePercent / 5)
+        {
+            _lastTilePercent = percent;
+            SetTileStatus(target, $"Sending {percent}%");
+        }
+        ShowTransferProgress(progress);
+        if (progress.TotalBytes > 0 && progress.CompletedBytes >= progress.TotalBytes) _transferClock = null;
+    }
+
+    private static string FormatSpeed(long bytesPerSecond) => $"{bytesPerSecond / 1_000_000.0:0.0} MB/s";
+
+    private static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
+
+    private static (string Kind, Brush Tint) KindOf(string extension)
+    {
+        var label = extension.TrimStart('.').ToUpperInvariant();
+        if (label.Length == 0) label = "FILE";
+        if (label.Length > 5) label = label[..5];
+        var color = extension.ToLowerInvariant() switch
+        {
+            ".pdf" => Color.FromRgb(0xE5, 0x4B, 0x4B),
+            ".zip" or ".rar" or ".7z" or ".tar" or ".gz" => Color.FromRgb(0x8B, 0x6C, 0xF0),
+            ".apk" or ".exe" or ".msi" => Color.FromRgb(0x2F, 0xB5, 0x8A),
+            ".xls" or ".xlsx" or ".csv" => Color.FromRgb(0x2E, 0x9E, 0x5F),
+            ".mp3" or ".flac" or ".wav" or ".m4a" => Color.FromRgb(0xE8, 0x5C, 0x9C),
+            ".mp4" or ".mov" or ".mkv" or ".avi" => Color.FromRgb(0x4B, 0x7B, 0xE8),
+            ".jpg" or ".jpeg" or ".png" or ".gif" or ".webp" or ".heic" => Color.FromRgb(0x3A, 0xA6, 0xC8),
+            _ => Color.FromRgb(0x4A, 0x4E, 0x5A),
+        };
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return (label, brush);
+    }
+
+    private static BitmapImage RenderQr(string text)
+    {
+        using var generator = new QRCodeGenerator();
+        using var data = generator.CreateQrCode(text, QRCodeGenerator.ECCLevel.M);
+        var png = new PngByteQRCode(data).GetGraphic(8);
+        var image = new BitmapImage();
+        using var stream = new MemoryStream(png);
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.StreamSource = stream;
+        image.EndInit();
+        image.Freeze();
+        return image;
+    }
+
+    // ---- Direct link with a code: for devices that can't see each other on a network ----
+    private async void TurboSend_Click(object sender, RoutedEventArgs e)
+    {
+        if (_turboSendStop is not null || _transferStop is not null || _host is not { } host) return;
+        if (_selectedFiles.Count == 0)
+        {
+            ChooseFiles_Click(sender, e);
+            if (_selectedFiles.Count == 0) return;
+        }
+        _turboSendStop = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+        var token = _turboSendStop.Token;
+        TurboSendPanel.Visibility = Visibility.Visible;
+        TurboSendQr.Source = null;
+        TurboSendStatus.Text = "Starting the direct link…";
+        SetTransferEnabled(false);
+        TurboSendButton.IsEnabled = false;
+        var hotspot = new TurboHotspot();
+        var rendezvous = new TurboRendezvous();
+        try
+        {
+            var link = await hotspot.StartAsync(token);
+            rendezvous.Start();
+            var uri = TurboOffer.BuildUri(TurboOffer.ModeSend, link, TurboRendezvous.Port,
+                rendezvous.SessionId, rendezvous.Fingerprint, host.Name);
+            TurboSendQr.Source = RenderQr(uri);
+            TurboSendStatus.Text = $"Link ready ({BandLabel(link.Band)}). Scan this code in FastShare on your phone.";
+            var phone = await rendezvous.WaitForPhoneAsync(token);
+            TurboSendStatus.Text = $"Connected to {phone.Name}. Sending…";
+            _transferStop = CancellationTokenSource.CreateLinkedTokenSource(token);
+            _transferClock = null;
+            var result = await new LanTransferClient(host.Identity).SendAsync(
+                phone.Address, phone.Port, phone.ReceiverSessionId, phone.Fingerprint,
+                host.Name, _selectedFiles, _selectedFiles.Select(path => _fileIds[path]).ToArray(),
+                (_, _) => Task.FromResult(true), new Progress<TransferProgress>(UpdateProgress), _transferStop.Token, _folders);
+            TurboSendStatus.Text = $"Sent {Plural(result.FileCount, "file")} · {FormatBytes(result.TotalBytes)}.";
+        }
+        catch (OperationCanceledException)
+        {
+            TurboSendStatus.Text = "Stopped.";
+        }
+        catch (Exception error)
+        {
+            TurboSendStatus.Text = "Stopped: " + error.Message;
+        }
+        finally
+        {
+            await rendezvous.DisposeAsync();
+            await hotspot.DisposeAsync();
+            _transferStop?.Dispose();
+            _transferStop = null;
+            _turboSendStop?.Dispose();
+            _turboSendStop = null;
+            TurboSendQr.Source = null;
+            TurboSendButton.IsEnabled = true;
+            SetTransferEnabled(true);
+            if (!IsVisible) Close();
+        }
+    }
+
+    private async void TurboSendStop_Click(object sender, RoutedEventArgs e)
+    {
+        if (_turboSendStop is not null) await _turboSendStop.CancelAsync();
+        else TurboSendPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private async void TurboReceive_Click(object sender, RoutedEventArgs e)
+    {
+        if (_turboReceiveStop is not null || _host is not { } host) return;
+        _turboReceiveStop = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+        var token = _turboReceiveStop.Token;
+        TurboReceivePanel.Visibility = Visibility.Visible;
+        TurboReceiveQr.Source = null;
+        TurboReceiveStatus.Text = "Starting the direct link…";
+        TurboReceiveButton.IsEnabled = false;
+        // The normal receiver uses the same port, so it pauses while this runs.
+        await host.PauseReceiverAsync();
+        var completed = new TaskCompletionSource();
+        var hotspot = new TurboHotspot();
+        var server = host.CreateCodeReceiver(status =>
+        {
+            if (status.StartsWith("Received ", StringComparison.Ordinal)) completed.TrySetResult();
+            _ = Dispatcher.InvokeAsync(() => TurboReceiveStatus.Text = FriendlyTurboStatus(status));
+        });
+        try
+        {
+            var link = await hotspot.StartAsync(token);
+            var session = await server.StartAsync(token);
+            var uri = TurboOffer.BuildUri(TurboOffer.ModeReceive, link, session.Port,
+                session.SessionId, session.CertificateFingerprint, host.Name);
+            TurboReceiveQr.Source = RenderQr(uri);
+            _transferClock = null;
+            TurboReceiveStatus.Text = $"Link ready ({BandLabel(link.Band)}). On your phone, choose files, then scan this code.";
+            using (token.Register(() => completed.TrySetCanceled()))
+                await completed.Task;
+            TurboReceiveStatus.Text = "Files received and saved to Downloads.";
+        }
+        catch (OperationCanceledException)
+        {
+            TurboReceiveStatus.Text = "Stopped.";
+        }
+        catch (Exception error)
+        {
+            TurboReceiveStatus.Text = "Stopped: " + error.Message;
+        }
+        finally
+        {
+            await server.DisposeAsync();
+            await hotspot.DisposeAsync();
+            _turboReceiveStop?.Dispose();
+            _turboReceiveStop = null;
+            TurboReceiveQr.Source = null;
+            TurboReceiveButton.IsEnabled = true;
+            await host.ResumeReceiverAsync();
+            if (!IsVisible) Close();
+        }
+    }
+
+    private async void TurboReceiveStop_Click(object sender, RoutedEventArgs e)
+    {
+        if (_turboReceiveStop is not null) await _turboReceiveStop.CancelAsync();
+        else TurboReceivePanel.Visibility = Visibility.Collapsed;
+    }
+
+    private static string FriendlyTurboStatus(string status) =>
+        status.StartsWith("Receiving on", StringComparison.Ordinal) ? "Waiting for your phone…"
+        : status.StartsWith("Secure connection", StringComparison.Ordinal) ? "Phone connected."
+        : status.StartsWith("Reviewing", StringComparison.Ordinal) ? "Check the prompt in the corner of your screen."
+        : status.StartsWith("Transfer stopped:", StringComparison.Ordinal) ? "The transfer stopped. Scan again to retry."
+        : status;
+
+    private static string BandLabel(string band) => band switch
+    {
+        "FiveGigahertz" => "5 GHz",
+        "SixGigahertz" => "6 GHz",
+        "TwoPointFourGigahertz" => "2.4 GHz",
+        _ => "auto band",
+    };
+
+    private void SetTransferEnabled(bool enabled)
+    {
+        ChooseFilesButton.IsEnabled = enabled;
+        ChooseFolderButton.IsEnabled = enabled;
+        PeerDevices.IsEnabled = enabled;
+        CancelButton.IsEnabled = !enabled;
+    }
+
+    public static string FormatBytes(long bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        var value = (double)Math.Max(0, bytes);
+        var index = 0;
+        while (value >= 1024 && index < units.Length - 1) { value /= 1024; index++; }
+        return index == 0 ? $"{bytes} B" : $"{value:0.0} {units[index]}";
+    }
+
+    /// <summary>Quit was chosen: end sends and code sessions so the hotspot is put back before exit.</summary>
+    public async Task StopEverythingAsync()
+    {
+        foreach (var source in new[] { _transferStop, _turboSendStop, _turboReceiveStop })
+        {
+            if (source is null) continue;
+            try { await source.CancelAsync(); } catch (ObjectDisposedException) { }
+        }
+        for (var i = 0; i < 40 && (_transferStop is not null || _turboSendStop is not null || _turboReceiveStop is not null); i++)
+            await Task.Delay(100);
+    }
+
+    private void MainWindow_Closing(object? sender, CancelEventArgs e)
+    {
+        if ((Application.Current as App)?.IsQuitting == true) return;
+        // A running transfer keeps going without the window.
+        if (_transferStop is not null || _turboSendStop is not null || _turboReceiveStop is not null)
+        {
+            e.Cancel = true;
+            Hide();
+        }
+        // With background running off, closing the window quits FastShare entirely.
+        if (_host?.Settings.StartAtLogin == false && !e.Cancel) (Application.Current as App)?.QuitAfterWindowClosed();
+        else (Application.Current as App)?.NoteStillRunning();
+    }
+
+    private void MainWindow_Closed(object? sender, EventArgs e)
+    {
+        _queryTimer.Stop();
+        History.Changed -= OnHistoryChanged;
+        if (_host is { } host)
+        {
+            host.PeersChanged -= OnDevicesChanged;
+            host.Trust.Changed -= OnDevicesChanged;
+            host.ProgressChanged -= OnProgress;
+            host.StatusChanged -= OnStatus;
+            host.ReceiveStarted -= OnReceiveStarted;
+            host.Received -= OnReceived;
+            FastShare.Windows.Networking.DeviceProfile.Changed -= OnProfileChanged;
+            host.Policy.PairingOpen = false;
+            host.SetWindowOpen(false);
+        }
+        _busy?.Dispose();
+        _busy = null;
+    }
+
+    private const int DwmUseImmersiveDarkMode = 20;
+    private const int DwmSystemBackdropType = 38;
+    private const int DwmBackdropAcrylic = 3;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Margins { public int Left, Right, Top, Bottom; }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmExtendFrameIntoClientArea(IntPtr window, ref Margins margins);
+}

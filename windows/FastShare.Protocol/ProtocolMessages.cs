@@ -1,0 +1,56 @@
+namespace FastShare.Protocol;
+
+public static class ProtocolVersion
+{
+    public const int Current = 1;
+}
+
+public sealed record HelloMessage(
+    string Type,
+    int ProtocolVersion,
+    string SessionId,
+    string SenderDeviceId,
+    string SenderName);
+
+public sealed record HelloAckMessage(
+    string Type,
+    int ProtocolVersion,
+    string SessionId,
+    string ReceiverDeviceId,
+    string ReceiverName);
+
+public sealed record OfferMessage(string Type, string SessionId, IReadOnlyList<TransferFile> Files);
+
+/// <summary>A device that isn't paired asks, before any direct link, whether these files are wanted.</summary>
+public sealed record LinkAskMessage(string Type, string SessionId, string SenderName, IReadOnlyList<TransferFile> Files);
+
+/// <summary>"accepted", "declined", or "unavailable" (offer over Wi-Fi as before).</summary>
+public sealed record LinkAnswerMessage(string Type, string SessionId, string Answer);
+
+public sealed record TransferFile(
+    string FileId,
+    string DisplayName,
+    string MimeType,
+    long SizeBytes,
+    string? Sha256 = null,
+    string? Folder = null);
+
+public sealed record DecisionMessage(string Type, string SessionId, bool Accepted, string? Reason = null);
+
+public sealed record ResumeMessage(string Type, string SessionId, IReadOnlyList<ResumeOffset> Files);
+
+public sealed record ResumeOffset(string FileId, long OffsetBytes);
+
+public sealed record FileStartMessage(string Type, string FileId, long OffsetBytes, long LengthBytes);
+
+public sealed record FileCompleteMessage(string Type, string FileId, string Sha256);
+
+public sealed record AckMessage(string Type, string FileId, long VerifiedBytes);
+
+public sealed record CancelMessage(string Type, string SessionId, string Reason);
+
+public sealed record CancelledMessage(string Type, string SessionId);
+
+public sealed record CompleteMessage(string Type, string SessionId, int CompletedFileCount);
+
+public sealed record ErrorMessage(string Type, string Code, string Message);

@@ -1,0 +1,257 @@
+﻿using System.Diagnostics;
+using System.IO;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows;
+using FastShare.Windows.Background;
+using FastShare.Windows.Networking;
+using Forms = System.Windows.Forms;
+
+namespace FastShare.Windows;
+
+/// <summary>Lives in the tray, so this PC can still receive after its window is closed.</summary>
+public partial class App : Application
+{
+    private Mutex? _instance;
+    private EventWaitHandle? _showSignal;
+    private RegisteredWaitHandle? _showWait;
+    private Forms.NotifyIcon? _tray;
+    private MainWindow? _window;
+    private long _lastTooltipTick;
+
+    public BackgroundHost? Host { get; private set; }
+
+    private bool _quitting;
+
+    /// <summary>True once Quit has started, so closing the window doesn't trigger it again.</summary>
+    public bool IsQuitting => _quitting;
+
+    protected override async void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        // Any error that slips through is logged and shown once, instead of closing FastShare.
+        DispatcherUnhandledException += (_, args) =>
+        {
+            AppLog.Error("Unexpected error", args.Exception);
+            args.Handled = true;
+            _tray?.ShowBalloonTip(4000, "FastShare hit a problem", "It kept running. Details are in the FastShare log.", Forms.ToolTipIcon.None);
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            AppLog.Error("Background task failed", args.Exception);
+            args.SetObserved();
+        };
+        _instance = new Mutex(true, @"Local\FastShare.Instance", out var isFirst);
+        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FastShare.Show");
+        // Started from "Send with FastShare" in Explorer's right-click menu.
+        var shellPaths = ShellMenu.PathsFrom(e.Args);
+        if (!isFirst)
+        {
+            // Already running in the tray: hand it the files, or bring its window forward, instead of starting twice.
+            if (shellPaths.Length == 0 || !ShellMenu.HandOff(shellPaths))
+            {
+                ShellMenu.LetRunningCopyComeForward();
+                _showSignal.Set();
+            }
+            Shutdown();
+            return;
+        }
+        // Listen at once: Explorer starts one copy per selected file, and the others hand their files here.
+        ShellMenu.Listen(paths => Dispatcher.InvokeAsync(() =>
+        {
+            ShowMainWindow();
+            _window?.SelectFromShell(paths);
+        }));
+        _showWait = ThreadPool.RegisterWaitForSingleObject(_showSignal,
+            (_, _) => Dispatcher.InvokeAsync(ShowMainWindow), null, Timeout.Infinite, executeOnlyOnce: false);
+
+        BackgroundHost host;
+        try { host = new BackgroundHost(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            AppLog.Error("Couldn't start", error);
+            MessageBox.Show($"FastShare couldn't start: {error.Message}", "FastShare", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown();
+            return;
+        }
+        AppLog.Info("Started");
+        Host = host;
+        host.ApproveOffer = AskToAcceptAsync;
+        host.ConfirmPairing = ConfirmPairingAsync;
+        // First Wi-Fi Direct link with a phone: Android shows a PIN once, typed here.
+        FastShare.Windows.Networking.WifiDirectLink.AskForPin = (phone, token) => PromptWindow.AskForNumberAsync(
+            $"Link with {phone}",
+            $"Tap Connect on {phone} and type the PIN it shows. This is only needed the first time; after that files go straight to it at full speed while both stay on your Wi-Fi.",
+            "Link", token);
+        FastShare.Windows.Networking.WifiDirectLink.ShowPin = (phone, pin) => Dispatcher.InvokeAsync(() =>
+            _ = PromptWindow.AskAsync($"Link with {phone}", $"Type this PIN on {phone}. Only needed the first time.", pin, "Done", "Close", CancellationToken.None));
+        DateTime? receiveStarted = null;
+        host.ReceiveStarted += offer => { receiveStarted = DateTime.Now; Dispatcher.InvokeAsync(() => ReceiveCard.Begin(offer)); };
+        host.ProgressChanged += progress =>
+        {
+            UpdateTooltip(progress);
+            if (progress.Direction == "Receiving") Dispatcher.InvokeAsync(() => ReceiveCard.Progress(progress));
+        };
+        host.Received += summary =>
+        {
+            // Every receive goes in History, window open or not.
+            var paths = summary.SavedPaths ?? (summary.FirstSavedPath is { } first ? [first] : []);
+            if (paths.Count > 0)
+                History.Add(new HistoryEntry(DateTime.Now, true, summary.SenderName, paths, summary.TotalBytes,
+                    receiveStarted is { } started ? (DateTime.Now - started).TotalSeconds : null));
+            Dispatcher.InvokeAsync(() => ReceiveCard.Finish(summary));
+            // Text or a link sent from a phone lands on the clipboard, ready to paste.
+            if (paths.Count == 1 && FastShare.Windows.Storage.TextShare.Read(paths[0]) is { } text)
+                Dispatcher.InvokeAsync(() => CopyToClipboard(text, summary.SenderName));
+        };
+        CreateTray();
+        try { host.Settings.ApplyStartAtLogin(); }
+        catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException) { }
+        ShellMenu.Apply(host.Settings.ShowInExplorerMenu);
+
+        var background = e.Args.Contains("--background", StringComparer.OrdinalIgnoreCase) && shellPaths.Length == 0;
+        if (!background) ShowMainWindow();
+        if (shellPaths.Length > 0) ShellMenu.Queue(shellPaths);
+        await host.StartAsync();
+        if (background) PowerProfile.EnterIdle();
+    }
+
+    /// <summary>Puts received text on the clipboard. The clipboard can be busy for a moment, so it tries a few times.</summary>
+    private static void CopyToClipboard(string text, string sender)
+    {
+        for (var attempt = 1; attempt <= 5; attempt++)
+        {
+            try
+            {
+                System.Windows.Clipboard.SetText(text);
+                AppLog.Info($"Copied text from {sender} to the clipboard ({text.Length} characters)");
+                return;
+            }
+            catch (System.Runtime.InteropServices.COMException) when (attempt < 5) { System.Threading.Thread.Sleep(100); }
+            catch (System.Runtime.InteropServices.COMException error) { AppLog.Warn("Couldn't copy received text to the clipboard", error); }
+        }
+    }
+
+    public void ShowMainWindow()
+    {
+        if (_window is null)
+        {
+            _window = new MainWindow();
+            _window.Closed += (_, _) => _window = null;
+            _window.Show();
+        }
+        else
+        {
+            _window.Show();
+            if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
+        }
+        _window.Activate();
+    }
+
+    /// <summary>Explains once that closing the window doesn't stop FastShare.</summary>
+    public void NoteStillRunning()
+    {
+        if (Host is not { } host || host.Settings.CloseNoticeShown) return;
+        host.Settings.CloseNoticeShown = true;
+        host.Settings.Save();
+        _tray?.ShowBalloonTip(5000, "FastShare is still running", "Your devices can still send you files. To stop it, right-click this icon and choose Quit.", Forms.ToolTipIcon.None);
+    }
+
+    private static Task<bool> AskToAcceptAsync(IncomingOffer offer, CancellationToken cancellationToken)
+    {
+        var total = offer.Files.Sum(file => file.SizeBytes);
+        var names = string.Join(", ", offer.Files.Take(3).Select(file => file.DisplayName));
+        if (offer.Files.Count > 3) names += $" and {offer.Files.Count - 3} more";
+        var title = offer.Files.Count == 1 ? $"{offer.SenderName} wants to send a file" : $"{offer.SenderName} wants to send {offer.Files.Count} files";
+        return PromptWindow.AskAsync(title, $"{names}\n{FastShare.Windows.MainWindow.FormatBytes(total)}, saved to Downloads.", null, "Accept", "Decline", cancellationToken);
+    }
+
+    private static Task<bool> ConfirmPairingAsync(PairingRequest request, CancellationToken cancellationToken) => PromptWindow.AskAsync(
+        $"Pair with {request.PeerName}?",
+        "Check that this code is the same on both devices. Once paired, this device accepts its files without asking.",
+        request.Code, "Pair", "Cancel", cancellationToken);
+
+    private void UpdateTooltip(TransferProgress progress)
+    {
+        var now = Environment.TickCount64;
+        if (now - _lastTooltipTick < 1000 || _tray is null) return;
+        _lastTooltipTick = now;
+        var percent = progress.TotalBytes <= 0 ? 0 : progress.CompletedBytes * 100 / progress.TotalBytes;
+        var text = progress.CompletedBytes >= progress.TotalBytes ? "FastShare" : $"FastShare: {progress.Direction.ToLowerInvariant()} {percent}%";
+        _tray.Text = text;
+    }
+
+    private void CreateTray()
+    {
+        var menu = new Forms.ContextMenuStrip();
+        menu.Items.Add("Open FastShare", null, (_, _) => ShowMainWindow());
+        // "Receive from anyone for a while": only shown while "Only my devices" is on, because only then are strangers turned away.
+        var openForAnyone = new Forms.ToolStripMenuItem($"Receive from anyone · {Networking.ReceiveWindow.DefaultMinutes} min", null,
+            (_, _) => Host?.Policy.Window.Open(Networking.ReceiveWindow.DefaultMinutes)) { Visible = false };
+        var closeWindow = new Forms.ToolStripMenuItem("Close the open window", null, (_, _) => Host?.Policy.Window.Close()) { Visible = false };
+        menu.Items.Add(openForAnyone);
+        menu.Items.Add(closeWindow);
+        menu.Opening += (_, _) =>
+        {
+            var only = Host?.Policy.OnlyMyDevices == true;
+            var window = Host?.Policy.Window;
+            openForAnyone.Visible = only && window?.IsOpen != true;
+            closeWindow.Visible = only && window?.IsOpen == true;
+            if (window?.IsOpen == true)
+                closeWindow.Text = $"Close the open window ({(int)window.Remaining.TotalMinutes}:{window.Remaining.Seconds:00} left)";
+        };
+        menu.Items.Add("Quit", null, async (_, _) => await QuitAsync());
+        _tray = new Forms.NotifyIcon { Icon = AppIcon(), Text = "FastShare", Visible = true, ContextMenuStrip = menu };
+        _tray.MouseClick += (_, click) => { if (click.Button == Forms.MouseButtons.Left) ShowMainWindow(); };
+        _tray.BalloonTipClicked += (_, _) => Process.Start(new ProcessStartInfo(BackgroundHost.Downloads) { UseShellExecute = true });
+    }
+
+    /// <summary>The app icon at tray size, falling back to a drawn one.</summary>
+    private static Icon AppIcon()
+    {
+        try
+        {
+            if (GetResourceStream(new Uri("pack://application:,,,/FastShare.ico"))?.Stream is { } stream)
+                using (stream) return new Icon(stream, Forms.SystemInformation.SmallIconSize);
+        }
+        catch (Exception error) when (error is IOException or ArgumentException) { }
+        return DrawIcon();
+    }
+
+    private static Icon DrawIcon()
+    {
+        using var bitmap = new Bitmap(32, 32);
+        using (var graphics = Graphics.FromImage(bitmap))
+        {
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var fill = new LinearGradientBrush(new Rectangle(0, 0, 32, 32), Color.FromArgb(0x8C, 0xA6, 0xFF), Color.FromArgb(0xB7, 0x9B, 0xFF), 45f);
+            graphics.FillEllipse(fill, 1, 1, 30, 30);
+            graphics.FillPolygon(Brushes.White, [new(18, 5), new(9, 18), new(15, 18), new(13, 27), new(23, 13), new(17, 13)]);
+        }
+        return Icon.FromHandle(bitmap.GetHicon());
+    }
+
+    /// <summary>Background running is off, so closing the window ends the app.</summary>
+    public void QuitAfterWindowClosed() => Dispatcher.InvokeAsync(async () => await QuitAsync());
+
+    private async Task QuitAsync()
+    {
+        if (_quitting) return;
+        _quitting = true;
+        // Stops anything the window is doing (sends, code sessions), so the hotspot is restored before exit.
+        if (_window is not null) await _window.StopEverythingAsync();
+        _window?.Close();
+        if (_tray is not null) _tray.Visible = false;
+        _showWait?.Unregister(null);
+        if (Host is not null) await Host.DisposeAsync();
+        Shutdown();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _tray?.Dispose();
+        _showSignal?.Dispose();
+        _instance?.Dispose();
+        base.OnExit(e);
+    }
+}

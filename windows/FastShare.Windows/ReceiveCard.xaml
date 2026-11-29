@@ -1,0 +1,75 @@
+<Window x:Class="FastShare.Windows.ReceiveCard"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FastShare" Width="392" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True"
+        Background="Transparent" ResizeMode="NoResize" Topmost="True" ShowInTaskbar="False" ShowActivated="False">
+    <Window.Resources>
+        <ResourceDictionary Source="Theme.xaml" />
+    </Window.Resources>
+    <!-- The receive effect on the desktop, as on the phone: a liquid pill while files arrive, then the saved card. -->
+    <Grid x:Name="Card" Margin="12" Opacity="0" RenderTransformOrigin="0.5,1">
+        <Grid.RenderTransform><TranslateTransform x:Name="Slide" Y="36" /></Grid.RenderTransform>
+        <Grid.Effect><DropShadowEffect BlurRadius="26" ShadowDepth="4" Opacity="0.45" /></Grid.Effect>
+
+        <!-- While receiving: the liquid fills left to right as the bytes arrive. -->
+        <Grid x:Name="Pill" Height="64">
+            <Border CornerRadius="32" Background="#F514151A" BorderBrush="#17FFFFFF" BorderThickness="1" />
+            <Border x:Name="Liquid" CornerRadius="32" HorizontalAlignment="Left" Width="64">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                        <GradientStop Color="#8C8AA2FF" Offset="0" />
+                        <GradientStop Color="#D9B79BFF" Offset="1" />
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+            <DockPanel Margin="10,0,12,0">
+                <Border DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="13" Background="#2EFFFFFF" ClipToBounds="True" VerticalAlignment="Center">
+                    <Grid>
+                        <Path Data="M5.5,1 H8.5 A1.5,1.5 0 0 1 10,2.5 V11.5 A1.5,1.5 0 0 1 8.5,13 H5.5 A1.5,1.5 0 0 1 4,11.5 V2.5 A1.5,1.5 0 0 1 5.5,1 Z" Width="14" Height="14" Stretch="None" Stroke="{StaticResource Ink}" StrokeThickness="1.4" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Image x:Name="PillThumb" Stretch="UniformToFill" />
+                    </Grid>
+                </Border>
+                <Button x:Name="StopButton" DockPanel.Dock="Right" Style="{StaticResource RoundButton}" VerticalAlignment="Center" Click="Stop_Click" ToolTip="Stop receiving">
+                    <Path Data="M 0,0 L 9,9 M 9,0 L 0,9" Stroke="{StaticResource Ink}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                </Button>
+                <TextBlock x:Name="SpeedText" DockPanel.Dock="Right" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Margin="8,0,10,0" />
+                <StackPanel VerticalAlignment="Center" Margin="12,0,0,0">
+                    <TextBlock x:Name="TitleText" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="DetailText" FontSize="12" Foreground="#C8FFFFFF" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </DockPanel>
+        </Grid>
+
+        <!-- Saved: the first file's real picture outlined in green, the liquid settled green at the bottom. -->
+        <Border x:Name="Actions" Visibility="Collapsed" CornerRadius="24" Background="#F714151A" BorderBrush="#17FFFFFF" BorderThickness="1" ClipToBounds="True" RenderTransformOrigin="0.5,0.5">
+            <Border.RenderTransform><ScaleTransform x:Name="SavedScale" ScaleX="1" ScaleY="1" /></Border.RenderTransform>
+            <Grid>
+                <Border VerticalAlignment="Bottom" Height="34" CornerRadius="0,0,24,24">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#0045D38A" Offset="0" />
+                            <GradientStop Color="#592E9E68" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+                <DockPanel Margin="14">
+                    <Border DockPanel.Dock="Left" Width="84" Height="84" CornerRadius="16" BorderBrush="#45D38A" BorderThickness="2" Background="#1FFFFFFF" ClipToBounds="True">
+                        <Image x:Name="SavedThumb" Stretch="UniformToFill" />
+                    </Border>
+                    <Button DockPanel.Dock="Right" VerticalAlignment="Top" Style="{StaticResource CloseButton}" Click="Close_Click" ToolTip="Close">
+                        <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="8" Height="8" />
+                    </Button>
+                    <StackPanel Margin="14,0,0,0">
+                        <TextBlock Text="Received" Foreground="{StaticResource Mint}" FontSize="12" FontWeight="SemiBold" />
+                        <TextBlock x:Name="SavedTitle" FontSize="16" FontWeight="SemiBold" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="SavedDetail" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <Button Style="{StaticResource PrimaryButton}" Content="Open" Padding="18,5" FontSize="13" Click="Open_Click" />
+                            <Button Style="{StaticResource QuietButton}" Content="Show in folder" Padding="14,5" FontSize="13" Margin="8,0,0,0" Click="ShowInFolder_Click" />
+                        </StackPanel>
+                    </StackPanel>
+                </DockPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

@@ -1,0 +1,109 @@
+package com.fastshare.android.receive
+
+import android.content.ContentUris
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.util.Size
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+
+/** Loads the real pictures behind the previews: photo and video frames, album art, a PDF's first page. */
+object Previews {
+    private const val EDGE = 480
+
+    fun load(context: Context, uri: Uri, kind: FileKind): ImageBitmap? = runCatching {
+        when (kind) {
+            FileKind.PHOTO, FileKind.VIDEO -> thumbnail(context, uri, kind == FileKind.VIDEO)
+            FileKind.MUSIC -> albumArt(context, uri)
+            FileKind.PDF -> pdfPage(context, uri)
+            else -> null
+        }?.asImageBitmap()
+    }.getOrNull()
+
+    /** The first lines of a text file, for the code preview. */
+    fun firstLines(context: Context, uri: Uri, max: Int = 9): List<String> = runCatching {
+        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+            generateSequence { reader.readLine() }.take(max).map { it.take(48) }.toList()
+        }.orEmpty()
+    }.getOrDefault(emptyList())
+
+    /**
+     * Decodes whatever part of a photo has arrived so far. JPEG decodes top-down, so the top develops
+     * first and the rest stays empty until it comes in, which is the effect itself.
+     */
+    fun partialPhoto(context: Context, uri: Uri): ImageBitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= EDGE) sample *= 2
+        context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        }?.asImageBitmap()
+    }.getOrNull()
+
+    private fun thumbnail(context: Context, uri: Uri, video: Boolean): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { return context.contentResolver.loadThumbnail(uri, Size(EDGE, EDGE), null) }
+        }
+        if (video) return MediaMetadataRetriever().run {
+            try { setDataSource(context, uri); getFrameAtTime(1_000_000) } finally { release() }
+        }
+        return context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 4 })
+        }
+    }
+
+    private fun albumArt(context: Context, uri: Uri): Bitmap? = MediaMetadataRetriever().run {
+        try {
+            setDataSource(context, uri)
+            embeddedPicture?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        } finally { release() }
+    }
+
+    private fun pdfPage(context: Context, uri: Uri): Bitmap? =
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+            PdfRenderer(descriptor).use { renderer ->
+                if (renderer.pageCount == 0) return null
+                renderer.openPage(0).use { page ->
+                    val scale = EDGE.toFloat() / page.width
+                    val bitmap = Bitmap.createBitmap(EDGE, (page.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                    bitmap.eraseColor(Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bitmap
+                }
+            }
+        }
+
+    /** Where FastShare saved files with these names, newest first, so several photos can be shown. */
+    fun findSaved(context: Context, names: List<String>): Map<String, Uri> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || names.isEmpty()) return emptyMap()
+        val wanted = names.toSet()
+        val found = LinkedHashMap<String, Uri>()
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf("Download/FastShare%"),
+                "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+            )?.use { cursor ->
+                // A name already taken is saved as "name (1).ext", so match on the name without that.
+                val copy = Regex(" \\(\\d+\\)(?=\\.[^.]+$|$)")
+                while (cursor.moveToNext() && found.size < wanted.size) {
+                    val name = copy.replace(cursor.getString(1) ?: continue, "")
+                    if (name in wanted && name !in found) {
+                        found[name] = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0))
+                    }
+                }
+            }
+        }
+        return found
+    }
+}

@@ -1,0 +1,59 @@
+package com.fastshare.android.network
+
+/**
+ * Decides whether a sender this phone does not know may raise another "accept these files?" prompt.
+ *
+ * Without it one stranger on the same Wi-Fi can raise a prompt every second, or leave one unanswered and hold this phone's
+ * single transfer slot so nobody else can send. Keyed by the sender's network address. A sender gets one open prompt at a time,
+ * at most three offers a minute, and a cool-down that grows with every decline: 30 seconds, then 5 minutes, then 30 minutes.
+ * Being accepted once clears all of it. Paired devices never pass through here.
+ */
+class OfferGate(private val now: () -> Long = System::currentTimeMillis) {
+    private class Entry {
+        var declines = 0
+        var coolUntil = 0L
+        var open = false
+        val offers = ArrayDeque<Long>()
+    }
+
+    // Least recently used out first, so a flood of different addresses cannot grow this without limit.
+    private val entries = object : LinkedHashMap<String, Entry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean = size > MAX_SENDERS
+    }
+
+    /** True: ask the person. False: turn this sender away without a prompt. Call [close] when the person has answered. */
+    @Synchronized
+    fun tryOpen(sender: String): Boolean {
+        val time = now()
+        val entry = entries.getOrPut(sender) { Entry() }
+        if (entry.open || time < entry.coolUntil) return false
+        while (entry.offers.isNotEmpty() && time - entry.offers.first() >= WINDOW_MILLIS) entry.offers.removeFirst()
+        if (entry.offers.size >= MAX_OFFERS_PER_WINDOW) return false
+        entry.offers.addLast(time)
+        entry.open = true
+        return true
+    }
+
+    @Synchronized
+    fun close(sender: String, accepted: Boolean) {
+        val entry = entries[sender] ?: return
+        entry.open = false
+        if (accepted) {
+            entry.declines = 0
+            entry.coolUntil = 0L
+        } else {
+            entry.declines++
+            entry.coolUntil = now() + COOL_DOWNS_MILLIS[minOf(entry.declines, COOL_DOWNS_MILLIS.size) - 1]
+        }
+    }
+
+    private companion object {
+        const val MAX_SENDERS = 512
+        const val MAX_OFFERS_PER_WINDOW = 3
+        const val WINDOW_MILLIS = 60_000L
+        val COOL_DOWNS_MILLIS = longArrayOf(30_000L, 5 * 60_000L, 30 * 60_000L)
+    }
+}
+
+/** One gate for the whole app: a new receiver is created for every transfer, and must not forget who just got turned away. */
+internal val sharedOfferGate = OfferGate()

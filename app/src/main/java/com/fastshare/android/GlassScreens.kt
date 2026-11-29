@@ -1,0 +1,308 @@
+package com.fastshare.android
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.fastshare.android.model.HistoryEntry
+import com.fastshare.android.model.IncomingOffer
+import com.fastshare.android.model.UiState
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+private val Muted = Color(0xFF9BA1B2)
+private val Good = Color(0xFF4FD18B)
+private val Accent = Color(0xFFAFC6FF)
+
+@Composable
+private fun GlassCard(modifier: Modifier = Modifier, radius: Int = 24, veil: Boolean = false, content: @Composable () -> Unit) {
+    // [veil]: a light dark layer for cards with small text, so it stays readable over the bright part of the wallpaper.
+    val shape = RoundedCornerShape(radius.dp)
+    Column(modifier.fillMaxWidth().glass(shape).then(if (veil) Modifier.background(Color(0x40000000), shape) else Modifier)) { content() }
+}
+
+fun groupBytes(bytes: Long): String {
+    if (bytes < 1000) return "$bytes B"
+    val units = arrayOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble(); var i = -1
+    do { value /= 1000.0; i++ } while (value >= 1000 && i < units.lastIndex)
+    return String.format(Locale.US, "%.1f %s", value, units[i])
+}
+
+private fun speed(bytesPerSecond: Long) = String.format(Locale.US, if (bytesPerSecond < 10_000_000) "%.1f MB/s" else "%.0f MB/s", bytesPerSecond / 1e6)
+
+private fun dayLabel(time: Long, short: Boolean = false): String {
+    val day = Calendar.getInstance().apply { timeInMillis = time }
+    val today = Calendar.getInstance()
+    fun same(a: Calendar, b: Calendar) = a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+    if (same(day, today)) return "Today"
+    today.add(Calendar.DAY_OF_YEAR, -1)
+    if (same(day, today)) return "Yesterday"
+    return SimpleDateFormat(if (short) "EEE" else "EEEE, d MMM", Locale.getDefault()).format(Date(time))
+}
+
+/** One finished transfer. A received photo, video or app shows its real picture once it is saved. */
+@Composable
+private fun HistoryRow(entry: HistoryEntry, short: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val uri = remember(entry.firstUri) { entry.firstUri?.let(android.net.Uri::parse) }
+    // Tap to open the file (a whole folder opens the FastShare downloads).
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable {
+            if (entry.folder != null) com.fastshare.android.FileOpen.showDownloads(context)
+            else com.fastshare.android.FileOpen.open(context, entry.firstName, entry.firstMime, uri)
+        }.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val preview = if (entry.folder == null) rememberRealPreview(entry.firstName, entry.firstMime, uri, receiving = entry.received, saved = true) else null
+        PreviewTile(preview, entry.firstName, entry.firstMime, 44.dp, 12.dp, folder = entry.folder != null)
+        Column(Modifier.weight(1f)) {
+            val title = entry.folder ?: (entry.firstName + if (entry.count > 1) " + ${entry.count - 1}" else "")
+            Text(title, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val parts = buildList {
+                if (!short) add(if (entry.received) "From ${entry.peer}" else "Sent to ${entry.peer}")
+                if (entry.folder != null) add("${String.format(Locale.US, "%,d", entry.count)} files")
+                add(groupBytes(entry.bytes))
+                if (short) add(dayLabel(entry.time, short = true))
+                else entry.speed?.takeIf { entry.bytes > 20_000_000 }?.let { add(speed(it)) }
+            }
+            Text(parts.joinToString(" · "), color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** 05 · "Recently received", under Ready to receive. */
+@Composable
+fun RecentlyReceived(state: UiState, onSeeAll: () -> Unit) {
+    val recent = state.history.filter { it.received }.take(3)
+    GlassCard(veil = true) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Recently received", fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                if (state.history.isNotEmpty()) {
+                    Text("See all", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clip(CircleShape).clickable(onClick = onSeeAll).padding(horizontal = 6.dp, vertical = 4.dp))
+                }
+            }
+            if (recent.isEmpty()) Text("Nothing yet. Files you receive show up here.", color = FsSoftText, fontSize = 13.sp)
+            recent.forEach { HistoryRow(it, short = true) }
+        }
+    }
+}
+
+private enum class Filter(val label: String) { All("All"), Sent("Sent"), Received("Received") }
+
+/** 07 · History, in the app's glass style. */
+@Composable
+fun HistoryTab(state: UiState) {
+    var filter by rememberSaveable { mutableStateOf(Filter.All) }
+    // A lazy list: only the rows on screen are built (and load their previews), not all 200 at once.
+    androidx.compose.foundation.lazy.LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
+    ) {
+      item(key = "header") {
+       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val total = state.history.sumOf { it.bytes }
+        if (state.history.isNotEmpty()) Text(
+            "${state.history.size} ${if (state.history.size == 1) "transfer" else "transfers"} · ${groupBytes(total)} moved",
+            color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp),
+        )
+        Row(Modifier.fillMaxWidth().height(44.dp).glass(CircleShape).padding(4.dp)) {
+            Filter.entries.forEach { f ->
+                val fill by animateColorAsState(if (f == filter) Color.White else Color.Transparent, label = "seg")
+                Box(
+                    Modifier.weight(1f).height(36.dp).clip(CircleShape).background(fill).clickable { filter = f },
+                    contentAlignment = Alignment.Center,
+                ) { Text(f.label, color = if (f == filter) Color(0xFF101318) else Color(0xD9FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+        val shown = state.history.filter { when (filter) { Filter.All -> true; Filter.Sent -> !it.received; Filter.Received -> it.received } }
+        if (shown.isEmpty()) {
+            GlassCard {
+                Text(
+                    when (filter) { Filter.Sent -> "Files you send appear here."; Filter.Received -> "Files you receive appear here."; Filter.All -> "Every transfer you make appears here." },
+                    color = Muted, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(28.dp),
+                )
+            }
+        }
+       }
+      }
+        val shown = state.history.filter { when (filter) { Filter.All -> true; Filter.Sent -> !it.received; Filter.Received -> it.received } }
+        shown.groupBy { dayLabel(it.time) }.forEach { (day, entries) ->
+            item(key = "day-$day") {
+                Text(day, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 10.dp))
+            }
+            // One card per day, built a row at a time: only rows on screen are created.
+            items(entries.size, key = { "e-$day-$it-${entries[it].time}" }) { i ->
+                val first = i == 0; val last = i == entries.lastIndex
+                Box(Modifier.fillMaxWidth().glassSlice(first, last)
+                    .padding(start = 16.dp, end = 16.dp, top = if (first) 13.dp else 3.dp, bottom = if (last) 13.dp else 3.dp)) {
+                    HistoryRow(entries[i], short = false)
+                }
+            }
+        }
+    }
+}
+
+/** 06 · Incoming: the offered files fan out, then the list, then Decline / Accept. */
+@Composable
+fun IncomingSheet(offer: IncomingOffer?, canTrust: Boolean, onAccept: () -> Unit, onReject: () -> Unit, onAlways: () -> Unit, onSnapCatch: (() -> Unit)? = null) {
+    val haptics = LocalHapticFeedback.current
+    var shown by remember { mutableStateOf<IncomingOffer?>(null) }
+    if (offer != null) shown = offer
+    LaunchedEffect(offer) { if (offer != null) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+    if (offer != null) BackHandler(onBack = onReject)
+    AnimatedVisibility(offer != null, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)).clickable(remember { MutableInteractionSource() }, null) {})
+    }
+    Box(Modifier.fillMaxSize().navigationBarsPadding(), contentAlignment = Alignment.BottomCenter) {
+        AnimatedVisibility(
+            offer != null,
+            enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessLow)) { it } + fadeIn(tween(120)),
+            exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(180)),
+        ) {
+            val current = shown ?: return@AnimatedVisibility
+            data class Row(val name: String, val mime: String, val detail: String, val folder: Boolean)
+            val rows = buildList {
+                val folders = LinkedHashMap<String, MutableList<com.fastshare.android.model.OfferedFile>>()
+                current.files.forEach { f ->
+                    val top = f.folder?.substringBefore('/')
+                    if (top != null) folders.getOrPut(top) { mutableListOf() }.add(f)
+                    else add(Row(f.name, f.mimeType, "${com.fastshare.android.receive.FileKind.of(f.name, f.mimeType).noun} · ${groupBytes(f.size)}", false))
+                }
+                folders.forEach { (name, files) -> add(0, Row(name, "", "Folder · ${String.format(Locale.US, "%,d", files.size)} files", true)) }
+            }
+            Column(
+                Modifier.fillMaxWidth().padding(12.dp).glass(RoundedCornerShape(34.dp), strength = 1.6f).padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Spacer(Modifier.height(12.dp))
+                Box(Modifier.size(40.dp, 5.dp).clip(CircleShape).background(Color(0x40FFFFFF)))
+                Spacer(Modifier.height(20.dp))
+                Fan(rows.take(5).map { Triple(it.name, it.mime, it.folder) })
+                Spacer(Modifier.height(20.dp))
+                Text("${current.senderName} wants to share", fontWeight = FontWeight.SemiBold, fontSize = 22.sp, textAlign = TextAlign.Center)
+                // Double Snap: sent with a snap, and this phone catches snaps.
+                if (current.sentWithSnap && onSnapCatch != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("Your turn. Snap twice to catch.", color = Color(0xFFCDB8FF), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, textAlign = TextAlign.Center)
+                }
+                Spacer(Modifier.height(6.dp))
+                val count = if (rows.size == 1) "1 item" else "${rows.size} items"
+                Text("$count · ${groupBytes(current.files.sumOf { it.size })} · to Downloads/FastShare", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(16.dp))
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    rows.take(2).forEach { r ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            PreviewTile(null, r.name, r.mime, 44.dp, 12.dp, folder = r.folder)
+                            Column {
+                                Text(r.name, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(r.detail, color = Muted, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    if (rows.size > 2) Text("and ${rows.size - 2} more", color = Muted, fontSize = 12.sp)
+                }
+                Spacer(Modifier.height(20.dp))
+                if (current.sentWithSnap && onSnapCatch != null) {
+                    // The camera only starts when this is tapped, never on its own.
+                    Button(onClick = onSnapCatch, modifier = Modifier.fillMaxWidth().height(54.dp), shape = FsShape.Round,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB79BFF), contentColor = Color(0xFF14101F))) {
+                        Text("Snap to catch", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextButton(onClick = onReject, modifier = Modifier.weight(1f).height(54.dp).glass(FsShape.Round), shape = FsShape.Round) {
+                        Text("Decline", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Color.White)
+                    }
+                    Button(onClick = onAccept, modifier = Modifier.weight(1f).height(54.dp), shape = FsShape.Round,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF101318))) {
+                        Text("Accept", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    }
+                }
+                if (canTrust) {
+                    TextButton(onClick = onAlways, modifier = Modifier.padding(top = 4.dp)) {
+                        Text("Always accept from ${current.senderName}", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                } else Spacer(Modifier.height(20.dp))
+            }
+        }
+    }
+}
+
+/** The offered files as a hand of tiles that spreads open as the sheet arrives. */
+@Composable
+private fun Fan(tiles: List<Triple<String, String, Boolean>>) {
+    val spread = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(120)
+        spread.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessLow))
+    }
+    val step = 47f
+    val width = 58f + step * (tiles.size - 1).coerceAtLeast(0)
+    Box(Modifier.size(width.dp, 66.dp)) {
+        tiles.forEachIndexed { i, (name, mime, folder) ->
+            val mid = (tiles.size - 1) / 2f
+            Box(
+                Modifier.offset(x = (mid * step + (i - mid) * step * spread.value).dp, y = (kotlin.math.abs(i - mid) * 3f * spread.value).dp)
+                    .rotate((i - mid) * 5f * spread.value).alpha(0.4f + 0.6f * spread.value)
+                    .clip(RoundedCornerShape(16.dp)).background(Color(0xFF1C1F29)),
+            ) { PreviewTile(null, name, mime, 58.dp, 16.dp, folder = folder) }
+        }
+    }
+}

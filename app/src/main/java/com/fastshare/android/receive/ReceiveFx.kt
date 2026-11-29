@@ -1,0 +1,325 @@
+package com.fastshare.android.receive
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.compose.ui.graphics.ImageBitmap
+import com.fastshare.android.AppLog
+import com.fastshare.android.MainActivity
+import com.fastshare.android.model.OfferedFile
+import com.fastshare.android.model.TransferProgress
+import com.fastshare.android.network.PartialFileStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+enum class FxPhase { ARRIVING, RECEIVING, DONE, FAILED }
+enum class FxMode { STAGE, BAR }
+
+data class FxFile(val name: String, val size: Long, val mime: String, val kind: FileKind)
+
+data class FxState(
+    val visible: Boolean = false,
+    val mode: FxMode = FxMode.BAR,
+    val phase: FxPhase = FxPhase.ARRIVING,
+    val sender: String = "",
+    val files: List<FxFile> = emptyList(),
+    val fromFolder: Boolean = false,
+    val completed: Long = 0,
+    val total: Long = 0,
+    val speed: Long = 0,
+    val index: Int = 0,
+    val fileFraction: Float = 0f,
+    /** The photo being received, decoded from what has arrived so far. */
+    val live: ImageBitmap? = null,
+    /** What the first few files contain, read from them once saved, by file name. */
+    val content: Map<String, FilePreview> = emptyMap(),
+    /** The colour the screen takes on, sampled from the file arriving. */
+    val tone: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color(0xFF8E8B85),
+    val savedUri: Uri? = null,
+    val savedMime: String = "",
+    val expanded: Boolean = false,
+    /** Changes on every arrival, so a running animation restarts for a new transfer. */
+    val session: Long = 0,
+    /** How long the whole transfer took, in seconds, once saved. */
+    val took: Float = 0f,
+    /** One of your own (paired) devices: files arrive without asking. */
+    val trusted: Boolean = false,
+    val senderIsPhone: Boolean = false,
+    /** Arriving over the direct link rather than through the router. */
+    val direct: Boolean = false,
+) {
+    /** "Direct link · 64 MB/s" or "Same Wi-Fi · 12 MB/s". */
+    fun linkLabel(): String {
+        val route = if (direct) "Direct link" else "Same Wi-Fi"
+        return if (speed > 0) "$route · ${String.format(java.util.Locale.US, if (speed < 10_000_000) "%.1f" else "%.0f", speed / 1e6)} MB/s" else route
+    }
+
+    val fraction get() = if (total <= 0) 0f else (completed.toFloat() / total).coerceIn(0f, 1f)
+    val current get() = files.getOrNull(index)
+    val batchKind get() = FileKind.ofBatch(files.map { it.kind }, fromFolder)
+    fun picture(name: String): ImageBitmap? = when (val c = content[name]) {
+        is FilePreview.Picture -> c.image
+        is FilePreview.Song -> c.art
+        is FilePreview.App -> c.icon
+        else -> null
+    }
+}
+
+/**
+ * The receive effect while FastShare isn't on screen: the full "developing" stage on the home screen,
+ * or the liquid bar and edge light over any other app. Driven by the receiver's callbacks.
+ */
+object ReceiveFx {
+    private val _state = MutableStateFlow(FxState())
+    val state: StateFlow<FxState> = _state
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var stage: OverlayWindow? = null
+    private var bar: OverlayWindow? = null
+    private var edge: OverlayWindow? = null
+    private var developing: Job? = null
+    private var startedAt = 0L
+    private var app: Context? = null
+    private val autoHide = Runnable { dismiss() }
+
+    var onStop: (() -> Unit)? = null
+
+    fun canShow(context: Context) = Settings.canDrawOverlays(context) && HomeDetector.inUse(context)
+
+    /** Turned off in the phone's developer options ("Remove animations"): use plain fades. */
+    fun reduceMotion(context: Context) = runCatching {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }.getOrDefault(false)
+
+    fun begin(context: Context, sender: String, offered: List<OfferedFile>, trusted: Boolean = false, senderIsPhone: Boolean = false, direct: Boolean = false) {
+        val appContext = context.applicationContext
+        app = appContext
+        if (!canShow(appContext)) {
+            AppLog.i("Receive effect: can't show (overlay=${Settings.canDrawOverlays(appContext)}, inUse=${HomeDetector.inUse(appContext)})")
+            return
+        }
+        val files = offered.map { FxFile(it.name, it.size, it.mimeType, FileKind.of(it.name, it.mimeType, it.folder != null)) }
+        val now = _state.value
+        // The same transfer moving onto the direct link restarts its receiver; keep the effect going.
+        if (now.visible && now.sender == sender && now.phase != FxPhase.DONE && now.files.map { it.name } == files.map { it.name }) return
+        main.removeCallbacks(autoHide)
+        // While files arrive it's always the liquid bar (L1, L2 when tapped, L4); on the home screen the
+        // saved card (H3) takes over at the end.
+        val mode = FxMode.BAR
+        AppLog.i("Receive effect: $mode for ${files.size} file(s) from $sender")
+        startedAt = System.currentTimeMillis()
+        _state.value = FxState(
+            visible = true, mode = mode, phase = FxPhase.ARRIVING, sender = sender, files = files,
+            fromFolder = offered.any { it.folder != null }, total = files.sumOf { it.size }, session = startedAt,
+            tone = Content.toneOf(files.firstOrNull()?.kind ?: FileKind.OTHER),
+            trusted = trusted, senderIsPhone = senderIsPhone, direct = direct,
+        )
+        main.post { showWindows(appContext, mode) }
+        FxHaptics.incoming(appContext)
+        startDeveloping(appContext)
+    }
+
+    fun progress(progress: TransferProgress) {
+        val now = _state.value
+        if (!now.visible || now.phase == FxPhase.DONE) return
+        val files = now.files
+        var index = now.index
+        if (progress.currentFile.isNotEmpty() && files.getOrNull(index)?.name != progress.currentFile) {
+            val next = files.indexOfFirst { it.name == progress.currentFile }
+            if (next >= 0 && next != index) {
+                app?.let { if (next > index) FxHaptics.fileDone(it); FxHaptics.fileStart(it) }
+                index = next
+            }
+        }
+        if (index != now.index) app?.let { context ->
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastPreviewLoad > 900) { lastPreviewLoad = nowMs; loadArrived(context, files.take(index)) }
+        }
+        val start = files.take(index).sumOf { it.size }
+        val size = files.getOrNull(index)?.size ?: 0L
+        val fileFraction = if (size <= 0) 1f else ((progress.completedBytes - start).toFloat() / size).coerceIn(0f, 1f)
+        // Arrival plays for at least a moment before the photo takes over.
+        val phase = if (System.currentTimeMillis() - startedAt < 1_100 && now.phase == FxPhase.ARRIVING) FxPhase.ARRIVING else FxPhase.RECEIVING
+        _state.update {
+            it.copy(phase = phase, completed = progress.completedBytes, total = progress.totalBytes.takeIf { t -> t > 0 } ?: it.total,
+                speed = if (progress.bytesPerSecond > 0) progress.bytesPerSecond else it.speed,
+                index = index, fileFraction = fileFraction, live = if (index != now.index) null else it.live,
+                tone = if (index != now.index) files.getOrNull(index)?.let { f -> Content.toneOf(f.kind) } ?: it.tone else it.tone)
+        }
+    }
+
+    fun finish(context: Context, savedUri: Uri?, savedMime: String) {
+        val appContext = context.applicationContext
+        if (!_state.value.visible) return
+        developing?.cancel()
+        val took = (System.currentTimeMillis() - startedAt) / 1000f
+        _state.update { it.copy(savedUri = savedUri, savedMime = savedMime, took = took) }
+        loadContent(appContext, savedUri)
+        // Most files arrive faster than the eye can follow. They still land, develop and then settle,
+        // so the moment is always seen; big files have already played this along with their progress.
+        scope.launch(Dispatchers.Main) {
+            val elapsed = System.currentTimeMillis() - startedAt
+            if (_state.value.phase != FxPhase.RECEIVING || elapsed < 1_500) {
+                delay((ARRIVING_MS - elapsed).coerceAtLeast(0))
+                if (!_state.value.visible) return@launch
+                _state.update { it.copy(phase = FxPhase.RECEIVING, index = 0, fileFraction = 0.02f) }
+                FxHaptics.fileStart(appContext)
+                delay(160)
+                _state.update { it.copy(fileFraction = 1f, completed = it.total) }
+                delay(SWEEP_MS)
+            }
+            if (!_state.value.visible) return@launch
+            _state.update { it.copy(phase = FxPhase.DONE, completed = it.total, fileFraction = 1f) }
+            if (HomeDetector.onHomeScreen(appContext)) {
+                _state.update { it.copy(mode = FxMode.STAGE, expanded = false) }
+                bar?.close(); bar = null; edge?.close(); edge = null
+                showWindows(appContext, FxMode.STAGE)
+            }
+            AppLog.i("Receive effect: state DONE")
+            FxHaptics.success(appContext)
+            main.removeCallbacks(autoHide)
+            main.postDelayed(autoHide, if (_state.value.mode == FxMode.STAGE) 8_000 else 6_000)
+        }
+    }
+
+    @Volatile private var lastPreviewLoad = 0L
+
+    /** Previews of files that have already arrived, so the bar shows a real picture while the rest comes in. */
+    private fun loadArrived(context: Context, arrived: List<FxFile>) {
+        val wanted = arrived.filter { it.kind == FileKind.PHOTO || it.kind == FileKind.VIDEO }.takeLast(2)
+            .filter { _state.value.content[it.name] == null }
+        if (wanted.isEmpty()) return
+        scope.launch {
+            val saved = Previews.findSaved(context, wanted.map { it.name })
+            val found = wanted.mapNotNull { file -> saved[file.name]?.let { uri -> Content.read(context, uri, file.kind, file.name)?.let { file.name to it } } }
+            if (found.isNotEmpty()) _state.update { it.copy(content = it.content + found) }
+        }
+    }
+
+    private const val ARRIVING_MS = 750L
+    private const val SWEEP_MS = 1_050L
+
+    /** Reads what actually arrived (pictures, words, cells, entries) so it's ready when "Saved" appears. */
+    private fun loadContent(appContext: Context, savedUri: Uri?) {
+        scope.launch {
+            val now = _state.value
+            val names = now.files.take(4).map { it.name }
+            val saved = Previews.findSaved(appContext, names).toMutableMap()
+            if (savedUri != null) now.files.firstOrNull()?.let { saved.putIfAbsent(it.name, savedUri) }
+            val content = LinkedHashMap<String, FilePreview>()
+            now.files.take(4).forEach { file -> saved[file.name]?.let { uri -> Content.read(appContext, uri, file.kind, file.name)?.let { content[file.name] = it } } }
+            val first = now.files.firstOrNull()
+            val tone = first?.let { f -> _state.value.copy(content = content).picture(f.name)?.let(Content::toneOf) } ?: _state.value.tone
+            _state.update { it.copy(content = content, tone = tone) }
+        }
+    }
+
+    fun fail(context: Context) {
+        if (!_state.value.visible || _state.value.phase == FxPhase.DONE) return
+        developing?.cancel()
+        _state.update { it.copy(phase = FxPhase.FAILED) }
+        FxHaptics.warning(context.applicationContext)
+        main.removeCallbacks(autoHide)
+        main.postDelayed(autoHide, 4_000)
+    }
+
+    /** The stage steps aside into the liquid bar. */
+    fun hide() {
+        val context = app ?: return
+        _state.update { it.copy(mode = FxMode.BAR, expanded = false) }
+        main.post { stage?.close(); stage = null; showWindows(context, FxMode.BAR) }
+    }
+
+    fun toggleExpanded() {
+        app?.let { FxHaptics.tap(it) }
+        main.removeCallbacks(autoHide)
+        _state.update { it.copy(expanded = !it.expanded) }
+        if (_state.value.phase == FxPhase.DONE) main.postDelayed(autoHide, 6_000)
+    }
+
+    fun stop() {
+        onStop?.invoke()
+        dismiss()
+    }
+
+    fun holdOpen() = main.removeCallbacks(autoHide)
+
+    fun dismiss() {
+        developing?.cancel()
+        main.removeCallbacks(autoHide)
+        _state.update { it.copy(visible = false) }
+        // Let the exit animation play before the windows go.
+        main.postDelayed({
+            if (_state.value.visible) return@postDelayed
+            stage?.close(); bar?.close(); edge?.close()
+            stage = null; bar = null; edge = null
+        }, 350)
+    }
+
+    fun open(context: Context) {
+        val now = _state.value
+        val uri = now.savedUri
+        val intent = when {
+            uri != null && now.files.size == 1 -> Intent.createChooser(
+                Intent(Intent.ACTION_VIEW).setDataAndType(uri, now.savedMime.ifBlank { "*/*" }).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Open with")
+            uri != null && now.batchKind == FileKind.PHOTO -> Intent(Intent.ACTION_VIEW).setDataAndType(uri, "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            else -> Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)
+        }
+        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { AppLog.w("Couldn't open received file", it) }
+        dismiss()
+    }
+
+    fun showFiles(context: Context) {
+        runCatching { context.startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        dismiss()
+    }
+
+    fun openApp(context: Context) {
+        context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        dismiss()
+    }
+
+    private fun showWindows(context: Context, mode: FxMode) {
+        if (!_state.value.visible) return
+        if (mode == FxMode.STAGE) {
+            val window = stage ?: OverlayWindow(context, OverlayWindow.stage()) { StageScreen() }.also { stage = it }
+            if (!window.show()) { stage = null; _state.update { it.copy(mode = FxMode.BAR) }; showWindows(context, FxMode.BAR) }
+        } else {
+            val edgeShown = (edge ?: OverlayWindow(context, OverlayWindow.edge()) { EdgeLight() }.also { edge = it }).show()
+            val barShown = (bar ?: OverlayWindow(context, OverlayWindow.bar()) { LiquidBar() }.also { bar = it }).show()
+            AppLog.i("Receive effect: bar shown=$barShown edge shown=$edgeShown")
+        }
+    }
+
+    /** Re-decodes the arriving photo a couple of times a second so it visibly develops. */
+    private fun startDeveloping(context: Context) {
+        developing?.cancel()
+        developing = scope.launch {
+            while (isActive) {
+                delay(650)
+                val now = _state.value
+                if (!now.visible || now.phase == FxPhase.DONE || now.phase == FxPhase.FAILED) break
+                if (now.current?.kind != FileKind.PHOTO) continue
+                val uri = PartialFileStore.arriving ?: continue
+                Previews.partialPhoto(context, uri)?.let { bitmap ->
+                    if (_state.value.index == now.index) {
+                        val tone = if (now.live == null) Content.toneOf(bitmap) else now.tone
+                        _state.update { it.copy(live = bitmap, tone = tone) }
+                    }
+                }
+            }
+        }
+    }
+}

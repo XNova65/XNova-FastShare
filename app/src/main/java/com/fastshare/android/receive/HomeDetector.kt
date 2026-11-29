@@ -1,0 +1,65 @@
+package com.fastshare.android.receive
+
+import android.app.AppOpsManager
+import android.app.KeyguardManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.os.Process
+import android.provider.Settings
+
+/**
+ * Knows whether the phone is sitting on its home screen (so the full receive effect may take over) or
+ * someone is using an app (so only the liquid bar appears). Android only tells an app which app is in
+ * front with "Usage access", which the user grants once in Settings; without it the bar is always used.
+ */
+object HomeDetector {
+    fun hasUsageAccess(context: Context): Boolean = runCatching {
+        val ops = context.getSystemService(AppOpsManager::class.java)
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+        } else {
+            @Suppress("DEPRECATION")
+            ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+        }
+        mode == AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
+
+    fun usageAccessIntent(context: Context): Intent =
+        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+    /** The screen is on and unlocked; nothing should pop over a locked phone. */
+    fun inUse(context: Context): Boolean {
+        val power = context.getSystemService(PowerManager::class.java)
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        return power?.isInteractive == true && keyguard?.isKeyguardLocked != true
+    }
+
+    fun onHomeScreen(context: Context): Boolean {
+        if (!hasUsageAccess(context)) return false
+        val launcher = context.packageManager.resolveActivity(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0,
+        )?.activityInfo?.packageName ?: return false
+        return runCatching {
+            val usage = context.getSystemService(UsageStatsManager::class.java)
+            val now = System.currentTimeMillis()
+            val events = usage.queryEvents(now - 60 * 60_000L, now)
+            val event = UsageEvents.Event()
+            var front: String? = null
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                val resumed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) UsageEvents.Event.ACTIVITY_RESUMED
+                    else @Suppress("DEPRECATION") UsageEvents.Event.MOVE_TO_FOREGROUND
+                if (event.eventType == resumed) front = event.packageName
+            }
+            front == launcher
+        }.getOrDefault(false)
+    }
+}

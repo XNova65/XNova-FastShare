@@ -1,0 +1,1841 @@
+package com.fastshare.android
+
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import androidx.annotation.RequiresApi
+import com.fastshare.android.turbo.TurboConnection
+import com.fastshare.android.turbo.TurboLink
+import com.fastshare.android.turbo.TurboOffer
+import com.fastshare.android.turbo.TurboRendezvousClient
+import com.fastshare.android.turbo.TurboRequestClient
+import com.fastshare.android.transfer.FolderReader
+import com.fastshare.android.transfer.measuredSize
+import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import com.fastshare.android.model.IncomingOffer
+import com.fastshare.android.model.NearbyReceiver
+import com.fastshare.android.model.SelectedFile
+import com.fastshare.android.model.TransferProgress
+import com.fastshare.android.model.UiState
+import com.fastshare.android.network.AvatarClient
+import com.fastshare.android.network.LanClientCallbacks
+import com.fastshare.android.network.PhoneInviteReady
+import com.fastshare.android.network.LanServerCallbacks
+import com.fastshare.android.network.LanTransferClient
+import com.fastshare.android.network.SendOutcome
+import com.fastshare.android.network.friendlySendError
+import com.fastshare.android.network.LanTransferServer
+import com.fastshare.android.network.LanDiscoveryService
+import com.fastshare.android.network.Pairing
+import com.fastshare.android.network.TrustedDevice
+import com.fastshare.android.network.TrustedDeviceStore
+import com.fastshare.android.network.currentWifiAddress
+import com.fastshare.android.transfer.selectedFile
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * Owns discovery and transfers for the whole app process, so a transfer outlives the screen.
+ * [TransferService] keeps the process alive while files are moving.
+ */
+class TransferController private constructor() : LanServerCallbacks, LanClientCallbacks {
+    companion object {
+        /** How long a held direct link stays up after FastShare leaves the screen. */
+        const val HELD_LINK_GRACE_MILLIS = 3 * 60_000L
+        /** A device not heard from for this long is taken off the list. */
+        const val PEER_GONE_MILLIS = 25_000L
+        val shared = TransferController()
+        private const val PREFS = "settings"
+
+        fun backgroundEnabled(context: Context): Boolean =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("background", true)
+    }
+
+    @Volatile var appVisible = false
+        private set
+    /** True while the Add a device screen is open, which allows new pairings even under Only my devices. */
+    @Volatile var pairingOpen = false
+    private var trust: TrustedDeviceStore? = null
+    @Volatile private var pairingLatch: CountDownLatch? = null
+    @Volatile private var pairingDecision = false
+    @Volatile private var networkWatcher: android.net.ConnectivityManager.NetworkCallback? = null
+    private var ble: com.fastshare.android.turbo.BleLinkService? = null
+    @Volatile private var pendingJoin: java.util.concurrent.atomic.AtomicBoolean? = null
+    /** The connection waiting for the other person to press Accept, so Stop can end the wait. */
+    @Volatile private var askSocket: java.net.Socket? = null
+    /** Visible over Wi-Fi Direct, waiting for the PC to link. */
+    @Volatile private var p2pHost: com.fastshare.android.turbo.P2pHost? = null
+
+    override fun p2pIdentity(): Pair<String?, String?>? = p2pHost?.let { it.name to it.address }
+    /** Set by Stop: every join and wait in progress gives up. */
+    @Volatile private var stopFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val bluetoothCooldown = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val pairingInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var turboServer: LanTransferServer? = null
+
+    /** Sending has its own callbacks, so a send's status never clears a receive's, or the other way round. */
+    private val sendCallbacks = object : LanClientCallbacks {
+        override fun onStatus(message: String) {
+            _state.update { it.copy(status = message, error = if (message.startsWith("Transfer stopped:")) message.substringAfter(':').trim() else it.error) }
+            if (message.startsWith("Sent ")) recordSummary(message)
+            if (message.startsWith("Transfer stopped:") || message.startsWith("Transfer cancelled")) {
+                _state.update { it.copy(transfer = null, activeDeviceId = null, viaDirectLink = false) }
+            }
+        }
+        override fun onProgress(progress: TransferProgress) = this@TransferController.onProgress(progress)
+        override fun confirmPairingCode(code: String) = true
+        override fun sentWithSnap() = sendingWithSnap
+    }
+    val backgroundEnabled: Boolean get() = _state.value.backgroundEnabled
+
+    private val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var serviceWatcherStarted = false
+    @Volatile private var pendingReceiver: NearbyReceiver? = null
+    private val _state = MutableStateFlow(UiState())
+    val state: StateFlow<UiState> = _state.asStateFlow()
+
+    private var appContext: Context? = null
+    private var server: LanTransferServer? = null
+    @Volatile private var client: LanTransferClient? = null
+    private val fileIds = mutableMapOf<String, String>()
+    @Volatile private var offerDecisionLatch: CountDownLatch? = null
+    @Volatile private var offerDecision: Boolean = false
+    @Volatile private var pendingTurboOffer: TurboOffer? = null
+    /** Debug builds only: lets an ADB test stand in for tapping the first nearby PC. */
+    @Volatile var debugAutoSend = false
+    /** Debug builds only: the auto-send goes to the nearby device whose name contains this. */
+    @Volatile var debugTarget: String? = null
+    /** Debug builds only: incoming offers are accepted without the prompt. */
+    @Volatile var debugAutoAccept = false
+    @Volatile private var turboDone: CountDownLatch? = null
+    @Volatile private var firstProgressNanos = 0L
+    @Volatile private var firstProgressBytes = 0L
+    @Volatile private var lastProgressNanos = 0L
+    @Volatile private var lastProgressBytes = 0L
+
+    fun openTurboScanner() {
+        if (_state.value.turboActive) return
+        _state.update { it.copy(turboScanning = true, error = null, turboSummary = null) }
+    }
+
+    fun closeTurboScanner() {
+        _state.update { it.copy(turboScanning = false) }
+    }
+
+    /** Handles a scanned PC code. If the PC is receiving, files are chosen first and the link starts after. */
+    fun onTurboOffer(offer: TurboOffer) {
+        _state.update { it.copy(turboScanning = false, error = null, turboSummary = null) }
+        if (_state.value.turboActive) return
+        if (!TurboLink.isSupported()) {
+            _state.update { it.copy(error = "Turbo needs Android 10 or newer. Use the same Wi-Fi mode instead.") }
+            return
+        }
+        if (offer.pcReceives && _state.value.selectedFiles.isEmpty()) {
+            pendingTurboOffer = offer
+            _state.update { it.copy(turboNeedsFiles = true, turboStatus = "Choose the files to send to ${offer.pcName}") }
+            return
+        }
+        runTurbo(offer)
+    }
+
+    fun turboFilePickerShown() {
+        _state.update { it.copy(turboNeedsFiles = false) }
+    }
+
+    fun cancelTurbo() {
+        AppLog.i("Phase: direct link cancel requested")
+        stopFlag.set(true)
+        pendingJoin?.set(true)
+        runCatching { askSocket?.close() }
+        client?.cancel()
+        turboServer?.cancelActive()
+        held?.server?.cancelActive()
+        turboDone?.countDown()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun joinAndTransfer(context: Context, offer: TurboOffer) {
+        _state.update { it.copy(turboStatus = "Joining ${offer.pcName}…") }
+        val cancel = stopFlag
+        pendingJoin = cancel
+        val p2p = p2pHost
+        val joined = try {
+            if (com.fastshare.android.turbo.P2pHost.isMarker(offer)) {
+                requireNotNull(p2p) { "Wi-Fi Direct isn't ready" }.connection(45_000, cancel)
+            } else TurboLink.join(context, offer, cancelled = cancel)
+        } catch (error: Throwable) {
+            p2p?.close()
+            throw error
+        } finally {
+            pendingJoin = null
+            if (p2pHost === p2p) p2pHost = null
+        }
+        joined.use { connection ->
+            _state.update { it.copy(turboStatus = "Direct link up with ${offer.pcName}", viaDirectLink = true) }
+            val reached = connection.gateway?.hostAddress?.let { offer.copy(host = it) } ?: offer
+            if (reached.pcReceives) sendOverTurbo(context, reached, connection)
+            else receiveOverTurbo(context, reached, connection, announce = !com.fastshare.android.turbo.P2pHost.isMarker(offer),
+                linkAlive = { p2p?.stillLinked() ?: true })
+        }
+    }
+
+    private fun runTurbo(offer: TurboOffer) {
+        val context = appContext ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        firstProgressNanos = 0L
+        stopFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        _state.update { it.copy(turboActive = true, transfer = null, error = null) }
+        Thread({
+            try {
+                joinAndTransfer(context, offer)
+            } catch (_: com.fastshare.android.turbo.JoinCancelled) {
+                // Stopped, or the files came over Wi-Fi instead: nothing went wrong.
+            } catch (error: Throwable) {
+                AppLog.w("Direct link failed", error)
+                if (!stopFlag.get()) _state.update { it.copy(error = "Couldn't open the direct link to ${offer.pcName}. ${friendlySendError(error, offer.pcName)}") }
+            } finally {
+                _state.update { it.copy(turboActive = false, turboStatus = null, sending = false, viaDirectLink = false) }
+            }
+        }, "FastShare-Turbo").start()
+    }
+
+    /** A direct link kept up with a paired PC while FastShare is on screen: its offer, the link, and this phone's receiver on it. */
+    private class HeldLink(val fingerprint: String, val offer: TurboOffer, val connection: TurboConnection, val server: LanTransferServer,
+                           val host: com.fastshare.android.turbo.P2pHost) {
+        fun close() {
+            runCatching { server.close() }
+            runCatching { connection.close() }
+        }
+    }
+
+    @Volatile private var held: HeldLink? = null
+    @Volatile private var holdingFor: String? = null
+    private val holding = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** The PC link still being formed (so a phone-to-phone link can cancel it: Wi-Fi Direct does one at a time). */
+    @Volatile private var formingHost: com.fastshare.android.turbo.P2pHost? = null
+    /** A phone-to-phone link is up: the PC link isn't re-formed meanwhile. */
+    @Volatile private var phoneLinkActive = false
+    @Volatile private var lastHoldAttempt = 0L
+    @Volatile private var heldReleaseAt = 0L
+
+    /**
+     * Sets up the direct link before anyone taps Send. Forming one takes 5-40 seconds (Windows has to find
+     * the phone over Wi-Fi Direct), while moving 200 MB over it takes about 3. So while FastShare is on
+     * screen and a paired PC is on the same Wi-Fi, the link is formed quietly and kept, and transfers in
+     * either direction start at full speed at once.
+     */
+    /** Starts holding a link with a paired PC. True if one is held or forming for that PC afterwards. */
+    private fun maybeHoldLink(force: Boolean = false, target: NearbyReceiver? = null): Boolean {
+        val context = appContext ?: return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !TurboLink.isSupported()) return false
+        val state = _state.value
+        if (state.linkMode == com.fastshare.android.model.LinkMode.WIFI) return false
+        // Only ever a PC: asked for a link, a phone opens its own group and then cannot join anyone else's.
+        val receiver = com.fastshare.android.model.AdvanceLink.target(
+            state.nearbyReceivers, state.trustedDevices.mapTo(HashSet()) { it.fingerprint }, target) ?: return false
+        held?.let { return it.fingerprint == receiver.certificateFingerprint }
+        if (holding.get()) return holdingFor == receiver.certificateFingerprint
+        // Forming a link before anyone knows what will be sent slows down every early send (the PC's Wi-Fi radio is
+        // busy with it), so only "Fastest" does it up front. Auto forms one on demand, for big sends only.
+        if (!force && (!appVisible || state.busy || state.linkMode != com.fastshare.android.model.LinkMode.DIRECT ||
+                android.os.SystemClock.elapsedRealtime() - lastHoldAttempt < 45_000)) return false
+        // Wi-Fi Direct has one link at a time: never start one while a per-transfer link is in use.
+        if (p2pHost != null || turboServer != null || state.turboActive || phoneLinkActive) return false
+        if (!holding.compareAndSet(false, true)) return holdingFor == receiver.certificateFingerprint
+        holdingFor = receiver.certificateFingerprint
+        lastHoldAttempt = android.os.SystemClock.elapsedRealtime()
+        Thread({
+            var p2p: com.fastshare.android.turbo.P2pHost? = null
+            try {
+                val t0 = android.os.SystemClock.elapsedRealtime()
+                p2p = com.fastshare.android.turbo.P2pHost.open(context) ?: return@Thread
+                formingHost = p2p
+                val offer = TurboRequestClient.request(receiver, p2p, hold = true)
+                if (offer == null || !offer.pcReceives || !com.fastshare.android.turbo.P2pHost.isMarker(offer)) {
+                    AppLog.i("Phase: PC didn't hold a direct link")
+                    p2p.close()
+                    return@Thread
+                }
+                val connection = p2p.connection(20_000, null)
+                val linkServer = LanTransferServer(context, this)
+                linkServer.startTurbo(connection.localAddress)
+                held = HeldLink(receiver.certificateFingerprint, offer, connection, linkServer, p2p)
+                formingHost = null
+                _state.update { it.copy(linkReady = true) }
+                AppLog.i("Phase: direct link held with ${offer.pcName} in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
+                val host = p2p
+                while (held != null) {
+                    Thread.sleep(2_000)
+                    // In the background the link is kept for a few minutes after the last transfer.
+                    if (!appVisible && (_state.value.busy || heldReleaseAt == 0L)) heldReleaseAt = android.os.SystemClock.elapsedRealtime() + HELD_LINK_GRACE_MILLIS
+                    val idle = !appVisible && !_state.value.busy && heldReleaseAt != 0L &&
+                        android.os.SystemClock.elapsedRealtime() > heldReleaseAt
+                    // A PC that isn't paired keeps the link only as long as the permission to send what was accepted.
+                    val notPaired = LanTransferServer.debugTreatAsStranger || trust?.isTrusted(receiver.certificateFingerprint) != true
+                    val strangerDone = notPaired && _state.value.transfer == null && !_state.value.sending &&
+                        !LanTransferServer.linkGrants.allowsLink(receiver.certificateFingerprint)
+                    if (!host.stillLinked() || idle || strangerDone) {
+                        AppLog.i("Phase: held link ends (${if (strangerDone) "not a paired PC, done" else if (idle) "app closed" else "link dropped"})")
+                        releaseHeld()
+                    }
+                }
+            } catch (error: Throwable) {
+                AppLog.w("Couldn't hold a direct link", error)
+                if (held == null) runCatching { p2p?.close() }
+            } finally {
+                formingHost = null
+                if (held == null) holdingFor = null
+                holding.set(false)
+            }
+        }, "FastShare-HoldLink").apply { isDaemon = true }.start()
+        return true
+    }
+
+    private fun releaseHeld() {
+        val link = held ?: return
+        held = null
+        holdingFor = null
+        link.close()
+        _state.update { it.copy(linkReady = false) }
+    }
+
+    private fun sendOverTurbo(context: Context, offer: TurboOffer, connection: TurboConnection): SendOutcome {
+        val files = _state.value.selectedFiles
+        val ids = idsFor(files)
+        val transferClient = LanTransferClient(context, sendCallbacks)
+        client = transferClient
+        _state.update { it.copy(sending = true, viaDirectLink = true) }
+        try {
+            return transferClient.send(offer.host, offer.port, offer.sessionId, offer.fingerprint,
+                DeviceName.value, files, ids, connection.network, offer.pcName)
+        } finally {
+            client = null
+        }
+    }
+
+    private fun idsFor(files: List<SelectedFile>): List<String> = synchronized(fileIds) {
+        // Size and date are part of the key, so a changed file never resumes from an old partial copy.
+        files.map { file -> fileIds.getOrPut("${file.uri}|${file.size}") { UUID.randomUUID().toString().replace("-", "") } }
+    }
+
+    private fun receiveOverTurbo(context: Context, offer: TurboOffer, connection: TurboConnection, announce: Boolean = true,
+                                 linkAlive: () -> Boolean = { true }) {
+        // The same-Wi-Fi receiver keeps running: both listen on their own address, so a fallback from
+        // the PC never finds this phone deaf, and nothing arriving over Wi-Fi is cut off.
+        val done = CountDownLatch(1)
+        turboDone = done
+        val linkServer = LanTransferServer(context, this)
+        turboServer = linkServer
+        try {
+            val session = linkServer.startTurbo(connection.localAddress)
+            // Over Wi-Fi Direct the PC already knows where to send: this phone's usual receiver, on the link.
+            if (announce) TurboRendezvousClient.announce(connection, offer, session, DeviceName.value)
+            _state.update { it.copy(turboStatus = "Waiting for files from ${offer.pcName}") }
+            // The PC sends straight away; if nothing starts within 90 seconds, leave the link.
+            val deadline = System.currentTimeMillis() + 90_000
+            while (!done.await(500, TimeUnit.MILLISECONDS)) {
+                if (stopFlag.get()) break
+                val state = _state.value
+                if (state.transfer == null && !state.receivingSoon && System.currentTimeMillis() > deadline) break
+                // The PC finished over Wi-Fi and closed the link: nothing more will come this way.
+                if (state.transfer == null && !linkAlive()) break
+            }
+        } finally {
+            turboDone = null
+            turboServer = null
+            linkServer.close()
+        }
+    }
+
+    private fun recordSummary(message: String) {
+        val nanos = lastProgressNanos - firstProgressNanos
+        val bytes = lastProgressBytes - firstProgressBytes
+        val summary = if (firstProgressNanos != 0L && nanos > 0 && bytes > 0) {
+            val seconds = nanos / 1e9
+            String.format(Locale.US, "Average %.1f MB/s · %.1f s", bytes / 1e6 / seconds, seconds)
+        } else null
+        val title = message.substringBefore(" in Downloads").replace(" verified", "")
+            .replace(" 1 file(s)", " 1 file").replace("file(s)", "files")
+        val seconds = if (firstProgressNanos != 0L && nanos > 0) nanos / 1e9 else null
+        firstProgressNanos = 0L
+        val now = _state.value
+        val received = message.startsWith("Received ")
+        val files = if (received) now.incomingFiles.map { Triple(it.name, it.size, it.mimeType) to it.folder }
+        else now.selectedFiles.map { Triple(it.name, it.size, it.mimeType) to it.folder }
+        val peer = if (received) now.lastSender else now.nearbyReceivers.firstOrNull { it.deviceId == now.activeDeviceId }?.displayName
+        val total = files.sumOf { it.first.second }
+        val stats = com.fastshare.android.model.DoneStats(total, seconds, files.size, peer, received)
+        val history = appContext?.takeIf { files.isNotEmpty() }?.let { context ->
+            runCatching {
+                com.fastshare.android.model.HistoryStore.add(context, com.fastshare.android.model.HistoryEntry(
+                    time = System.currentTimeMillis(), received = received, peer = peer ?: "Nearby device",
+                    firstName = files.first().first.first, firstMime = files.first().first.third, count = files.size, bytes = total,
+                    speed = seconds?.let { s -> (bytes / s).toLong() }?.takeIf { bytes > 0 },
+                    folder = files.first().second?.substringBefore('/'),
+                    firstUri = if (received) null else now.selectedFiles.firstOrNull()?.uri?.toString(),
+                ))
+            }.getOrNull()
+        }
+        _state.update { it.copy(doneTitle = title, turboSummary = summary, transfer = null, doneStats = stats, history = history ?: it.history) }
+        if (!received) {
+            // "Sent" stays a moment, then the screen starts fresh, so old files are never left chosen by accident.
+            val shown = Any()
+            sentShown = shown
+            freshStart.postDelayed({
+                val s = _state.value
+                if (sentShown === shown && s.doneTitle == title && !s.busy && !s.sending) dismissDone()
+            }, SENT_RESULT_MILLIS)
+        }
+    }
+
+    private val freshStart = android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile private var sentShown: Any? = null
+
+    /** Drops chosen files the phone no longer lets FastShare read, and says so. */
+    private fun dropUnreadable(): Boolean {
+        val context = appContext ?: return false
+        val files = _state.value.selectedFiles
+        if (files.isEmpty()) return false
+        val (kept, lost) = com.fastshare.android.model.SelectionCheck.readableOnly(files) { file ->
+            context.contentResolver.openFileDescriptor(file.uri, "r")?.use { true } ?: false
+        }
+        if (lost == 0) return false
+        AppLog.i("Phase: $lost chosen file(s) can no longer be read; dropped")
+        _state.update {
+            if (it.selectedFiles != files || it.busy) it
+            else it.copy(selectedFiles = kept, error = if (lost == 1 && files.size == 1)
+                "FastShare can no longer open that file. Choose it again with Choose files."
+                else "FastShare can no longer open $lost of the chosen files. Choose them again with Choose files.")
+        }
+        return true
+    }
+
+    fun attach(context: Context) {
+        if (appContext != null) return
+        LanDiscoveryService.onGoodbye = ::onPeerGone
+        LanDiscoveryService.localAvatarTag = { appContext?.let(DeviceProfile::ownTag) }
+        val app = context.applicationContext
+        appContext = app
+        DeviceName.init(app)
+        _state.update { it.copy(deviceName = DeviceName.value, photoPublic = DeviceProfile.isPublic(app)) }
+        com.fastshare.android.receive.ReceiveFx.onStop = { AppLog.i("Phase: Stop pressed on the floating card"); stopTransfer() }
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val store = TrustedDeviceStore.get(app)
+        trust = store
+        store.onChanged = {
+            _state.update { it.copy(trustedDevices = store.all) }
+            applyBluetooth()
+        }
+        _state.update {
+            it.copy(trustedDevices = store.all, backgroundEnabled = prefs.getBoolean("background", true),
+                onlyMyDevices = prefs.getBoolean("onlyMine", false), useBluetooth = prefs.getBoolean("bluetooth", true),
+                linkMode = com.fastshare.android.model.LinkMode.of(prefs.getString("linkMode", null)),
+                history = com.fastshare.android.model.HistoryStore.load(app))
+        }
+        ble = com.fastshare.android.turbo.BleLinkService(app)
+        watchNetwork(app)
+        watchBluetooth(app)
+        applyBluetooth()
+        if (_state.value.backgroundEnabled) TransferService.start(app)
+        startReceiver(quiet = !appVisible)
+        if (!serviceWatcherStarted) {
+            serviceWatcherStarted = true
+            controllerScope.launch {
+                state.map { it.busy }.distinctUntilChanged().collect { busy ->
+                    if (busy) appContext?.let(TransferService::start)
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    fun startReceiver(quiet: Boolean = false): Boolean {
+        val context = appContext ?: return false
+        if (server != null) return true
+        val receiver = LanTransferServer(context, this)
+        return try {
+            val session = receiver.start()
+            server = receiver
+            _state.update { it.copy(receiverSession = session, status = "Ready to receive from your PC") }
+            true
+        } catch (error: Throwable) {
+            AppLog.w("Receiver could not start", error)
+            receiver.close()
+            if (!quiet) _state.update { it.copy(error = "Can't connect on this Wi-Fi. Check both devices are on the same network and try again.", status = "Receiver is off") }
+            false
+        }
+    }
+
+    /**
+     * After a Turbo transfer the phone takes a few seconds to rejoin its normal Wi-Fi, so becoming
+     * visible again is retried quietly instead of showing an error that isn't real.
+     */
+    private fun restartReceiverAfterTurbo() {
+        Thread({
+            repeat(20) {
+                if (startReceiver(quiet = true)) return@Thread
+                Thread.sleep(1_500)
+            }
+            startReceiver()
+        }, "FastShare-Rejoin").start()
+    }
+
+    private var leftScreenAt = 0L
+    private val AWAY_BEFORE_FRESH_START_MILLIS = 8_000L
+    /** How long "Sent" stays on screen before it starts fresh with Choose files. */
+    private val SENT_RESULT_MILLIS = 6_000L
+
+    /** The activity is on screen. Announces faster while it is, and goes quiet when it isn't. */
+    fun setAppVisible(visible: Boolean) {
+        if (appVisible != visible) AppLog.i("App ${if (visible) "on screen" else "left the screen"}")
+        appVisible = visible
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!visible) leftScreenAt = now
+        // Back from elsewhere after a send: start fresh, ready to share again (like Quick Share), not on "Sent".
+        // Only after a real absence: rotating the phone or a quick lock and unlock restarts the screen too,
+        // and must not wipe the summary or the chosen files.
+        val s = _state.value
+        if (visible && now - leftScreenAt >= AWAY_BEFORE_FRESH_START_MILLIS &&
+            s.doneTitle != null && s.doneTitle?.startsWith("Received") != true && !s.busy) dismissDone()
+        // Chosen files may have become unreadable while the app was away (the sharing app took its permission back).
+        if (visible && s.selectedFiles.isNotEmpty() && !s.busy) Thread({ dropUnreadable() }, "FastShare-CheckSelection").start()
+        // A held link is let go a few minutes after the app leaves the screen.
+        heldReleaseAt = if (visible) 0L else android.os.SystemClock.elapsedRealtime() + HELD_LINK_GRACE_MILLIS
+        if (visible) maybeHoldLink()
+        server?.setBeaconInterval(if (visible) LanTransferServer.OPEN_BEACON_MILLIS else LanTransferServer.BACKGROUND_BEACON_MILLIS)
+        applyBluetooth()
+        if (visible) {
+            appContext?.let(TransferService::clearPrompts)
+            OverlayCard.dismiss()
+            com.fastshare.android.receive.ReceiveFx.dismiss()
+            Thread({ runCatching { refreshReceiver() }.onFailure { AppLog.w("Refresh failed", it) } }, "FastShare-Refresh").start()
+        } else if (!_state.value.backgroundEnabled && !_state.value.busy) {
+            // Background receiving is off: stop being visible once the app is out of sight.
+            Thread({ runCatching { stopReceiver() } }, "FastShare-Hide").start()
+        }
+    }
+
+    fun setBackgroundEnabled(enabled: Boolean) {
+        val context = appContext ?: return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("background", enabled).apply()
+        _state.update { it.copy(backgroundEnabled = enabled) }
+        applyBluetooth()
+        if (enabled) TransferService.start(context) else if (!_state.value.busy) TransferService.stop(context)
+    }
+
+    fun setUseBluetooth(enabled: Boolean) {
+        val context = appContext ?: return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("bluetooth", enabled).apply()
+        _state.update { it.copy(useBluetooth = enabled) }
+        applyBluetooth()
+    }
+
+    /**
+     * Listens over Bluetooth for a paired PC that has opened the direct link for this phone. Runs
+     * while background receiving is on (or the app is open), and only when the user allows it.
+     */
+    fun applyBluetooth() {
+        val service = ble ?: return
+        val state = _state.value
+        val wanted = state.useBluetooth && (state.backgroundEnabled || appVisible) && state.trustedDevices.any { it.linkSecret != null }
+        if (wanted) service.startListening(::onBluetoothPayload) else service.stopListening()
+    }
+
+    private fun onBluetoothPayload(payload: ByteArray) {
+        val pc = com.fastshare.android.turbo.LinkKeys.match(payload, com.fastshare.android.turbo.LinkKeys.OFFER_LINK,
+            trust?.all.orEmpty(), System.currentTimeMillis()) ?: return
+        val state = _state.value
+        if (state.busy || !TurboLink.isSupported()) return
+        // The PC repeats its call for a minute; answer once, not after every failed attempt.
+        val now = System.currentTimeMillis()
+        if (now - (bluetoothCooldown[pc.fingerprint] ?: 0L) < 90_000) return
+        bluetoothCooldown[pc.fingerprint] = now
+        AppLog.i("Bluetooth call from ${pc.name}")
+        // A paired PC with no shared Wi-Fi has opened its direct link for this phone: join it and receive.
+        runTurbo(com.fastshare.android.turbo.LinkKeys.offer(pc, pcSends = true))
+    }
+
+    /** Sends to a paired PC with no shared Wi-Fi: ask it over Bluetooth to open the link, then join and send. */
+    private fun sendOverBluetooth(context: Context, pc: TrustedDevice): Boolean {
+        val secret = pc.linkSecret ?: return false
+        val service = ble ?: return false
+        if (!_state.value.useBluetooth || !TurboLink.isSupported() || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        _state.update { it.copy(turboStatus = "No shared Wi-Fi. Reaching ${pc.name} over Bluetooth…") }
+        if (!service.advertise(com.fastshare.android.turbo.LinkKeys.payload(secret, com.fastshare.android.turbo.LinkKeys.REQUEST_LINK, System.currentTimeMillis()), 60_000)) {
+            _state.update { it.copy(error = "Turn on Bluetooth to send without a shared Wi-Fi network") }
+            return true
+        }
+        try {
+            val offer = com.fastshare.android.turbo.LinkKeys.offer(pc, pcSends = false)
+            TurboLink.join(context, offer, timeoutMillis = 60_000, cancelled = stopFlag).use { connection ->
+                service.stopAdvertising()
+                _state.update { it.copy(turboStatus = "Direct link up with ${pc.name}", viaDirectLink = true) }
+                val target = connection.gateway?.hostAddress?.let { offer.copy(host = it) } ?: offer
+                // The PC starts its receiver as the link comes up; give it a moment if it isn't listening yet.
+                var attempt = 0
+                while (sendOverTurbo(context, target, connection) == SendOutcome.NOT_STARTED && !stopFlag.get()) {
+                    if (++attempt >= 8) {
+                        _state.update { it.copy(error = friendlySendError(client?.lastError ?: java.io.IOException(), pc.name)) }
+                        break
+                    }
+                    Thread.sleep(750)
+                }
+            }
+        } catch (_: com.fastshare.android.turbo.JoinCancelled) {
+        } catch (error: Throwable) {
+            AppLog.w("Bluetooth send failed", error)
+            _state.update { it.copy(error = "Couldn't reach ${pc.name} over Bluetooth. Check its Bluetooth is on and FastShare is running.") }
+        } finally {
+            service.stopAdvertising()
+        }
+        return true
+    }
+
+    private fun reachable(receiver: NearbyReceiver): Boolean = runCatching {
+        java.net.Socket().use { it.connect(java.net.InetSocketAddress(receiver.address, receiver.port), 2_000) }
+    }.isSuccess
+
+    fun setLinkMode(mode: com.fastshare.android.model.LinkMode) {
+        val context = appContext ?: return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("linkMode", mode.key).apply()
+        _state.update { it.copy(linkMode = mode) }
+    }
+
+    fun setOnlyMyDevices(enabled: Boolean) {
+        val context = appContext ?: return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("onlyMine", enabled).apply()
+        _state.update { it.copy(onlyMyDevices = enabled) }
+    }
+
+    /** Starts pairing with a nearby device. Both screens show a code to compare. */
+    fun pair(receiver: NearbyReceiver) {
+        val store = trust ?: return
+        // One pairing at a time, so a double tap can't leave a second prompt waiting.
+        if (!pairingInProgress.compareAndSet(false, true)) return
+        _state.update { it.copy(pairingStatus = "Connecting to ${receiver.displayName}…", pairingBusy = true) }
+        Thread({
+            val result = runCatching { Pairing.initiate(receiver, store, DeviceName.value, ::askPairing) }
+            result.exceptionOrNull()?.let { AppLog.w("Pairing failed", it) }
+            pairingInProgress.set(false)
+            _state.update {
+                it.copy(pairingBusy = false, pairingStatus = when {
+                    result.getOrNull() == true -> "${receiver.displayName} is now one of your devices"
+                    result.isSuccess -> "Pairing cancelled"
+                    else -> "Couldn't pair with ${receiver.displayName}. Check FastShare is open on it, then try again."
+                })
+            }
+        }, "FastShare-Pair").start()
+    }
+
+    fun unpair(device: TrustedDevice) {
+        val store = trust ?: return
+        Thread({
+            val delivered = runCatching { Pairing.unpair(device, store) }.onFailure { AppLog.w("Unpair failed", it) }.getOrDefault(false)
+            // Out of reach right now: tell it the next time it's seen, so it stops trusting this phone too.
+            if (!delivered) appContext?.let { pendingUnpairs(it).edit().putString(device.fingerprint, device.name).apply() }
+        }, "FastShare-Unpair").start()
+    }
+
+    fun answerPairing(accepted: Boolean) {
+        pairingDecision = accepted
+        pairingLatch?.countDown()
+    }
+
+    private fun askPairing(request: Pairing.Request): Boolean {
+        pairingDecision = false
+        val latch = CountDownLatch(1)
+        pairingLatch = latch
+        _state.update { it.copy(pairingPrompt = request) }
+        if (!appVisible) appContext?.let { TransferService.notifyPairing(it, request) }
+        return try {
+            latch.await(2, TimeUnit.MINUTES) && pairingDecision
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } finally {
+            pairingLatch = null
+            _state.update { it.copy(pairingPrompt = null) }
+        }
+    }
+
+    override fun confirmPairing(request: Pairing.Request): Boolean {
+        // A pairing started on this phone already owns the prompt.
+        if (!pairingInProgress.compareAndSet(false, true)) return false
+        try { return askPairing(request) } finally { pairingInProgress.set(false) }
+    }
+
+    override fun onRemotelyUnpaired(name: String) {
+        AppLog.i("$name removed this phone")
+        _state.update { it.copy(pairingStatus = "$name removed this phone from its devices") }
+        appContext?.let { TransferService.notifyUnpaired(it, name) }
+    }
+
+    override fun pairingAllowed(): Boolean = pairingOpen || !_state.value.onlyMyDevices
+
+    override fun onlyMyDevices(): Boolean = receiveWindow.refusesStrangers(_state.value.onlyMyDevices)
+
+    /** "Receive from anyone for a while": lets strangers send, with "Only my devices" still on, until it closes by itself. */
+    val receiveWindow = com.fastshare.android.network.ReceiveWindow()
+
+    fun openReceiveWindow(minutes: Int) {
+        receiveWindow.open(minutes)
+        _state.update { it.copy(receiveOpenUntil = receiveWindow.openUntil) }
+    }
+
+    fun closeReceiveWindow() {
+        receiveWindow.close()
+        _state.update { it.copy(receiveOpenUntil = 0L) }
+    }
+
+    /** Double Snap: hold snap-sent offers for catching, only when the user turned Snap to Catch on. */
+    override fun catchesSnaps(): Boolean = appContext?.let { com.fastshare.android.snap.SnapSettings.load(it).catchOn } == true
+
+    override fun onReceiveStarted(senderName: String, files: List<com.fastshare.android.model.OfferedFile>, fromMyDevice: Boolean) {
+        // Files arriving over Wi-Fi while still waiting to join the direct link: the PC fell back, so stop waiting.
+        if (turboServer == null) pendingJoin?.set(true)
+        _state.update { it.copy(lastSender = senderName, incomingFiles = files, turboStatus = null, receivingSoon = true,
+            viaDirectLink = turboServer != null || held?.server?.hasConnection() == true) }
+        val context = appContext ?: return
+        // In the background the heads-up card vibrates itself; in the app, a light tap marks the start.
+        AppLog.i("Receive started: appVisible=$appVisible")
+        if (appVisible) Haptics.start(context)
+        // Out of the app: the full "developing" effect on the home screen, or the liquid bar over other apps.
+        else if (com.fastshare.android.receive.ReceiveFx.canShow(context)) {
+            val state = _state.value
+            val sender = state.nearbyReceivers.firstOrNull { it.displayName == senderName }
+            com.fastshare.android.receive.ReceiveFx.begin(context, senderName, files, trusted = fromMyDevice,
+                senderIsPhone = sender?.isPhone == true, direct = state.viaDirectLink)
+        }
+    }
+
+    override fun onReceived(senderName: String, fileCount: Int, totalBytes: Long, fromMyDevice: Boolean,
+                            firstSaved: android.net.Uri?, firstName: String, firstMime: String) {
+        _state.update { it.copy(receivingSoon = false) }
+        val context = appContext ?: return
+        // Text or a link from another device goes straight onto the clipboard, ready to paste.
+        if (fileCount == 1 && firstSaved != null && com.fastshare.android.model.TextShare.isTextFile(firstName, totalBytes)) {
+            copyReceivedText(context, firstSaved, senderName)
+        }
+        if (appVisible) Haptics.done(context)
+        else {
+            TransferService.notifyReceived(context, senderName, fileCount, totalBytes, firstSaved, firstName, firstMime)
+            com.fastshare.android.receive.ReceiveFx.finish(context, firstSaved, firstMime)
+        }
+    }
+
+    /** Reads a received text file and puts it on the clipboard. Writing the clipboard is allowed even in the background. */
+    private fun copyReceivedText(context: Context, saved: android.net.Uri, sender: String) {
+        Thread({
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(saved)?.use { it.readBytes() } ?: return@runCatching
+                val text = com.fastshare.android.model.TextShare.decode(bytes) ?: return@runCatching
+                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("FastShare text", text))
+                AppLog.i("Copied text from $sender to the clipboard (${text.length} characters)")
+                _state.update { it.copy(status = "Copied text from $sender") }
+            }.onFailure { AppLog.w("Couldn't copy the received text", it) }
+        }, "FastShare-CopyText").start()
+    }
+
+    override fun ownAvatar(): ByteArray? = appContext?.let(DeviceProfile::ownBytes)
+
+    override fun photoIsPublic(): Boolean = appContext?.let(DeviceProfile::isPublic) == true
+
+    /** Everyone nearby (true) or only paired devices (false) may see this phone's photo. Takes effect at once. */
+    fun setPhotoPublic(public: Boolean) {
+        val context = appContext ?: return
+        DeviceProfile.setPublic(context, public)
+        _state.update { it.copy(photoPublic = public) }
+    }
+
+    /** When a device last said no to a photo request (it keeps its photo private), by fingerprint. */
+    private val avatarDeclinedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** The beacon and the receiver's name are fixed when it starts, so a changed name or photo needs a quick restart. */
+    private fun restartReceiverForProfile() {
+        Thread({
+            runCatching { stopReceiver() }
+            runCatching { startReceiver(quiet = true) }
+        }, "FastShare-ProfileRestart").start()
+    }
+
+    /** The name other devices see for this phone. Blank goes back to the phone's own name. */
+    fun setDeviceName(name: String) {
+        val context = appContext ?: return
+        DeviceName.setCustom(context, name)
+        _state.update { it.copy(deviceName = DeviceName.value) }
+        restartReceiverForProfile()
+    }
+
+    /** Picks [uri] as the photo shown in this phone's circle on paired devices. False if it isn't a picture. */
+    fun setProfilePhoto(uri: Uri): Boolean {
+        val context = appContext ?: return false
+        val ok = DeviceProfile.setOwn(context, uri)
+        if (ok) restartReceiverForProfile()
+        return ok
+    }
+
+    /** Uses a picture the person already cropped in the circle editor as this phone's photo. */
+    fun setProfilePhotoBitmap(square: android.graphics.Bitmap): Boolean {
+        val context = appContext ?: return false
+        val ok = DeviceProfile.setOwnBitmap(context, square)
+        if (ok) restartReceiverForProfile()
+        return ok
+    }
+
+    fun clearProfilePhoto() {
+        val context = appContext ?: return
+        DeviceProfile.clearOwn(context)
+        restartReceiverForProfile()
+    }
+
+    private val nameAskedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * A paired device that announces a different name than the one saved (the person renamed it) is asked, over the secure
+     * link, what it is called now. The saved name changes only on its own answer, and at most one question per 5 minutes.
+     */
+    private fun refreshName(peer: NearbyReceiver) {
+        val saved = trust?.get(peer.certificateFingerprint) ?: return
+        if (saved.name == peer.displayName) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val before = nameAskedAt[peer.certificateFingerprint]
+        if (before != null && now - before < 300_000) return
+        nameAskedAt[peer.certificateFingerprint] = now
+        Thread({
+            runCatching { AvatarClient.fetchName(peer.address, peer.port, peer.certificateFingerprint) }
+                .onSuccess { name -> if (name != null) trust?.rename(peer.certificateFingerprint, name) }
+                .onFailure { AppLog.w("Couldn't ask ${peer.displayName} for its name", it) }
+        }, "FastShare-Name").start()
+    }
+
+    /** Photos currently being fetched, so one device is not asked twice at once. */
+    private val fetchingAvatars = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Keeps a paired device's photo up to date: fetches a new one when its tag changes, forgets it when removed. */
+    private fun syncAvatar(context: Context, peer: NearbyReceiver) {
+        val cachedTag = DeviceProfile.peerTag(context, peer.certificateFingerprint)
+        if (peer.avatarTag == null) {
+            if (cachedTag != null) DeviceProfile.forgetPeer(context, peer.certificateFingerprint)
+            return
+        }
+        if (cachedTag == peer.avatarTag) return
+        // A device that keeps its photo private says no; ask again only now and then, in case it turns public.
+        val declined = avatarDeclinedAt[peer.certificateFingerprint]
+        if (declined != null && android.os.SystemClock.elapsedRealtime() - declined < 120_000) return
+        if (!fetchingAvatars.add(peer.certificateFingerprint)) return
+        Thread({
+            try {
+                val photo = AvatarClient.fetch(peer.address, peer.port, peer.certificateFingerprint)
+                if (photo == null) avatarDeclinedAt[peer.certificateFingerprint] = android.os.SystemClock.elapsedRealtime()
+                else if (photo.tag == peer.avatarTag) DeviceProfile.savePeer(context, peer.certificateFingerprint, photo.tag, photo.bytes)
+            } catch (error: Exception) {
+                AppLog.w("Couldn't get the photo of ${peer.displayName}", error)
+            } finally {
+                fetchingAvatars.remove(peer.certificateFingerprint)
+            }
+        }, "FastShare-Avatar").start()
+    }
+
+    private fun pendingUnpairs(context: Context) = context.getSharedPreferences("pending-unpair", Context.MODE_PRIVATE)
+
+    /** When each device last answered (certificate fingerprint -> elapsed realtime). */
+    private val lastHeard = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Paired devices are listed only while they answer; one that quit drops off the list. */
+    private fun heardRecently(fingerprint: String) =
+        lastHeard[fingerprint]?.let { android.os.SystemClock.elapsedRealtime() - it < PEER_GONE_MILLIS } == true
+
+    /** A device said goodbye (its app quit): take it off the list at once and let go of its link. */
+    private fun onPeerGone(fingerprint: String) {
+        lastHeard.remove(fingerprint)
+        AppLog.i("Phase: a nearby device said goodbye")
+        _state.update { s -> s.copy(nearbyReceivers = s.nearbyReceivers.filter { it.certificateFingerprint != fingerprint }) }
+        if (held?.fingerprint == fingerprint) releaseHeld()
+    }
+
+    override fun onPeerSeen(peer: NearbyReceiver) {
+        lastHeard[peer.certificateFingerprint] = android.os.SystemClock.elapsedRealtime()
+        appContext?.let { context ->
+            val pending = pendingUnpairs(context)
+            if (pending.contains(peer.certificateFingerprint) && trust?.isTrusted(peer.certificateFingerprint) != true) {
+                Thread({
+                    if (Pairing.tellUnpaired(peer.address, peer.port, peer.certificateFingerprint)) {
+                        pending.edit().remove(peer.certificateFingerprint).apply()
+                        AppLog.i("Delivered a missed unpair to ${peer.displayName}")
+                    }
+                }, "FastShare-Unpair-Later").start()
+            }
+        }
+        trust?.updateAddress(peer.certificateFingerprint, peer.address, peer.port)
+        peer.platform?.let { trust?.updatePlatform(peer.certificateFingerprint, it) }
+        appContext?.let { syncAvatar(it, peer) }
+        refreshName(peer)
+        if (appVisible) _state.update { state ->
+            if (state.nearbyReceivers.any { it == peer }) state
+            else state.copy(nearbyReceivers = (state.nearbyReceivers.filterNot { it.deviceId == peer.deviceId } + peer).sortedBy { it.displayName.lowercase() })
+        }
+    }
+
+    /** Restarts listening whenever Bluetooth comes back on, for example after the phone starts up. */
+    private fun watchBluetooth(context: Context) {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: android.content.Intent) {
+                when (intent.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, -1)) {
+                    android.bluetooth.BluetoothAdapter.STATE_ON -> { ble?.reset(); applyBluetooth() }
+                    android.bluetooth.BluetoothAdapter.STATE_OFF -> ble?.reset()
+                }
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(context, receiver,
+            android.content.IntentFilter(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED),
+            androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
+    }
+
+    /** Wi-Fi changed. Moves the receiver to the new address, without polling. */
+    private fun watchNetwork(context: Context) {
+        val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) = refreshReceiver()
+            override fun onLost(network: android.net.Network) = refreshReceiver()
+            override fun onLinkPropertiesChanged(network: android.net.Network, linkProperties: android.net.LinkProperties) = refreshReceiver()
+        }
+        val request = android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build()
+        runCatching { connectivity.registerNetworkCallback(request, callback) }.onSuccess { networkWatcher = callback }
+    }
+
+    @Synchronized
+    fun refreshReceiver() {
+        val context = appContext ?: return
+        if (_state.value.busy) return
+        if (!appVisible && !_state.value.backgroundEnabled) return
+        val current = currentWifiAddress(context)?.hostAddress
+        val bound = server?.boundAddress
+        if (current == bound && (server != null || current == null)) return
+        if (server != null) stopReceiver()
+        if (current != null) startReceiver(quiet = true)
+    }
+
+    @Synchronized
+    fun stopReceiver() {
+        rejectOffer()
+        server?.close()
+        server = null
+        _state.update { it.copy(receiverSession = null, incomingOffer = null, status = "Receiver stopped") }
+    }
+
+    fun selectUris(uris: List<Uri>) {
+        val context = appContext ?: return
+        Thread({
+            val selected = uris.mapNotNull { uri ->
+                runCatching {
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    resolveSize(context, selectedFile(context, uri))
+                }.onFailure { AppLog.w("Couldn't read a chosen file", it) }.getOrNull()
+            }
+            if (selected.isEmpty()) pickerCancelled()
+            else applySelection(selected, notice = if (selected.size < uris.size)
+                "FastShare couldn't read ${uris.size - selected.size} of the chosen files." else null)
+        }, "FastShare-Select").start()
+    }
+
+    /** Sends a whole folder. Each file keeps its place inside the folder on the receiver. */
+    fun selectFolder(tree: Uri) {
+        val context = appContext ?: return
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        _state.update { it.copy(status = "Reading folder…") }
+        Thread({
+            val files = runCatching { FolderReader.read(context, tree) }.getOrElse { emptyList() }
+            if (files.isEmpty()) {
+                _state.update { it.copy(error = "That folder has no files to send") }
+            } else if (files.size > 10_000) {
+                _state.update { it.copy(error = "Choose a folder with up to 10,000 files") }
+            } else {
+                // A file that can't be read is left out (and said so) rather than stopping the whole folder.
+                val readable = files.mapNotNull { file -> runCatching { resolveSize(context, file) }.getOrNull() }
+                if (readable.isEmpty()) _state.update { it.copy(error = "FastShare couldn't read the files in that folder") }
+                else {
+                    applySelection(readable, notice = if (readable.size < files.size)
+                        "Left out ${files.size - readable.size} files FastShare couldn't read." else null)
+                }
+            }
+        }, "FastShare-Folder").start()
+    }
+
+    /**
+     * Some apps share files without a size. The size is read from the file itself, or, as a last
+     * resort, the file is copied into private storage first so it can still be sent and verified.
+     */
+    private fun resolveSize(context: Context, file: SelectedFile): SelectedFile {
+        if (file.sizeKnown) return file
+        measuredSize(context, file.uri)?.let { return file.copy(size = it, sizeKnown = true) }
+        return runCatching {
+            val directory = java.io.File(context.cacheDir, "shared/${UUID.randomUUID()}").apply { mkdirs() }
+            val copy = java.io.File(directory, file.name)
+            requireNotNull(context.contentResolver.openInputStream(file.uri)).use { input ->
+                copy.outputStream().use { output -> input.copyTo(output, 1024 * 1024) }
+            }
+            file.copy(uri = Uri.fromFile(copy), size = copy.length(), sizeKnown = true)
+        }.getOrElse { error ->
+            // Nothing could be read at all: say so now instead of showing "0 B" and failing at send.
+            throw java.io.IOException("Couldn't read ${file.name}", error)
+        }
+    }
+
+    private fun applySelection(selected: List<SelectedFile>, notice: String? = null) {
+        // Files shared in while a transfer is running must not disturb it (its receiver, progress and summary).
+        if (_state.value.busy) {
+            _state.update { it.copy(error = "Wait for the current transfer to finish, then share those files again.") }
+            return
+        }
+        // New files go straight in, even from the "Sent" screen: no need to tap Done or reopen the app first.
+        _state.update { it.copy(selectedFiles = selected, error = notice, transfer = null, doneTitle = null, turboSummary = null, activeDeviceId = null) }
+        val tapped = pendingReceiver
+        if (tapped != null && selected.isNotEmpty()) {
+            pendingReceiver = null
+            sendTo(tapped)
+            return
+        }
+        val pending = pendingTurboOffer
+        if (pending != null && selected.isNotEmpty()) {
+            pendingTurboOffer = null
+            runTurbo(pending)
+            return
+        }
+    }
+
+    /** The file picker closed without a choice: forget the device or code that was waiting for files. */
+    fun pickerCancelled() {
+        pendingReceiver = null
+        pendingTurboOffer = null
+        _state.update { it.copy(turboStatus = null) }
+    }
+
+    fun clearSelection() {
+        _state.update { it.copy(selectedFiles = emptyList(), transfer = null) }
+    }
+
+    /** Takes one wrongly chosen file out of the selection. */
+    fun removeSelected(uri: android.net.Uri) {
+        _state.update { s -> s.copy(selectedFiles = s.selectedFiles.filterNot { it.uri == uri }) }
+    }
+
+    /** Takes a whole chosen folder (by its top-level name) out of the selection. */
+    fun removeSelectedFolder(name: String) {
+        _state.update { s -> s.copy(selectedFiles = s.selectedFiles.filterNot { it.folder?.substringBefore('/') == name }) }
+    }
+
+    fun findNearbyReceivers() {
+        val context = appContext ?: return
+        if (_state.value.scanningForReceivers) return
+        val localId = _state.value.receiverSession?.deviceId.orEmpty()
+        // Keep the current list on screen while searching, so devices don't flicker away.
+        // Your own PCs show up at once, before the search finishes, so you can tap straight away.
+        val mine = trust?.all.orEmpty().filter { it.address != null && heardRecently(it.fingerprint) }
+            .map { NearbyReceiver(it.deviceId, it.name, it.address!!, it.port, it.deviceId, it.fingerprint, platform = it.platform) }
+        _state.update {
+            it.copy(scanningForReceivers = true,
+                nearbyReceivers = if (it.nearbyReceivers.isEmpty()) mine.sortedBy { peer -> peer.displayName.lowercase() } else it.nearbyReceivers)
+        }
+        // Your PC is known already: start forming the link now, not after the search.
+        maybeHoldLink()
+        Thread({
+            val scanStart = android.os.SystemClock.elapsedRealtime()
+            // Each device shows up the moment it answers, not when the whole search ends.
+            val heard = runCatching {
+                LanDiscoveryService().discover(localId, 2_500) { peer ->
+                    lastHeard[peer.certificateFingerprint] = android.os.SystemClock.elapsedRealtime()
+                    _state.update { s ->
+                        val others = s.nearbyReceivers.filter { it.deviceId != peer.deviceId && it.certificateFingerprint != peer.certificateFingerprint }
+                        s.copy(nearbyReceivers = (others + peer).sortedBy { it.displayName.lowercase() })
+                    }
+                }
+            }.getOrElse { emptyList() }
+            AppLog.i("Phase: LAN scan found ${heard.size} in ${android.os.SystemClock.elapsedRealtime() - scanStart} ms")
+            // Paired devices stay listed while they sleep. Connecting to one wakes it.
+            heard.forEach { lastHeard[it.certificateFingerprint] = android.os.SystemClock.elapsedRealtime() }
+            // A paired device that didn't answer this time stays a little while (one scan can miss it), then
+            // drops off. With no Wi-Fi at all, paired PCs stay so they can still be reached over Bluetooth.
+            val noWifi = runCatching { com.fastshare.android.network.currentWifiAddress(context) == null }.getOrDefault(false)
+            val remembered = trust?.all.orEmpty().filter { device ->
+                device.address != null && heard.none { it.certificateFingerprint == device.fingerprint } &&
+                    (heardRecently(device.fingerprint) || (noWifi && device.linkSecret != null && _state.value.useBluetooth))
+            }.map { NearbyReceiver(it.deviceId, it.name, it.address!!, it.port, it.deviceId, it.fingerprint, platform = it.platform) }
+            val peers = heard + remembered
+            _state.update {
+                it.copy(scanningForReceivers = false, nearbyReceivers = peers.sortedBy { peer -> peer.displayName.lowercase() },
+                    status = if (peers.isEmpty()) "No PCs found. Open FastShare on your PC." else "Tap your PC to send.")
+            }
+            maybeHoldLink()
+            // Test hook: sends once, not again on every later scan.
+            val target = peers.firstOrNull { peer -> debugTarget?.let { peer.displayName.contains(it, ignoreCase = true) } ?: true }
+            if (debugAutoSend && target != null) { debugAutoSend = false; sendTo(target) }
+        }, "FastShare-LAN-Discovery").start()
+    }
+
+    /** The user tapped a nearby device. Files are chosen first if none are selected yet. */
+    /** Double Snap: the device waiting for a double snap before its files are sent (the snap screen is open). */
+    private val _snapTarget = kotlinx.coroutines.flow.MutableStateFlow<NearbyReceiver?>(null)
+    val snapTarget: kotlinx.coroutines.flow.StateFlow<NearbyReceiver?> = _snapTarget
+
+    fun tapDevice(receiver: NearbyReceiver) {
+        if (_state.value.selectedFiles.isEmpty()) {
+            pendingReceiver = receiver
+            _state.update { it.copy(turboNeedsFiles = true) }
+        } else if (appContext?.let { com.fastshare.android.snap.SnapSettings.load(it).sendOn } == true && !_state.value.sending) {
+            _snapTarget.value = receiver
+        } else {
+            sendTo(receiver)
+        }
+    }
+
+    /** The snap screen closed: send with or without the snap mark, or not at all. */
+    fun finishSnapSend(send: Boolean, withSnap: Boolean) {
+        val target = _snapTarget.value ?: return
+        _snapTarget.value = null
+        if (send) sendTo(target, withSnap)
+    }
+
+    fun stopTransfer() {
+        AppLog.i("Phase: stop requested")
+        cancelSend()
+        cancelTurbo()
+        // Incoming files over Wi-Fi stop too, and the floating card goes away.
+        server?.cancelActive()
+        OverlayCard.dismiss()
+        com.fastshare.android.receive.ReceiveFx.dismiss()
+        _state.update { it.copy(receivingSoon = false) }
+    }
+
+    fun dismissDone() {
+        _state.update { it.copy(doneTitle = null, turboSummary = null, transfer = null, selectedFiles = emptyList(), error = null, activeDeviceId = null) }
+    }
+
+    /** Tap to send: uses the direct link when the PC can open one, otherwise the shared Wi-Fi. */
+    /** Double Snap: whether the send in progress was started with a double snap (marks the offer for catching). */
+    @Volatile private var sendingWithSnap = false
+
+    fun sendTo(receiver: NearbyReceiver, withSnap: Boolean = false) {
+        val context = appContext ?: return
+        val state = _state.value
+        if (state.sending || state.turboActive || state.selectedFiles.isEmpty()) return
+        sendingWithSnap = withSnap
+        if (state.selectedFiles.any { !it.sizeKnown }) {
+            _state.update { it.copy(error = "FastShare can't read one of these files. Choose it again with Choose files.") }
+            return
+        }
+        sentShown = null
+        firstProgressNanos = 0L
+        stopFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        _state.update { it.copy(turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…") }
+        Thread({
+            try {
+                // A file that can't be opened any more would fail mid-send (and leave the other side waiting).
+                if (dropUnreadable() && _state.value.selectedFiles.isEmpty()) return@Thread
+                deliver(context, receiver)
+            } catch (error: Throwable) {
+                // A failed send shows a message; it must never take down background receiving with it.
+                AppLog.w("Send failed", error)
+                _state.update { it.copy(error = friendlySendError(error, receiver.displayName)) }
+            } finally {
+                // Whatever happened, the screen is usable again: no device left stuck on "Connecting".
+                _state.update {
+                    it.copy(turboActive = false, turboStatus = null, sending = false, viaDirectLink = false,
+                        activeDeviceId = if (it.doneTitle != null) it.activeDeviceId else null)
+                }
+            }
+        }, "FastShare-TapToSend").start()
+    }
+
+    /**
+     * Sends over the shared Wi-Fi immediately while a Wi-Fi Direct link forms in the background. Once the
+     * link is up, the Wi-Fi send hands over between two chunks and the rest goes over the link, resuming
+     * where Wi-Fi stopped. If Wi-Fi finishes first, the link is simply dropped.
+     */
+    private fun sendWhileLinking(context: Context, receiver: NearbyReceiver, p2p: com.fastshare.android.turbo.P2pHost,
+                                 phase: (String) -> Unit) {
+        val wifi = LanTransferClient(context, sendCallbacks)
+        val link = java.util.concurrent.atomic.AtomicReference<Pair<TurboOffer, com.fastshare.android.turbo.TurboConnection>?>(null)
+        val wifiDone = java.util.concurrent.atomic.AtomicBoolean(false)
+        val linkSettled = CountDownLatch(1)
+        Thread({
+            runCatching {
+                val offer = TurboRequestClient.request(receiver, p2p)
+                phase("PC replied: ${offer?.ssid}")
+                if (offer == null || !offer.pcReceives || !com.fastshare.android.turbo.P2pHost.isMarker(offer)) return@runCatching
+                if (stopFlag.get() || wifiDone.get()) return@runCatching
+                val connection = p2p.connection(20_000, stopFlag)
+                link.set(offer to connection)
+                linkSettled.countDown()
+                val progress = _state.value.transfer
+                val left = if (progress == null) Long.MAX_VALUE else progress.totalBytes - progress.completedBytes
+                phase("link ready, ${left / 1_000_000} MB left")
+                // A small remainder finishes faster over Wi-Fi than a switch would take.
+                // Ready just as the head start ran out: let the Wi-Fi send get going, then move it.
+                val waitUntil = android.os.SystemClock.elapsedRealtime() + 5_000
+                while (!wifiDone.get() && !wifi.isSending() && android.os.SystemClock.elapsedRealtime() < waitUntil) Thread.sleep(100)
+                if (!wifiDone.get() && wifi.isSending() && left > 64L * 1024 * 1024) wifi.handOff()
+            }.onFailure { AppLog.w("Wi-Fi Direct link didn't form", it) }
+            linkSettled.countDown()
+        }, "FastShare-Linking").apply { isDaemon = true }.start()
+        // A warm link forms in about 2 seconds, so it gets a short head start. Otherwise files start over
+        // Wi-Fi at once, so nothing waits, and move onto the link once it's up.
+        linkSettled.await(14, TimeUnit.SECONDS)
+        link.get()?.let { (offer, connection) ->
+            if (stopFlag.get()) { connection.close(); return }
+            connection.use {
+                _state.update { it.copy(turboStatus = "Direct link up with ${offer.pcName}", viaDirectLink = true) }
+                phase("sent over Wi-Fi Direct: ${sendOverTurbo(context, offer, connection)}")
+            }
+            return
+        }
+        // While the phone is visible for Wi-Fi Direct its radio keeps hopping channels, which slows Wi-Fi.
+        // If the PC hasn't linked within 12 seconds, stop that and let Wi-Fi have the radio to itself.
+        Thread({
+            val deadline = android.os.SystemClock.elapsedRealtime() + 12_000 // after the 14-second head start: 26 s in all
+            while (link.get() == null && !wifiDone.get() && android.os.SystemClock.elapsedRealtime() < deadline) Thread.sleep(200)
+            if (link.get() == null && !wifiDone.get()) {
+                phase("link too slow; carrying on over Wi-Fi")
+                p2p.close()
+            }
+        }, "FastShare-LinkWatch").apply { isDaemon = true }.start()
+
+        val outcome = sendNow(receiver.address, receiver.port, receiver.sessionId, receiver.certificateFingerprint,
+            receiver.displayName, wifi)
+        wifiDone.set(true)
+        phase("Wi-Fi part ended: $outcome")
+        val linked = link.get()
+        if (outcome == SendOutcome.MOVED && linked != null && !stopFlag.get()) {
+            val (offer, connection) = linked
+            // Give the PC a moment to close the Wi-Fi side before the same file resumes over the link.
+            Thread.sleep(300)
+            connection.use {
+                _state.update { it.copy(turboStatus = "Direct link up with ${offer.pcName}", viaDirectLink = true) }
+                phase("sent over Wi-Fi Direct: ${sendOverTurbo(context, offer, connection)}")
+            }
+            return
+        }
+        p2p.close()
+        if (outcome == SendOutcome.NOT_STARTED || outcome == SendOutcome.MOVED) {
+            _state.update { it.copy(error = friendlySendError(client?.lastError ?: lastSendError ?: java.io.IOException(), receiver.displayName)) }
+        }
+    }
+
+    /** Tries the best route first and quietly falls back: Bluetooth, then the direct link, then Wi-Fi. */
+    private fun deliver(context: Context, receiver: NearbyReceiver) {
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        fun phase(name: String) = AppLog.i("Phase: $name at ${android.os.SystemClock.elapsedRealtime() - t0} ms")
+        val paired = if (LanTransferServer.debugTreatAsStranger) null else trust?.get(receiver.certificateFingerprint)
+        phase("send tapped")
+        // The link is being formed right now (the app was only just opened): wait for it rather than
+        // start a second one that would fight it. It's usually up within seconds.
+        // Not started yet (tapped right away): start it now, so this send and every later one use it.
+        // A link held with a different PC would be torn down later and take this send's link with it.
+        // (Only when this send may use a direct link: sends to other phones go over Wi-Fi and leave it be.)
+        held?.takeIf { it.fingerprint != receiver.certificateFingerprint && !receiver.isPhone }?.let { releaseHeld() }
+        val bytes = _state.value.selectedFiles.sumOf { it.size }
+        // Waiting for a link only pays off for big sends (or when Fastest is chosen); small files go now.
+        val worthWaiting = com.fastshare.android.model.LinkChoice.worthDirectLink(_state.value.linkMode, bytes, receiver.isPhone)
+        // A link still forming for a send that isn't worth one only slows that send down (both share the radio).
+        if (!worthWaiting && held == null && holding.get()) {
+            phase("not worth a direct link: stopping the one being formed")
+            runCatching { formingHost?.close() }
+        }
+        if (held == null && paired != null && worthWaiting && !receiver.isPhone) maybeHoldLink(force = true, target = receiver)
+        // The first link after the PC starts can take Windows up to ~30 s to form; later ones take 2-4.
+        var linkTried = false
+        if (held == null && worthWaiting && holding.get() && holdingFor == receiver.certificateFingerprint) {
+            linkTried = true
+            _state.update { it.copy(turboStatus = "Linking to ${receiver.displayName}…") }
+            // Waiting only pays off while the wait is shorter than the time the faster link would save: about
+            // 0.037 s per MB (Wi-Fi ~20 MB/s vs a direct link ~75 MB/s). A 40 MB file saves ~1.5 s, so it never
+            // waits 40 s for the link (that made small sends take a minute); a multi-GB file still waits long.
+            val patience = (bytes / (1024 * 1024) * 40L).coerceIn(2_000L, 40_000L)
+            val until = android.os.SystemClock.elapsedRealtime() + patience
+            while (held == null && holding.get() && !stopFlag.get() && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(100)
+            phase("waited for the link being formed: ${held != null}")
+        }
+        held?.takeIf { it.fingerprint == receiver.certificateFingerprint && _state.value.linkMode != com.fastshare.android.model.LinkMode.WIFI }?.let { link ->
+            phase("using the held direct link")
+            _state.update { it.copy(turboStatus = "Direct link up with ${link.offer.pcName}") }
+            val outcome = sendOverTurbo(context, link.offer, link.connection)
+            phase("held link send: $outcome")
+            // The link itself broke mid-send: let it go and finish over Wi-Fi, where the PC keeps what arrived.
+            val broken = outcome == SendOutcome.FAILED && !stopFlag.get() && !link.host.stillLinked()
+            if (outcome != SendOutcome.NOT_STARTED && !broken) return
+            releaseHeld()
+            if (broken) {
+                phase("held link broke; finishing over Wi-Fi")
+                _state.update { it.copy(turboStatus = null, viaDirectLink = false, error = null) }
+                val resumed = sendNow(receiver.address, receiver.port, receiver.sessionId, receiver.certificateFingerprint, receiver.displayName)
+                if (resumed == SendOutcome.NOT_STARTED) {
+                    _state.update { it.copy(error = friendlySendError(client?.lastError ?: lastSendError ?: java.io.IOException(), receiver.displayName)) }
+                }
+                return
+            }
+        }
+        // The Bluetooth route asks a PC to open a Wi-Fi network for this phone to join. A phone never does that, so for a phone
+        // that is not on this Wi-Fi the Android "searching for devices" dialog would just hang for a minute and find nothing.
+        if (paired?.linkSecret != null && !receiver.isPhone && !reachable(receiver).also { phase("reachable check = $it") }) {
+            if (sendOverBluetooth(context, paired)) return
+        }
+        val files = _state.value.selectedFiles
+        val total = files.sumOf { it.size }
+        // The user's choice decides; small files go over Wi-Fi because setting up the link takes longer than they do.
+        val worthLink = com.fastshare.android.model.LinkChoice.worthDirectLink(_state.value.linkMode, total, receiver.isPhone)
+        // A link was just tried and couldn't form: a second attempt would only fight it, so Wi-Fi it is.
+        if (worthLink && !linkTried && TurboLink.isSupported() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !stopFlag.get()) {
+            // Not paired: they say yes first, and only then is the same direct link set up as for your own devices.
+            var acceptedFirst = false
+            if (paired == null) {
+                when (askFirst(receiver, ::phase)) {
+                    com.fastshare.android.network.LinkAnswer.ACCEPTED -> acceptedFirst = true
+                    com.fastshare.android.network.LinkAnswer.DECLINED -> {
+                        if (!stopFlag.get()) _state.update { it.copy(turboStatus = null, error = "${receiver.displayName} didn't accept the files.") }
+                        else _state.update { it.copy(turboStatus = null) }
+                        return
+                    }
+                    com.fastshare.android.network.LinkAnswer.UNAVAILABLE -> Unit
+                }
+                if (stopFlag.get()) { _state.update { it.copy(turboStatus = null) }; return }
+            }
+            // Your own PC: files start moving over Wi-Fi straight away while Wi-Fi Direct forms alongside,
+            // and the rest moves onto the direct link once it's up. Nobody waits for the link.
+            // Another phone: it opens a direct Wi-Fi link and this phone joins it (no router, no prompt).
+            if (receiver.isPhone) {
+                if (sendOverPhoneLink(context, receiver, ::phase)) return
+            }
+            val p2p = if ((paired != null || acceptedFirst) && !receiver.isPhone) com.fastshare.android.turbo.P2pHost.open(context) else null
+            phase("Wi-Fi Direct visible = ${p2p != null}")
+            if (p2p != null) {
+                sendWhileLinking(context, receiver, p2p, ::phase)
+                return
+            }
+            // Only PCs offer a direct link; asking another phone just fails.
+            val offer = if (receiver.isPhone) null else runCatching { TurboRequestClient.request(receiver) }
+                .onFailure { AppLog.w("Direct link request failed", it) }.getOrNull()
+            if (offer != null && offer.pcReceives && !com.fastshare.android.turbo.P2pHost.isMarker(offer) && !stopFlag.get()) {
+                val connection = runCatching { TurboLink.join(context, offer, timeoutMillis = 25_000, cancelled = stopFlag) }.getOrNull()
+                if (connection != null) {
+                    val outcome = connection.use {
+                        _state.update { it.copy(turboStatus = "Direct link up with ${offer.pcName}") }
+                        val target = connection.gateway?.hostAddress?.let { offer.copy(host = it) } ?: offer
+                        sendOverTurbo(context, target, connection)
+                    }
+                    // Only a link that never got going falls back; a real failure or a cancel stays reported.
+                    if (outcome != SendOutcome.NOT_STARTED) return
+                }
+            }
+        }
+        if (stopFlag.get()) return
+        _state.update { it.copy(turboStatus = null, viaDirectLink = false) }
+        val outcome = sendNow(receiver.address, receiver.port, receiver.sessionId, receiver.certificateFingerprint, receiver.displayName)
+        if (outcome == SendOutcome.NOT_STARTED) {
+            _state.update { it.copy(error = friendlySendError(client?.lastError ?: lastSendError ?: java.io.IOException(), receiver.displayName)) }
+        }
+    }
+
+    /** A nearby PC tapped this phone. The phone's own prompts still guard the link and the files. */
+    /**
+     * Your PC has files picked and asks for the direct link before anyone taps Send. Allowed even with the
+     * app closed (that's what makes sends from the PC fast then too), only for your own devices.
+     */
+    override fun onHoldRequested(peerFingerprint: String?, fromMyDevice: Boolean): Boolean {
+        if (peerFingerprint == null || (!fromMyDevice &&
+                (_state.value.onlyMyDevices || !LanTransferServer.linkGrants.allowsLink(peerFingerprint)))) return false
+        if (!(appVisible || TransferService.running) || _state.value.linkMode == com.fastshare.android.model.LinkMode.WIFI) return false
+        if (held?.fingerprint == peerFingerprint) return true
+        val pc = _state.value.nearbyReceivers.firstOrNull { it.certificateFingerprint == peerFingerprint }
+            ?: trust?.get(peerFingerprint)?.takeIf { it.address != null }
+                ?.let { NearbyReceiver(it.deviceId, it.name, it.address!!, it.port, it.deviceId, it.fingerprint, platform = it.platform) }
+            ?: return false
+        if (!appVisible) heldReleaseAt = android.os.SystemClock.elapsedRealtime() + HELD_LINK_GRACE_MILLIS
+        // Only say yes when a link really is held or forming for this PC, or the PC waits for nothing.
+        val holding = maybeHoldLink(force = true, target = pc)
+        AppLog.i("Phase: ${pc.displayName} asked for the direct link: $holding")
+        return holding
+    }
+
+    /**
+     * Phone to phone, receiving side: open a private Wi-Fi Direct group (5 GHz when possible) and a receiver on it,
+     * and give the sending phone the one-time name and password to join. Your own devices any time FastShare can
+     * receive; anyone else only while FastShare is on screen (they still need your Accept). Never under Wi-Fi only.
+     */
+    private fun strangerMayLink(peerFingerprint: String?): Boolean =
+        !_state.value.onlyMyDevices && (appVisible || LanTransferServer.linkGrants.allowsLink(peerFingerprint))
+
+    override fun canLinkForStranger(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        _state.value.linkMode != com.fastshare.android.model.LinkMode.WIFI &&
+        !_state.value.sending && _state.value.transfer == null && !phoneLinkActive
+
+    override fun onPhoneLinkRequested(peerFingerprint: String?, fromMyDevice: Boolean): String? {
+        val context = appContext ?: return null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || _state.value.linkMode == com.fastshare.android.model.LinkMode.WIFI) return null
+        if (!fromMyDevice && !strangerMayLink(peerFingerprint)) return null
+        // A real transfer in progress wins; a background PC link (held, or still forming) gives way to this send.
+        if (_state.value.sending || _state.value.transfer != null) return null
+        val started = android.os.SystemClock.elapsedRealtime()
+        phoneLinkActive = true
+        // Wi-Fi Direct does one group at a time: a PC link (held or still forming) gives way; it comes back later.
+        if (held != null || holding.get()) AppLog.i("Phase: letting the PC link go for a phone link")
+        releaseHeld()
+        runCatching { formingHost?.close() }
+        while (holding.get() && android.os.SystemClock.elapsedRealtime() - started < 4_000) Thread.sleep(100)
+        if (turboServer != null) { phoneLinkActive = false; return null }
+        val link = com.fastshare.android.turbo.PhoneLinkHost.open(context) ?: run { phoneLinkActive = false; return null }
+        phoneLinkHost = link
+        val server = LanTransferServer(context, this)
+        val session = runCatching { server.startTurbo(link.localAddress) }.getOrElse { error ->
+            AppLog.w("Phone link receiver couldn't start", error)
+            link.close(); phoneLinkActive = false; return null
+        }
+        AppLog.i("Phase: phone link ready in ${android.os.SystemClock.elapsedRealtime() - started} ms")
+        val done = CountDownLatch(1)
+        turboDone = done
+        turboServer = server
+        // Keeps the link while files come; ends it when they're done, or if nothing starts within 30 seconds.
+        Thread({
+            try {
+                val deadline = System.currentTimeMillis() + 30_000
+                var overWifiSince = 0L
+                val watch = com.fastshare.android.turbo.LinkWatch()
+                while (!done.await(500, TimeUnit.MILLISECONDS)) {
+                    val group = link.groupState()
+                    val state = _state.value
+                    val reason = watch.closeReason(group, server.hasConnection(), state.transfer != null || state.receivingSoon,
+                        System.currentTimeMillis() > deadline, System.nanoTime())
+                    if (reason != null) { AppLog.i("Phase: closing the phone link: $reason"); break }
+                    // Files are arriving over the shared Wi-Fi (the sender couldn't use this link): an open group would
+                    // only compete with them for the radio, so let it go.
+                    if (state.transfer != null && !server.hasConnection()) {
+                        if (overWifiSince == 0L) overWifiSince = System.currentTimeMillis()
+                        if (System.currentTimeMillis() - overWifiSince > 2_000) { AppLog.i("Phase: files came over Wi-Fi; closing the phone link"); break }
+                    } else overWifiSince = 0L
+                }
+            } finally {
+                turboDone = null
+                turboServer = null
+                phoneLinkHost = null
+                server.close()
+                link.close()
+                phoneLinkActive = false
+            }
+        }, "FastShare-PhoneLink").apply { isDaemon = true }.start()
+        return android.net.Uri.Builder().scheme("fastshare").authority("turbo")
+            .appendQueryParameter("v", "2").appendQueryParameter("mode", TurboOffer.MODE_RECEIVE)
+            .appendQueryParameter("ssid", link.ssid).appendQueryParameter("psk", link.passphrase)
+            .appendQueryParameter("host", link.localAddress.hostAddress).appendQueryParameter("port", session.port.toString())
+            .appendQueryParameter("sid", session.sessionId).appendQueryParameter("fp", session.certificateFingerprint)
+            .appendQueryParameter("name", DeviceName.value).appendQueryParameter("freq", link.frequency.toString()).build().toString()
+    }
+
+    /** Test builds only (see TransferService): removes the hosted group mid-transfer, so the link dies without a word. */
+    fun dropLinkForTest() {
+        AppLog.i("Debug: removing the Wi-Fi Direct group on purpose")
+        phoneLinkHost?.close()
+    }
+
+    /** The direct link group this phone is hosting for another phone to send to it (receiving side of a phone link). */
+    @Volatile private var phoneLinkHost: com.fastshare.android.turbo.PhoneLinkHost? = null
+
+    /**
+     * Phone to phone, the other way round: the sending phone couldn't join a group hosted here (some drivers refuse),
+     * so it hosts one and invites this phone to join. Same rules as hosting one here. No prompt: the app supplies the
+     * password. Returns where this phone listens on that group, or null to decline.
+     */
+    override fun onPhoneInvite(peerFingerprint: String?, fromMyDevice: Boolean, ssid: String, passphrase: String, frequency: Int?): PhoneInviteReady? {
+        val context = appContext ?: return null
+        AppLog.i("Phase: invited to join a phone link (mine=$fromMyDevice, visible=$appVisible, freq=$frequency)")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || _state.value.linkMode == com.fastshare.android.model.LinkMode.WIFI) { AppLog.i("Phase: invite declined: Wi-Fi only mode or old Android"); return null }
+        if (!fromMyDevice && !strangerMayLink(peerFingerprint)) { AppLog.i("Phase: invite declined: not my device, and nothing accepted from it"); return null }
+        if (_state.value.sending || _state.value.transfer != null) { AppLog.i("Phase: invite declined: busy (sending=${_state.value.sending})"); return null }
+        val started = android.os.SystemClock.elapsedRealtime()
+        phoneLinkActive = true
+        // Wi-Fi Direct does one group at a time: a PC link, or the group this phone opened for this same send, gives way.
+        releaseHeld()
+        runCatching { formingHost?.close() }
+        phoneLinkHost?.let { runCatching { it.close() }; turboDone?.countDown() }
+        while ((holding.get() || turboServer != null) && android.os.SystemClock.elapsedRealtime() - started < 4_000) Thread.sleep(100)
+        if (turboServer != null) { AppLog.i("Phase: invite declined: the earlier phone link is still closing"); phoneLinkActive = false; return null }
+        AppLog.i("Phase: joining the invited link after ${android.os.SystemClock.elapsedRealtime() - started} ms")
+        val connection = runCatching { com.fastshare.android.turbo.P2pJoin.join(context, ssid, passphrase, com.fastshare.android.turbo.P2pJoin.INVITED_JOIN_MILLIS, null, frequency, stuckSearch(context)) }
+            .onFailure { AppLog.w("Couldn't join the invited phone link", it) }.getOrNull()
+        if (connection == null) { AppLog.i("Phase: couldn't join the invited link in ${android.os.SystemClock.elapsedRealtime() - started} ms"); phoneLinkActive = false; return null }
+        val server = LanTransferServer(context, this)
+        val session = runCatching { server.startTurbo(connection.localAddress) }.getOrElse { error ->
+            AppLog.w("Invited phone link receiver couldn't start", error)
+            connection.close(); phoneLinkActive = false; return null
+        }
+        val address = connection.localAddress.hostAddress ?: run { server.close(); connection.close(); phoneLinkActive = false; return null }
+        AppLog.i("Phase: joined an invited phone link in ${android.os.SystemClock.elapsedRealtime() - started} ms")
+        val done = CountDownLatch(1)
+        turboDone = done
+        turboServer = server
+        Thread({
+            try {
+                val deadline = System.currentTimeMillis() + 30_000
+                var overWifiSince = 0L
+                val watch = com.fastshare.android.turbo.LinkWatch()
+                while (!done.await(500, TimeUnit.MILLISECONDS)) {
+                    val state = _state.value
+                    val reason = watch.closeReason(com.fastshare.android.turbo.GroupState.UNKNOWN, server.hasConnection(),
+                        state.transfer != null || state.receivingSoon, System.currentTimeMillis() > deadline, System.nanoTime())
+                    if (reason != null) { AppLog.i("Phase: closing the invited link: $reason"); break }
+                    if (state.transfer != null && !server.hasConnection()) {
+                        if (overWifiSince == 0L) overWifiSince = System.currentTimeMillis()
+                        if (System.currentTimeMillis() - overWifiSince > 2_000) { AppLog.i("Phase: closing the invited link: files came over Wi-Fi"); break }
+                    } else overWifiSince = 0L
+                }
+            } finally {
+                turboDone = null
+                turboServer = null
+                server.close()
+                connection.close()
+                phoneLinkActive = false
+            }
+        }, "FastShare-InvitedLink").apply { isDaemon = true }.start()
+        return PhoneInviteReady(address, session.port, session.sessionId, session.certificateFingerprint)
+    }
+
+    override fun onTurboOfferReceived(uri: String, fromMyDevice: Boolean, peerFingerprint: String?): Boolean {
+        // Your own PC may use the direct link any time, even with the app closed; that's what keeps
+        // background transfers fast. Anyone else needs the app on screen, and never under Only my devices.
+        // Wi-Fi only: never leave the home network; the PC then sends over Wi-Fi straight away.
+        val accepted = !fromMyDevice && !_state.value.onlyMyDevices && LanTransferServer.linkGrants.allowsLink(peerFingerprint)
+        val allowed = (fromMyDevice || accepted) && (appVisible || TransferService.running) &&
+            _state.value.linkMode != com.fastshare.android.model.LinkMode.WIFI
+        if (!allowed) return false
+        val offer = TurboOffer.parse(uri) ?: return false
+        // Joining a stranger's own network makes Android ask on screen; Wi-Fi Direct doesn't, so only that works unseen.
+        if (accepted && !appVisible && !com.fastshare.android.turbo.P2pHost.isMarker(offer)) return false
+        if (offer.pcReceives || !TurboLink.isSupported() || _state.value.turboActive || _state.value.sending) return false
+        if (com.fastshare.android.turbo.P2pHost.isMarker(offer)) {
+            val context = appContext ?: return false
+            p2pHost?.close()
+            p2pHost = com.fastshare.android.turbo.P2pHost.open(context) ?: return false
+        }
+        runTurbo(offer)
+        return true
+    }
+
+    /** How a join to another phone handles this phone's Wi-Fi search getting stuck; the stall is remembered across restarts. */
+    private fun stuckSearch(context: Context): com.fastshare.android.turbo.StuckSearch {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val memory = com.fastshare.android.turbo.StuckSearchMemory(
+            read = { prefs.getString("wifiDirectStalledOn", null) },
+            write = { prefs.edit().putString("wifiDirectStalledOn", it).apply() },
+            systemBuild = Build.VERSION.INCREMENTAL.orEmpty(),
+        )
+        return com.fastshare.android.turbo.StuckSearch(memory.resetFirst(), memory::noteStall)
+    }
+
+    /**
+     * Phone to phone, sending side: ask the other phone for its direct link, join it, and send over it.
+     * Returns false (so the caller sends over the shared Wi-Fi) if the link couldn't be set up or nothing was sent.
+     */
+    private fun sendOverPhoneLink(context: Context, receiver: NearbyReceiver, phase: (String) -> Unit): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        // Wi-Fi Direct does one group at a time. The receiving side already clears everything else before it joins; the sending
+        // side did not, so a background link attempt could still be running and the join was refused (seen: a Redmi sending
+        // to a Samsung joined only now and then, but joined every time when it was the one receiving).
+        phoneLinkActive = true
+        try {
+            releaseHeld()
+            runCatching { formingHost?.close() }
+            val waitStarted = android.os.SystemClock.elapsedRealtime()
+            while ((holding.get() || turboServer != null) && android.os.SystemClock.elapsedRealtime() - waitStarted < 3_000) Thread.sleep(100)
+            return sendOverPhoneLinkNow(context, receiver, phase)
+        } finally {
+            phoneLinkActive = false
+        }
+    }
+
+    private fun sendOverPhoneLinkNow(context: Context, receiver: NearbyReceiver, phase: (String) -> Unit): Boolean {
+        // Some phones accept a join request but never actually join (seen on a Redmi, Android 12). After one such
+        // failure, don't spend every later send waiting for it: use the shared Wi-Fi for a while.
+        // After one such failure, this phone hosts the link itself and invites the other one: no wasted join attempt.
+        // Remembered for this phone itself, across app restarts: the refusal comes from its Wi-Fi Direct driver.
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val cannotJoinAt = prefs.getLong("cannotJoinPhoneLinksAt", 0L)
+        val noteIsFresh = prefs.getBoolean("cannotJoinPhoneLinks", false) &&
+            (cannotJoinAt == 0L || System.currentTimeMillis() - cannotJoinAt < CANNOT_JOIN_NOTE_MILLIS)
+        if (prefs.getBoolean("cannotJoinPhoneLinks", false) && !noteIsFresh) prefs.edit().remove("cannotJoinPhoneLinks").remove("cannotJoinPhoneLinksAt").apply()
+        val cannotJoin = noteIsFresh || phoneJoinFailures[receiver.certificateFingerprint]?.let { failedAt ->
+            android.os.SystemClock.elapsedRealtime() - failedAt < PHONE_JOIN_RETRY_MILLIS
+        } == true
+        if (directLinkBroken.isBroken(receiver.certificateFingerprint)) {
+            phase("a direct link to ${receiver.displayName} did not work a moment ago: using the shared Wi-Fi")
+            return false
+        }
+        _state.update { it.copy(turboStatus = "Linking to ${receiver.displayName}…") }
+        var hostedAlready = false
+        if (cannotJoin) {
+            hostedAlready = true
+            phase("this phone can't join other phones' links: hosting one instead")
+            if (sendOverHostedLink(context, receiver, phase)) return true
+            if (stopFlag.get()) return false
+            // Hosting didn't work out this time (no group could open, or the other phone didn't join). The note may be out
+            // of date, so try joining theirs once before giving up on the direct link.
+            phase("hosting failed: trying to join their link once")
+            directLinkBroken.clear(receiver.certificateFingerprint)
+        }
+        var frequency: Int? = null
+        val offer = runCatching { TurboRequestClient.request(receiver) { uri -> frequency = android.net.Uri.parse(uri).getQueryParameter("freq")?.toIntOrNull() } }
+            .onFailure { AppLog.w("Phone link request failed", it) }.getOrNull()
+        phase("phone link offered = ${offer != null} (channel ${frequency ?: "unknown"})")
+        if (offer == null || !offer.pcReceives || !offer.ssid.startsWith("DIRECT-") || stopFlag.get()) return false
+        @Suppress("DEPRECATION")
+        val ownMhz = runCatching { context.getSystemService(android.net.wifi.WifiManager::class.java)?.connectionInfo?.frequency }.getOrNull()
+        if (!hostedAlready && com.fastshare.android.turbo.LinkChannels.hostRatherThanJoin(ownMhz, frequency)) {
+            phase("this phone is on 2.4 GHz and their link is on 5 GHz: hosting instead of joining")
+            hostedAlready = true
+            if (sendOverHostedLink(context, receiver, phase, frequency)) return true
+            if (stopFlag.get()) return false
+            phase("hosting failed: trying to join their link once")
+            directLinkBroken.clear(receiver.certificateFingerprint)
+        }
+        // A group that has only just come up may not be beaconing yet: a join sent in the same instant stalls on some phones
+        // (a Redmi joined in 0.65 s when invited a second after the group opened, and stalled when it joined at once).
+        // The join clears up and resets this phone first, and only then sleeps whatever is left of that moment.
+        val joinNotBefore = android.os.SystemClock.elapsedRealtime() + PHONE_JOIN_SETTLE_MILLIS
+        // A join usually takes 1.6-2.4 s, but a Redmi was seen to find the group only about 4 s after asking (see JOIN_MILLIS).
+        val joinStartedAt = android.os.SystemClock.elapsedRealtime()
+        val connection = runCatching { com.fastshare.android.turbo.P2pJoin.join(context, offer.ssid, offer.passphrase, com.fastshare.android.turbo.P2pJoin.JOIN_MILLIS, stopFlag, frequency, stuckSearch(context), joinNotBefore) }
+            .onFailure { AppLog.w("Couldn't join the phone link", it) }.getOrNull()
+        phase("phone link joined = ${connection != null}")
+        if (connection == null) {
+            if (stopFlag.get()) return false
+            // This phone can't join other phones' links, so host one for them instead (and remember that for next time).
+            phoneJoinFailures[receiver.certificateFingerprint] = android.os.SystemClock.elapsedRealtime()
+            // Hosting already failed this send and now joining failed too: nothing more to try, use the shared Wi-Fi.
+            if (hostedAlready) return false
+            // Only a refusal (not a timeout or a cancel) means this phone's driver can't join groups by password.
+            if (android.os.SystemClock.elapsedRealtime() - joinStartedAt < 2_500) {
+                prefs.edit().putBoolean("cannotJoinPhoneLinks", true).putLong("cannotJoinPhoneLinksAt", System.currentTimeMillis()).apply()
+                phase("this phone's Wi-Fi Direct refuses to join other phones' links: it will host from now on")
+            }
+            phase("couldn't join their link: hosting one instead")
+            // Their channel is known by now: a phone stuck on 2.4 GHz can host on it.
+            return sendOverHostedLink(context, receiver, phase, frequency)
+        }
+        // A join that works proves this phone can: forget any earlier failure.
+        prefs.edit().remove("cannotJoinPhoneLinks").remove("cannotJoinPhoneLinksAt").apply()
+        phoneJoinFailures.remove(receiver.certificateFingerprint)
+        directLinkBroken.clear(receiver.certificateFingerprint)
+        val outcome = connection.use {
+            _state.update { it.copy(turboStatus = "Direct link up with ${receiver.displayName}") }
+            sendOverTurbo(context, offer.copy(host = connection.gateway?.hostAddress ?: offer.host, pcName = receiver.displayName), connection)
+        }
+        phase("phone link send: $outcome")
+        return outcome != SendOutcome.NOT_STARTED
+    }
+
+    /**
+     * Phone to phone when this phone can't join the other phone's link: host the group here, invite the other phone
+     * to join it, and send over it. False (so the caller sends over the shared Wi-Fi) if that didn't work out.
+     */
+    private fun sendOverHostedLink(context: Context, receiver: NearbyReceiver, phase: (String) -> Unit, peerMhz: Int? = null): Boolean {
+        if (stopFlag.get()) return false
+        val started = android.os.SystemClock.elapsedRealtime()
+        // Wi-Fi Direct does one group at a time: a PC link held or forming here gives way (it comes back later).
+        releaseHeld()
+        runCatching { formingHost?.close() }
+        // Right after a refused join this phone's Wi-Fi Direct needs a moment before it can open a group (measured:
+        // every try fails for the first second), so try again a few times.
+        var link: com.fastshare.android.turbo.PhoneLinkHost? = null
+        for (attempt in 1..5) {
+            link = com.fastshare.android.turbo.PhoneLinkHost.open(context, peerMhz = peerMhz)
+            if (link != null || stopFlag.get()) break
+            phase("hosted phone link: group not ready (try $attempt)")
+            Thread.sleep(1_000)
+        }
+        if (link == null) {
+            phase("hosted phone link: couldn't open a group")
+            // Neither joining nor hosting works right now (seen on a Redmi whose Wi-Fi Direct got stuck). Don't spend every
+            // send on attempts that can't work: use the shared Wi-Fi at once for a while, then try again.
+            if (!stopFlag.get()) directLinkBroken.mark(receiver.certificateFingerprint)
+            return false
+        }
+        directLinkBroken.clear(receiver.certificateFingerprint)
+        var handedOver = false
+        try {
+            phase("hosted phone link up on ${link.frequency} MHz at ${android.os.SystemClock.elapsedRealtime() - started} ms")
+            val ready = runCatching { com.fastshare.android.turbo.PhoneInviteClient.invite(receiver, link) }
+                .onFailure { AppLog.w("Phone link invite failed", it) }.getOrNull()
+            phase("invite answered = ${ready != null} at ${android.os.SystemClock.elapsedRealtime() - started} ms")
+            if (ready == null && !stopFlag.get()) {
+                // Neither of the two ways worked with this phone: don't spend the next sends on them, use the shared Wi-Fi.
+                directLinkBroken.mark(receiver.certificateFingerprint)
+            }
+            if (ready == null || stopFlag.get()) return false
+            val offer = TurboOffer(TurboOffer.MODE_RECEIVE, link.ssid, link.passphrase, ready.address, ready.port,
+                ready.sessionId, ready.fingerprint, receiver.displayName)
+            val connection = TurboConnection(null, link.localAddress, "Wi-Fi Direct", { link.close() }, null)
+            handedOver = true
+            val outcome = connection.use {
+                _state.update { it.copy(turboStatus = "Direct link up with ${receiver.displayName}") }
+                sendOverTurbo(context, offer, connection)
+            }
+            phase("hosted phone link send: $outcome")
+            return outcome != SendOutcome.NOT_STARTED
+        } finally {
+            if (!handedOver) link.close()
+        }
+    }
+
+    @Volatile private var lastSendError: Throwable? = null
+
+    /**
+     * Until when a phone-to-phone direct link to one particular phone (by its certificate fingerprint) is not tried, because
+     * the last attempt could neither join its group nor get it to join ours. Per phone, because a pair can work one way
+     * and not the other (seen: Samsung to Redmi always links, Redmi to Samsung never does).
+     */
+    private val directLinkBroken = BrokenLinks()
+
+    /** The same note, kept across app restarts (wall-clock), so a restart doesn't make the next send pay for the failed attempt again. */
+    private inner class BrokenLinks {
+        private fun prefs() = appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        fun isBroken(fingerprint: String) = (prefs()?.getLong("directBroken_$fingerprint", 0L) ?: 0L) > System.currentTimeMillis()
+        fun mark(fingerprint: String) { prefs()?.edit()?.putLong("directBroken_$fingerprint", System.currentTimeMillis() + PHONE_LINK_BROKEN_MILLIS)?.apply() }
+        fun clear(fingerprint: String) { prefs()?.edit()?.remove("directBroken_$fingerprint")?.apply() }
+    }
+
+    /** When a phone last failed to join another phone's direct link, by the other phone's certificate fingerprint. */
+    private val phoneJoinFailures = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val PHONE_JOIN_RETRY_MILLIS = 20 * 60_000L
+    private val PHONE_LINK_BROKEN_MILLIS = 30 * 60_000L
+    private val PHONE_JOIN_SETTLE_MILLIS = 1_000L
+    private val CANNOT_JOIN_NOTE_MILLIS = 6 * 60 * 60_000L
+
+    /** Sends over the shared Wi-Fi on the calling thread and says how it went. */
+    private fun sendNow(host: String, port: Int, sessionId: String, fingerprint: String, name: String,
+                        transferClient: LanTransferClient = LanTransferClient(requireNotNull(appContext), sendCallbacks)): SendOutcome {
+        val files = _state.value.selectedFiles
+        if (files.isEmpty() || files.any { !it.sizeKnown }) {
+            _state.update { it.copy(error = "Choose the files again with Choose files.") }
+            return SendOutcome.FAILED
+        }
+        if (host.isBlank() || port !in 1..65_535 || sessionId.isBlank() || fingerprint.isBlank()) {
+            _state.update { it.copy(error = "$name isn't available right now. Check it's on the same Wi-Fi.") }
+            return SendOutcome.FAILED
+        }
+        client = transferClient
+        _state.update { it.copy(sending = true, error = null, transfer = null, status = "Connecting over Wi-Fi") }
+        try {
+            return transferClient.send(host.trim(), port, sessionId, fingerprint, DeviceName.value,
+                files, idsFor(files), null, name).also { lastSendError = transferClient.lastError }
+        } finally {
+            client = null
+            _state.update { it.copy(sending = false, pendingPairingCode = null) }
+        }
+    }
+
+    fun cancelSend() {
+        client?.cancel()
+    }
+
+    private fun askFirst(receiver: NearbyReceiver, phase: (String) -> Unit): com.fastshare.android.network.LinkAnswer {
+        val files = _state.value.selectedFiles
+        _state.update { it.copy(turboStatus = "Waiting for ${receiver.displayName} to accept…") }
+        val answer = com.fastshare.android.network.LinkAskClient.ask(receiver, DeviceName.value, files, idsFor(files)) { askSocket = it }
+        askSocket = null
+        phase("asked them first: $answer")
+        if (answer == com.fastshare.android.network.LinkAnswer.ACCEPTED) {
+            _state.update { it.copy(turboStatus = "Linking to ${receiver.displayName}…") }
+        }
+        return answer
+    }
+
+    fun acceptOffer() {
+        offerDecision = true
+        offerDecisionLatch?.countDown()
+    }
+
+    fun rejectOffer() {
+        offerDecision = false
+        offerDecisionLatch?.countDown()
+    }
+
+    /** Status from receiving only; sending reports through [sendCallbacks]. */
+    override fun onStatus(message: String) {
+        _state.update { it.copy(status = message, error = if (message.startsWith("Transfer stopped:")) "Receiving stopped: " + message.substringAfter(':').trim() else it.error) }
+        if (message.startsWith("Received ")) {
+            recordSummary(message)
+            // Everything came over Wi-Fi before the direct link was needed: stop waiting for it, quietly.
+            p2pHost?.close()
+        }
+        if (message.startsWith("Transfer stopped:") || message.startsWith("Transfer cancelled") || message.startsWith("Sender cancelled")) {
+            _state.update { it.copy(transfer = it.transfer?.takeIf { t -> !t.receiving }, receivingSoon = false, viaDirectLink = false) }
+            OverlayCard.dismiss()
+            if (message.startsWith("Transfer stopped:")) appContext?.let { com.fastshare.android.receive.ReceiveFx.fail(it) } else com.fastshare.android.receive.ReceiveFx.dismiss()
+        }
+        if (message.startsWith("Received ") || message.startsWith("Transfer stopped:") ||
+            message.startsWith("Sender cancelled")) {
+            if (turboDone != null) AppLog.i("Phase: ending the direct link after: ${message.substringBefore(':').take(24)}")
+            turboDone?.countDown()
+        }
+    }
+
+    override fun requestApproval(offer: IncomingOffer): Boolean {
+        // Debug builds only (set by a test intent): accept without the prompt, for testing on devices
+        // that don't allow taps from a computer.
+        if (debugAutoAccept) {
+            AppLog.i("Debug: auto-accepted ${offer.files.size} file(s) from ${offer.senderName}")
+            _state.update { it.copy(lastSender = offer.senderName, incomingFiles = offer.files, error = null, doneTitle = null, turboSummary = null) }
+            return true
+        }
+        offerDecision = false
+        val latch = CountDownLatch(1)
+        offerDecisionLatch = latch
+        _state.update { it.copy(incomingOffer = offer, lastSender = offer.senderName, incomingFiles = offer.files, error = null, doneTitle = null, turboSummary = null, status = "Review incoming files") }
+        if (!appVisible) appContext?.let { TransferService.notifyIncoming(it, offer) }
+        return try {
+            val accepted = latch.await(2, TimeUnit.MINUTES) && offerDecision
+            // A declined Turbo offer ends the session, so the phone leaves the link straight away.
+            if (!accepted) turboDone?.countDown()
+            accepted
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } finally {
+            offerDecisionLatch = null
+            appContext?.let(TransferService::clearPrompts)
+            _state.update { it.copy(incomingOffer = null) }
+        }
+    }
+
+    override fun onProgress(progress: TransferProgress) {
+        val now = System.nanoTime()
+        if (firstProgressNanos == 0L) {
+            firstProgressNanos = now
+            firstProgressBytes = progress.completedBytes
+        }
+        lastProgressNanos = now
+        lastProgressBytes = progress.completedBytes
+        if (progress.receiving && !appVisible) com.fastshare.android.receive.ReceiveFx.progress(progress)
+        _state.update {
+            it.copy(transfer = progress,
+                status = if (progress.receiving) "Receiving ${progress.currentFile}" else "Sending ${progress.currentFile}")
+        }
+    }
+
+    override fun confirmPairingCode(code: String): Boolean {
+        // Windows shows the sender and file list and asks the user to approve there.
+        return true
+    }
+}

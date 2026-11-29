@@ -1,0 +1,941 @@
+package com.fastshare.android
+
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.border
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import android.Manifest
+import android.app.DownloadManager
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.util.Size
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size as CanvasSize
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.fastshare.android.model.IncomingOffer
+import com.fastshare.android.model.NearbyReceiver
+import com.fastshare.android.model.SelectedFile
+import com.fastshare.android.model.TransferProgress
+import com.fastshare.android.model.UiState
+import com.fastshare.android.turbo.TurboOffer
+import com.fastshare.android.turbo.TurboScanner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+// Fallback colors from the "FastShare v2" Figma tokens, used below Android 12.
+private val LightFallback = lightColorScheme(
+    primary = Color(0xFF2F5FD0), onPrimary = Color.White,
+    primaryContainer = Color(0xFFDCE6FF), onPrimaryContainer = Color(0xFF12306F),
+    background = Color(0xFFF6F7FB), onBackground = Color(0xFF1A1C21),
+    surface = Color(0xFFF6F7FB), onSurface = Color(0xFF1A1C21),
+    surfaceContainerLowest = Color.White, surfaceContainerHigh = Color(0xFFECEEF4),
+    onSurfaceVariant = Color(0xFF5C6370), outlineVariant = Color(0xFFDDE0E8),
+)
+private val DarkFallback = darkColorScheme(
+    primary = Color(0xFFAFC6FF), onPrimary = Color(0xFF0F2A66),
+    primaryContainer = Color(0xFF24386B), onPrimaryContainer = Color(0xFFD9E3FF),
+    background = Color(0xFF111318), onBackground = Color(0xFFE3E5EC),
+    surface = Color(0xFF111318), onSurface = Color(0xFFE3E5EC),
+    surfaceContainerLowest = Color(0xFF1B1E25), surfaceContainerHigh = Color(0xFF272A32),
+    onSurfaceVariant = Color(0xFFA4AAB8), outlineVariant = Color(0xFF3A3E48),
+)
+
+/** Green used only for the finished state, so success reads the same on any wallpaper. */
+@Composable private fun successColor() = Color(0xFF7DF0B5)
+@Composable private fun onSuccessColor() = Color(0xFF00391F)
+
+/** Simple line icons, drawn from the same paths as the Figma file. */
+private object Glyphs {
+    private fun build(name: String, vararg paths: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+        paths.forEach { data ->
+            addPath(
+                pathData = addPathNodes(data), stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+            )
+        }
+    }.build()
+
+    val Laptop = build("laptop", "M6 5h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z", "M2 19h20")
+    val Send = build("send", "M12 19V6", "M6 12l6-6 6 6")
+    val Receive = build("receive", "M12 5v13", "M6 12l6 6 6-6")
+    val Phone = build("phone", "M9.5 3h5A2.5 2.5 0 0 1 17 5.5v13a2.5 2.5 0 0 1-2.5 2.5h-5A2.5 2.5 0 0 1 7 18.5v-13A2.5 2.5 0 0 1 9.5 3Z", "M11 18h2")
+    val Qr = build(
+        "qr", "M5 4h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z",
+        "M15 4h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z",
+        "M5 14h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1Z", "M14 14h2v2", "M20 14v2", "M14 20h2", "M18 18h2v2",
+    )
+    val Add = build("add", "M12 5v14", "M5 12h14")
+    val Clock = build("clock", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M12 7v5l3 2")
+    val File = build("file", "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z", "M14 3v5h5")
+    val Close = build("close", "M6 6l12 12", "M18 6L6 18")
+    val Settings = build(
+        "settings", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+        "M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z",
+    )
+}
+
+// FragmentActivity (a ComponentActivity) so Double Snap can show the phone's own lock to confirm the owner.
+class MainActivity : androidx.fragment.app.FragmentActivity() {
+    private val controller = TransferController.shared
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        super.onCreate(savedInstanceState)
+        AppLog.init(this)
+        controller.attach(this)
+        handleShareIntent(intent)
+        handleDebugTurboIntent(intent)
+        setContent { FastShareApp(controller) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        controller.setAppVisible(true)
+    }
+
+    override fun onStop() {
+        controller.setAppVisible(false)
+        super.onStop()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleShareIntent(intent)
+        handleDebugTurboIntent(intent)
+    }
+
+    /** Files shared from Gallery, Files and other apps through the system Share menu. */
+    private fun handleShareIntent(intent: Intent?) {
+        val uris: List<Uri> = when (intent?.action) {
+            Intent.ACTION_SEND -> listOfNotNull(streamExtra(intent))
+            Intent.ACTION_SEND_MULTIPLE -> streamListExtra(intent)
+            else -> emptyList()
+        }
+        if (uris.isNotEmpty()) {
+            controller.selectUris(uris)
+            return
+        }
+        // Text or a link shared from a browser or notes app has no file: send it as a small text file.
+        if (intent?.action == Intent.ACTION_SEND) {
+            val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            val file = text?.let { com.fastshare.android.model.TextShare.createFile(this, it) }
+            if (file != null) controller.selectUris(listOf(Uri.fromFile(file)))
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun streamExtra(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else intent.getParcelableExtra(Intent.EXTRA_STREAM)
+
+    @Suppress("DEPRECATION")
+    private fun streamListExtra(intent: Intent): List<Uri> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        else intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+
+    /**
+     * Test hook for driving Turbo over ADB. Debug builds only: there is deliberately no deep link
+     * in release, so other apps and web pages cannot make the phone join a network.
+     */
+    private fun handleDebugTurboIntent(intent: Intent?) {
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        if (intent?.getBooleanExtra("turbo_auto_send", false) == true) controller.debugAutoSend = true
+        controller.debugTarget = intent?.getStringExtra("debug_target")
+        if (intent?.hasExtra("debug_auto_accept") == true) controller.debugAutoAccept = intent.getBooleanExtra("debug_auto_accept", false)
+        if (intent?.hasExtra("debug_as_stranger") == true) {
+            com.fastshare.android.network.LanTransferServer.debugTreatAsStranger = intent.getBooleanExtra("debug_as_stranger", false)
+        }
+        intent?.getStringExtra("turbo_file_uri")?.let { controller.selectUris(listOf(Uri.parse(it))) }
+        val text = intent?.getStringExtra("turbo_uri") ?: return
+        TurboOffer.parse(text)?.let(controller::onTurboOffer)
+    }
+}
+
+@Composable
+private fun fastShareColors(): ColorScheme = GlassColors
+
+@Composable
+private fun FastShareApp(controller: TransferController) {
+    val state by controller.state.collectAsStateWithLifecycle()
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) controller.selectFolder(tree)
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) controller.selectUris(uris) else controller.pickerCancelled()
+    }
+    val startupPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { controller.applyBluetooth() }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) controller.openTurboScanner()
+    }
+    LaunchedEffect(Unit) {
+        startupPermissions.launch(StartupPermissions.forSdk(Build.VERSION.SDK_INT).toTypedArray())
+    }
+    LaunchedEffect(state.turboNeedsFiles) {
+        if (state.turboNeedsFiles) {
+            controller.turboFilePickerShown()
+            picker.launch(arrayOf("*/*"))
+        }
+    }
+    var tab by rememberSaveable { mutableStateOf(0) }
+    val receiving = state.incomingOffer != null || state.transfer?.receiving == true ||
+        (state.doneTitle?.startsWith("Received") == true) ||
+        (state.turboActive && state.activeDeviceId == null && state.selectedFiles.isEmpty())
+    LaunchedEffect(receiving) { if (receiving) tab = 1 }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    // Files just chosen (from the picker or another app's Share menu): show them, wherever you were.
+    val hasFiles = state.selectedFiles.isNotEmpty()
+    LaunchedEffect(hasFiles) { if (hasFiles) { tab = 0; showSettings = false } }
+    // Keep looking for devices while the app is on screen and nothing is moving. Never in the background.
+    val idle = !state.busy && state.doneTitle == null && !state.turboScanning && !showSettings
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(idle) {
+        if (idle) lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            // Quick at first so new devices appear fast, then calmer to save battery and airtime.
+            var rounds = 0
+            while (true) {
+                controller.findNearbyReceivers()
+                delay(if (rounds++ < 3) 3_000 else 8_000)
+            }
+        }
+    }
+    val colors = fastShareColors()
+    MaterialTheme(colorScheme = colors, typography = Typography()) {
+        GlassBackdrop(state.selectedFiles) {
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+                TopBar(onQr = { cameraPermission.launch(Manifest.permission.CAMERA) }, onSettings = { showSettings = true })
+                AnimatedContent(
+                    targetState = tab,
+                    modifier = Modifier.weight(1f),
+                    transitionSpec = {
+                        val forward = targetState > initialState
+                        (slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)) { width -> if (forward) width / 5 else -width / 5 } +
+                            fadeIn(tween(220, delayMillis = 40))) togetherWith
+                            (slideOutHorizontally(tween(180)) { width -> if (forward) -width / 8 else width / 8 } + fadeOut(tween(140)))
+                    },
+                    label = "tab",
+                ) { current ->
+                    when (current) {
+                        0 -> SendTab(state, controller, onPick = { picker.launch(arrayOf("*/*")) }, onPickFolder = { folderPicker.launch(null) })
+                        1 -> ReceiveTab(state, controller, onSeeAll = { tab = 2 })
+                        else -> HistoryTab(state)
+                    }
+                }
+                NavigationBar(
+                    modifier = Modifier.glass(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)),
+                    containerColor = Color.Transparent, tonalElevation = 0.dp,
+                ) {
+                    val itemColors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                        selectedIconColor = Color(0xFF101830), selectedTextColor = Color.White,
+                        indicatorColor = Color.White, unselectedIconColor = colors.onSurfaceVariant, unselectedTextColor = colors.onSurfaceVariant,
+                    )
+                    NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Glyphs.Send, null) }, label = { Text("Send") }, colors = itemColors)
+                    NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Glyphs.Receive, null) }, label = { Text("Receive") }, colors = itemColors)
+                    NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Glyphs.Clock, null) }, label = { Text("History") }, colors = itemColors)
+                }
+            }
+            val context = LocalContext.current
+            AnimatedVisibility(showsDevelop(state), enter = fadeIn(tween(320)), exit = fadeOut(tween(260))) {
+                DevelopScreen(
+                    state, onStop = { AppLog.i("Phase: Stop pressed on the transfer screen"); controller.stopTransfer() }, onDone = controller::dismissDone,
+                    onOpenDownloads = {
+                        context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        controller.dismissDone()
+                    },
+                )
+            }
+            AnimatedVisibility(
+                showSettings,
+                enter = slideInVertically(spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessLow)) { it / 3 } + fadeIn(tween(180)),
+                exit = slideOutVertically(tween(200)) { it / 4 } + fadeOut(tween(160)),
+            ) {
+                SettingsScreen(state, controller, onClose = { showSettings = false })
+            }
+            val offer = state.incomingOffer
+            // Matched by certificate, never by name: a sender can claim any name.
+            val sender = offer?.senderFingerprint?.let { fp -> state.nearbyReceivers.firstOrNull { it.certificateFingerprint.equals(fp, ignoreCase = true) } }
+                ?.takeIf { r -> state.trustedDevices.none { it.fingerprint == r.certificateFingerprint } }
+            val snap by com.fastshare.android.snap.SnapSettings.prefs.collectAsState()
+            var catching by remember { mutableStateOf(false) }
+            LaunchedEffect(offer) { if (offer == null) catching = false } // the sender stopped, or it expired
+            IncomingSheet(
+                offer, canTrust = sender != null, onAccept = controller::acceptOffer, onReject = controller::rejectOffer,
+                onAlways = {
+                    controller.acceptOffer()
+                    sender?.let(controller::pair)
+                },
+                onSnapCatch = if (snap.catchOn) ({ catching = true }) else null,
+            )
+            // Double Snap: catching a snap-sent file. Accepts only this offer, the one on screen.
+            if (catching && offer != null) {
+                val first = offer.files.first()
+                com.fastshare.android.snap.SnapScreen(
+                    mode = com.fastshare.android.snap.SnapMode.Catch, peer = offer.senderName,
+                    fileLine = "From ${offer.senderName} · " + (if (offer.files.size == 1) first.name else "${offer.files.size} files") + " · " + formatBytes(offer.files.sumOf { it.size }),
+                    preview = { PreviewTile(null, first.name, first.mimeType, 140.dp, 24.dp) },
+                    onSuccess = { catching = false; controller.acceptOffer() },
+                    onWithoutSnap = { catching = false; controller.acceptOffer() },
+                    onCancel = { catching = false },
+                )
+            }
+            // Double Snap: sending after a double snap.
+            val snapTarget by controller.snapTarget.collectAsState()
+            snapTarget?.let { target ->
+                val files = state.selectedFiles
+                val first = files.firstOrNull()
+                com.fastshare.android.snap.SnapScreen(
+                    mode = com.fastshare.android.snap.SnapMode.Send, peer = target.displayName,
+                    fileLine = "To ${target.displayName} · " + (if (files.size == 1) first?.name.orEmpty() else "${files.size} files") + " · " + formatBytes(files.sumOf { it.size }),
+                    preview = { first?.let { PreviewTile(rememberRealPreview(it.name, it.mimeType, it.uri, receiving = false, saved = true), it.name, it.mimeType, 140.dp, 24.dp) } },
+                    onSuccess = { controller.finishSnapSend(send = true, withSnap = true) },
+                    onWithoutSnap = { controller.finishSnapSend(send = true, withSnap = false) },
+                    onCancel = { controller.finishSnapSend(send = false, withSnap = false) },
+                )
+            }
+            PairingDialog(state.pairingPrompt, controller::answerPairing)
+        }
+            AnimatedVisibility(state.turboScanning, enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
+                ScannerScreen(controller::onTurboOffer, controller::closeTurboScanner)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopBar(onQr: () -> Unit, onSettings: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("FastShare", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Visible as ${DeviceName.value}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        }
+        FilledTonalIconButton(onClick = onQr) { Icon(Glyphs.Qr, "Scan a code", Modifier.size(20.dp)) }
+        Spacer(Modifier.width(8.dp))
+        FilledTonalIconButton(onClick = onSettings) { Icon(Glyphs.Settings, "Settings and my devices", Modifier.size(20.dp)) }
+    }
+}
+
+@Composable
+private fun Card(modifier: Modifier = Modifier, radius: Int = 24, content: @Composable () -> Unit) {
+    Box(modifier.fillMaxWidth().glass(RoundedCornerShape(radius.dp))) { content() }
+}
+
+@Composable
+private fun SendTab(state: UiState, controller: TransferController, onPick: () -> Unit, onPickFolder: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        FilesCard(state.selectedFiles, enabled = !state.busy && state.doneTitle == null, onPick, controller::clearSelection,
+            controller::removeSelected, controller::removeSelectedFolder)
+        AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy) {
+            androidx.compose.material3.TextButton(onClick = onPickFolder, modifier = Modifier.fillMaxWidth()) {
+                Text("Send a whole folder instead", color = MaterialTheme.colorScheme.primary)
+            }
+        }
+        if (rememberSlowWifi()) SlowWifiCard()
+        DevicesCard(state, controller)
+        val active = state.activeDeviceId != null
+        DetailsCard(state.transfer?.takeIf { !it.receiving && active }, state.viaDirectLink)
+        DoneLine(state.doneTitle?.takeIf { active }, state.turboSummary)
+        ErrorLine(state.error)
+        Spacer(Modifier.weight(1f))
+        AnimatedContent(
+            when {
+                state.doneTitle != null && active -> 2
+                state.busy && active -> 1
+                else -> 0
+            },
+            label = "action",
+        ) { action ->
+            when (action) {
+                1 -> QuietButton("Cancel", controller::stopTransfer)
+                2 -> MainButton("Send more", controller::dismissDone)
+                else -> Spacer(Modifier.fillMaxWidth().height(0.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainButton(label: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick, modifier = Modifier.fillMaxWidth().height(52.dp), shape = FsShape.Round,
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF101318)),
+    ) {
+        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+    }
+}
+
+@Composable
+private fun QuietButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier.fillMaxWidth()) {
+    androidx.compose.material3.TextButton(onClick = onClick, modifier = modifier.height(52.dp).glass(FsShape.Round), shape = FsShape.Round) {
+        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Color.White)
+    }
+}
+
+/** Soft press response used on every tappable card and device. */
+@Composable
+private fun pressScale(source: MutableInteractionSource): Float {
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(stiffness = Spring.StiffnessMediumLow), label = "press")
+    return scale
+}
+
+@Composable
+private fun FilesCard(
+    files: List<SelectedFile>, enabled: Boolean, onPick: () -> Unit, onClear: () -> Unit,
+    onRemove: (android.net.Uri) -> Unit = {}, onRemoveFolder: (String) -> Unit = {},
+) {
+    val source = remember { MutableInteractionSource() }
+    Card(Modifier.scale(pressScale(source)).clickable(source, null, enabled = enabled, onClick = onPick)) {
+        Crossfade(files.isEmpty(), label = "files") { empty ->
+            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (empty) {
+                    Box(
+                        Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Glyphs.Add, null, tint = MaterialTheme.colorScheme.onPrimaryContainer) }
+                    Column(Modifier.weight(1f)) {
+                        Text("Choose files", fontWeight = FontWeight.Medium, fontSize = 16.sp)
+                        Text("Photos, videos, documents, any size", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    }
+                } else {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val folders = files.mapNotNull { it.folder?.substringBefore('/') }.distinct()
+                        val loose = files.filter { it.folder == null }
+                        val items = folders.size + loose.size
+                        Column {
+                            Text("${if (items == 1) "1 item" else "$items items"} · ${formatBytes(files.sumOf { it.size })}", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            val kinds = (loose.map { com.fastshare.android.receive.FileKind.of(it.name, it.mimeType).noun.lowercase() } + if (folders.isNotEmpty()) listOf("folder") else emptyList()).distinct()
+                            Text(kinds.joinToString(", ").replaceFirstChar { it.uppercase() }, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        // Room at the top and the end so the corner X of the last tile isn't cut off.
+                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            folders.forEach { name ->
+                                key("folder-$name") { Removable(enabled, "Remove $name", { onRemoveFolder(name) }) { PreviewTile(null, name, "", 56.dp, 15.dp, folder = true) } }
+                            }
+                            loose.take(30).forEach { f ->
+                                key(f.uri) {
+                                    Removable(enabled, "Remove ${f.name}", { onRemove(f.uri) }) {
+                                        PreviewTile(rememberRealPreview(f.name, f.mimeType, f.uri, receiving = false, saved = true), f.name, f.mimeType, 56.dp, 15.dp)
+                                    }
+                                }
+                            }
+                            if (loose.size > 30) Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                                Text("+${loose.size - 30}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                    // Wrong files chosen: start again.
+                    if (enabled) androidx.compose.material3.TextButton(onClick = onClear, modifier = Modifier.align(Alignment.Top)) {
+                        Text("Cancel", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A chosen file's tile with a small X on its corner to take just that one out. */
+@Composable
+private fun Removable(enabled: Boolean, label: String, onRemove: () -> Unit, content: @Composable () -> Unit) {
+    Box {
+        content()
+        if (enabled) Box(
+            Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp).size(22.dp).clip(CircleShape)
+                .background(Color(0xFF1B1D24)).border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                .clickable(onClick = onRemove).semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Glyphs.Close, null, Modifier.size(10.dp), tint = Color.White) }
+    }
+}
+
+/** The file's real preview, or a plain file icon when it doesn't have one. */
+@Composable
+private fun Thumbnail(file: SelectedFile) {
+    val context = LocalContext.current
+    val bitmap by produceState<Bitmap?>(null, file.uri) {
+        value = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) withContext(Dispatchers.IO) {
+            runCatching { context.contentResolver.loadThumbnail(file.uri, Size(200, 200), null) }.getOrNull()
+        } else null
+    }
+    Box(
+        Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Glyphs.File, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        val fade by animateFloatAsState(if (bitmap != null) 1f else 0f, tween(240), label = "thumb")
+        bitmap?.let {
+            Image(it.asImageBitmap(), null, Modifier.fillMaxSize().alpha(fade), contentScale = ContentScale.Crop)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DevicesCard(state: UiState, controller: TransferController) {
+    Card {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Nearby devices", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Text(
+                    when {
+                        state.nearbyReceivers.isEmpty() -> "Looking for devices. Open FastShare on your PC."
+                        state.trustedDevices.isNotEmpty() -> "Tap one to send. Your own devices accept automatically."
+                        else -> "Tap one to send. They choose whether to accept."
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
+                )
+            }
+            if (state.nearbyReceivers.isEmpty()) {
+                SearchingPlaceholders()
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    state.nearbyReceivers.forEachIndexed { index, receiver ->
+                        key(receiver.deviceId) { DeviceTile(receiver, state, controller, index) }
+                    }
+                }
+            }
+            // The way in for a device that can't see this phone (no shared Wi-Fi): its code.
+            val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                if (granted) controller.openTurboScanner()
+            }
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { camera.launch(Manifest.permission.CAMERA) }
+                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Glyphs.Qr, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(if (state.nearbyReceivers.isEmpty()) "Device not showing? Scan the code on its screen" else "Not in the list? Scan the code on its screen",
+                    color = MaterialTheme.colorScheme.primary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}
+
+/** Soft pulsing outlines where devices will appear, instead of a blank space. */
+@Composable
+private fun SearchingPlaceholders() {
+    val transition = rememberInfiniteTransition(label = "searching")
+    val pulse by transition.animateFloat(0.35f, 0.9f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "pulse")
+    val tone = MaterialTheme.colorScheme.surfaceContainerHigh
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        repeat(3) { index ->
+            Column(Modifier.width(96.dp).alpha(if (index == 1) 1.25f * pulse * 0.8f else pulse), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(72.dp).clip(CircleShape).background(tone))
+                Box(Modifier.size(width = 56.dp, height = 10.dp).clip(CircleShape).background(tone))
+            }
+        }
+    }
+}
+
+private enum class TileState { Idle, Connecting, Sending, Sent }
+
+@Composable
+internal fun DeviceTile(receiver: NearbyReceiver, state: UiState, controller: TransferController, order: Int = 0) {
+    val isTarget = state.activeDeviceId == receiver.deviceId
+    val tileState = when {
+        !isTarget -> TileState.Idle
+        state.doneTitle != null -> TileState.Sent
+        state.transfer != null -> TileState.Sending
+        else -> TileState.Connecting
+    }
+    val appear = remember { Animatable(0f) }
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(Unit) {
+        delay(order.coerceAtMost(6) * 60L)
+        appear.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
+    }
+    LaunchedEffect(tileState) { if (tileState == TileState.Sent) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+    val dimmed by animateFloatAsState(if (state.activeDeviceId != null && !isTarget) 0.4f else 1f, tween(240), label = "dim")
+    val source = remember { MutableInteractionSource() }
+    val tappable = state.activeDeviceId == null && !state.busy
+    Column(
+        Modifier.width(96.dp).alpha(appear.value * dimmed).scale((0.9f + 0.1f * appear.value) * pressScale(source))
+            .clickable(source, null, enabled = tappable) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                controller.tapDevice(receiver)
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val tileContext = LocalContext.current
+        val photoVersion by DeviceProfile.version.collectAsState()
+        val photo = remember(receiver.certificateFingerprint, receiver.avatarTag, photoVersion) {
+            DeviceProfile.peerBitmap(tileContext, receiver.certificateFingerprint)?.asImageBitmap()
+        }
+        DeviceAvatar(
+            photo = photo,
+            glyph = if (receiver.isPhone) Glyphs.Phone else Glyphs.Laptop,
+            size = 72,
+            progress = when (tileState) {
+                TileState.Sending -> state.transfer?.fraction ?: 0f
+                else -> null
+            },
+            spinning = tileState == TileState.Connecting,
+            done = tileState == TileState.Sent,
+        )
+        Text(receiver.displayName, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        val label = when (tileState) {
+            TileState.Idle -> if (state.trustedDevices.any { it.fingerprint == receiver.certificateFingerprint } && state.linkMode != com.fastshare.android.model.LinkMode.WIFI) (if (state.linkReady) "Link ready" else "Direct link") else "Same Wi-Fi"
+            TileState.Connecting -> "Connecting…"
+            TileState.Sending -> "Sending · ${((state.transfer?.fraction ?: 0f) * 100).toInt()}%"
+            TileState.Sent -> "Sent"
+        }
+        val tint by animateColorAsState(
+            when (tileState) {
+                TileState.Idle -> if (state.trustedDevices.any { it.fingerprint == receiver.certificateFingerprint } && state.linkMode != com.fastshare.android.model.LinkMode.WIFI) successColor() else MaterialTheme.colorScheme.onSurfaceVariant
+                TileState.Sent -> successColor()
+                else -> MaterialTheme.colorScheme.primary
+            },
+            label = "state",
+        )
+        // The status sits in a dark glass pill, so green and grey stay readable over the bright sky on the glass.
+        Text(
+            label, color = tint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clip(FsShape.Round).background(Color(0xA60B0D14))
+                .border(1.dp, Color(0x40FFFFFF), FsShape.Round).padding(horizontal = 10.dp, vertical = 3.dp),
+        )
+    }
+}
+
+/**
+ * A device circle that shows everything about its transfer: a spinning arc while connecting,
+ * a ring that fills while files move, then a green badge with a tick that draws itself.
+ */
+@Composable
+private fun DeviceAvatar(glyph: ImageVector, size: Int, progress: Float?, spinning: Boolean, done: Boolean,
+                         photo: androidx.compose.ui.graphics.ImageBitmap? = null) {
+    val colors = MaterialTheme.colorScheme
+    val ring by animateFloatAsState(progress ?: 0f, tween(360, easing = LinearEasing), label = "ring")
+    val ringAlpha by animateFloatAsState(if (progress != null || spinning) 1f else 0f, tween(220), label = "ringAlpha")
+    val inner by animateFloatAsState(if (progress != null || spinning) 0.78f else 1f, spring(stiffness = Spring.StiffnessMediumLow), label = "inner")
+    val transition = rememberInfiniteTransition(label = "spin")
+    val spin by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(1_100, easing = LinearEasing)), label = "spinAngle")
+    val success = successColor()
+    val onSuccess = onSuccessColor()
+    Box(Modifier.size(size.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize().alpha(ringAlpha)) {
+            val stroke = 4.dp.toPx()
+            val inset = stroke / 2
+            val arcSize = CanvasSize(this.size.width - stroke, this.size.height - stroke)
+            drawArc(colors.surfaceContainerHigh, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(stroke))
+            if (spinning) {
+                drawArc(colors.primary, spin, 80f, false, Offset(inset, inset), arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+            } else {
+                drawArc(colors.primary, -90f, 360f * ring, false, Offset(inset, inset), arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+            }
+        }
+        Box(
+            Modifier.size(size.dp).scale(inner).clip(CircleShape).background(colors.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            // A paired device's own photo, when it has shared one; otherwise the plain device icon.
+            if (photo != null) androidx.compose.foundation.Image(photo, null, Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else Icon(glyph, null, Modifier.size((size * 0.42f).dp), tint = colors.onPrimaryContainer)
+        }
+        if (done) SuccessBadge(size, success, onSuccess)
+    }
+}
+
+@Composable
+private fun SuccessBadge(size: Int, color: Color, tickColor: Color) {
+    val badge = remember { Animatable(0.4f) }
+    val tick = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { badge.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessLow)) }
+    LaunchedEffect(Unit) {
+        delay(120)
+        tick.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
+    }
+    // Sent: the ring around the device closes in green; the device icon stays visible.
+    Canvas(Modifier.size(size.dp)) {
+        val stroke = 4.dp.toPx()
+        val inset = stroke / 2
+        drawArc(color, -90f, 360f * tick.value, false, Offset(inset, inset),
+            CanvasSize(this.size.width - stroke, this.size.height - stroke), style = Stroke(stroke, cap = StrokeCap.Round))
+    }
+}
+
+/** Speed stays visible but quiet: it counts smoothly instead of jumping. */
+@Composable
+private fun DetailsCard(transfer: TransferProgress?, direct: Boolean) {
+    var last by remember { mutableStateOf(TransferProgress()) }
+    if (transfer != null) last = transfer
+    AnimatedVisibility(transfer != null, enter = expandVertically(tween(280)) + fadeIn(tween(280)), exit = shrinkVertically(tween(200)) + fadeOut(tween(160))) {
+        val speed by animateFloatAsState((last.bytesPerSecond / 1e6).toFloat(), tween(600), label = "speed")
+        Card {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DetailRow("Speed", String.format(Locale.US, "%.0f MB/s", speed))
+                DetailRow("Progress", "${formatBytes(last.completedBytes)} of ${formatBytes(last.totalBytes)}")
+                timeLeft(last)?.let { DetailRow("Time left", it) }
+                DetailRow("Connection", if (direct) "Direct link" else "Same Wi-Fi")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+        Text(value, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun DoneLine(title: String?, summary: String?) {
+    AnimatedVisibility(title != null, enter = fadeIn(tween(300, delayMillis = 160)) + expandVertically(), exit = fadeOut()) {
+        Text(
+            listOfNotNull(title, summary).joinToString(". ") + ". Every file passed its integrity check.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 20.sp,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun ErrorLine(error: String?) {
+    AnimatedVisibility(error != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+        Text(error.orEmpty(), color = MaterialTheme.colorScheme.error, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 4.dp))
+    }
+}
+
+/** Which panel the hero card's chips have open under it. */
+private enum class ReceivePanel { None, Setup, Pick, Open }
+
+@Composable
+private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll: () -> Unit) {
+    val context = LocalContext.current
+    val transfer = state.transfer?.takeIf { it.receiving }
+    val done = state.doneTitle?.startsWith("Received") == true
+    val connecting = transfer == null && !done && state.turboActive
+    // The hero card's status chips and the panel each one opens below it.
+    val setup = rememberSetupStatus(state, controller)
+    val windowLeft = rememberWindowRemaining(state)
+    val windowTotal = remember(state.receiveOpenUntil) { (state.receiveOpenUntil - System.currentTimeMillis()).coerceAtLeast(1L) }
+    var panel by remember { mutableStateOf(ReceivePanel.None) }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Card(radius = 28) {
+            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                DeviceAvatar(Glyphs.Phone, 104, transfer?.fraction, connecting, done)
+                val title = when {
+                    done -> state.doneTitle.orEmpty()
+                    transfer != null -> "Receiving · ${(transfer.fraction * 100).toInt()}%"
+                    connecting -> state.turboStatus ?: "Connecting…"
+                    else -> "Ready to receive"
+                }
+                AnimatedContent(title.substringBefore(" ·"), transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) }, label = "title") {
+                    Text(title.takeIf { t -> t.startsWith(it) } ?: it, fontWeight = FontWeight.Bold, fontSize = 22.sp, textAlign = TextAlign.Center)
+                }
+                val body = when {
+                    done -> listOfNotNull(state.turboSummary, "Saved to Downloads/FastShare.").joinToString(". ")
+                    transfer != null -> "From ${state.lastSender ?: "nearby device"}. You can leave the app; this keeps going."
+                    connecting -> "Linking directly to your PC."
+                    else -> if (state.backgroundEnabled) "Visible as ${DeviceName.value}. Your devices can send even when FastShare is closed."
+                        else "Visible to nearby devices as ${DeviceName.value} while FastShare is open."
+                }
+                Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
+                if (transfer == null && !done && !connecting) {
+                    // Status chips like the style guide: green when all is well, amber when something needs doing.
+                    val showWindow = state.onlyMyDevices
+                    val showSetup = setup.needsAttention
+                    if (showWindow || showSetup) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (showWindow) {
+                            if (windowLeft > 0L) FsChip("Open to anyone · ${countdownText(windowLeft)}", successTone()) {
+                                panel = if (panel == ReceivePanel.Open) ReceivePanel.None else ReceivePanel.Open
+                            } else FsChip("Only your devices", successTone()) {
+                                panel = if (panel == ReceivePanel.Pick) ReceivePanel.None else ReceivePanel.Pick
+                            }
+                        }
+                        if (showSetup) FsChip("${setup.missing} ${if (setup.missing == 1) "setting" else "settings"} left", Color(0xFFFFB547)) {
+                            panel = if (panel == ReceivePanel.Setup) ReceivePanel.None else ReceivePanel.Setup
+                        }
+                    }
+                }
+            }
+        }
+        DetailsCard(transfer, state.viaDirectLink)
+        // What a chip in the hero card opens, right under it.
+        AnimatedVisibility(panel == ReceivePanel.Setup && setup.needsAttention) { SetupPanel(setup) { panel = ReceivePanel.None } }
+        AnimatedVisibility(panel == ReceivePanel.Pick && state.onlyMyDevices && windowLeft == 0L) { WindowPickPanel(controller) { panel = ReceivePanel.None } }
+        AnimatedVisibility(panel == ReceivePanel.Open && windowLeft > 0L) { WindowOpenPanel(windowLeft, windowTotal, controller) { panel = ReceivePanel.None } }
+        if (!done && transfer == null && !connecting) RecentlyReceived(state, onSeeAll)
+        ErrorLine(state.error.takeIf { state.activeDeviceId == null })
+        Spacer(Modifier.weight(1f))
+        when {
+            done -> {
+                MainButton("View downloads") {
+                    context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                QuietButton("Done", controller::dismissDone)
+            }
+            transfer != null || connecting -> QuietButton("Cancel", controller::stopTransfer)
+        }
+    }
+}
+
+@Composable
+private fun ScannerScreen(onOffer: (TurboOffer) -> Unit, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        TurboScanner(Modifier.fillMaxSize(), onOffer)
+        Canvas(Modifier.size(248.dp).align(Alignment.Center)) {
+            val l = 44.dp.toPx()
+            val r = 20.dp.toPx()
+            val s = this.size.width
+            val corners = Path().apply {
+                moveTo(0f, l); lineTo(0f, r); quadraticTo(0f, 0f, r, 0f); lineTo(l, 0f)
+                moveTo(s - l, 0f); lineTo(s - r, 0f); quadraticTo(s, 0f, s, r); lineTo(s, l)
+                moveTo(s, s - l); lineTo(s, s - r); quadraticTo(s, s, s - r, s); lineTo(s - l, s)
+                moveTo(l, s); lineTo(r, s); quadraticTo(0f, s, 0f, s - r); lineTo(0f, s - l)
+            }
+            drawPath(corners, Color.White, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round))
+        }
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest).navigationBarsPadding().padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text("Scan the code on your PC", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            Text("For a PC that doesn't appear nearby, such as when you're not on the same Wi-Fi.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+            Text("On the PC, open FastShare, go to Settings, and under \"Direct link with a code\" choose Send with a code or Receive with a code. Then point this camera at the code.",
+                fontSize = 14.sp, lineHeight = 20.sp)
+            QuietButton("Cancel", onClose)
+        }
+    }
+}
+
+private fun timeLeft(transfer: TransferProgress): String? {
+    if (transfer.bytesPerSecond <= 0) return null
+    val seconds = (transfer.totalBytes - transfer.completedBytes).coerceAtLeast(0) / transfer.bytesPerSecond
+    return if (seconds >= 60) "${seconds / 60} min ${seconds % 60} s" else "$seconds s"
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes < 1000) return "$bytes B"
+    val units = arrayOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var index = -1
+    do { value /= 1000.0; index++ } while (value >= 1000 && index < units.lastIndex)
+    return String.format(Locale.US, "%.1f %s", value, units[index])
+}

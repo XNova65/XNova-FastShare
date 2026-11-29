@@ -1,0 +1,40 @@
+<Window x:Class="FastShare.Windows.PhotoCropWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Choose your photo" Width="420" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" Background="#FF0E1014">
+    <Window.Resources>
+        <ResourceDictionary Source="Theme.xaml" />
+    </Window.Resources>
+    <StackPanel Margin="24">
+        <TextBlock Text="Move and zoom" FontSize="20" FontWeight="SemiBold" Foreground="White" />
+        <TextBlock Text="Drag to move, scroll or use the slider to zoom. The circle is what others see." Foreground="#FFB6BCCB" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,16" />
+        <!-- The picture sits under a dimmed frame with a round hole: what stays bright is what others see. -->
+        <Grid x:Name="Window" Width="360" Height="360" ClipToBounds="True" Background="Black" HorizontalAlignment="Center"
+              MouseLeftButtonDown="Window_MouseDown" MouseMove="Window_MouseMove" MouseLeftButtonUp="Window_MouseUp"
+              MouseWheel="Window_MouseWheel" Cursor="SizeAll">
+            <Image x:Name="Picture" Stretch="UniformToFill" RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False">
+                <Image.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="ZoomTransform" ScaleX="1" ScaleY="1" />
+                        <TranslateTransform x:Name="MoveTransform" X="0" Y="0" />
+                    </TransformGroup>
+                </Image.RenderTransform>
+            </Image>
+            <Path Fill="#B3080A10" IsHitTestVisible="False">
+                <Path.Data>
+                    <GeometryGroup FillRule="EvenOdd">
+                        <RectangleGeometry Rect="0,0,360,360" />
+                        <EllipseGeometry Center="180,180" RadiusX="180" RadiusY="180" />
+                    </GeometryGroup>
+                </Path.Data>
+            </Path>
+            <Ellipse Stroke="White" StrokeThickness="2" IsHitTestVisible="False" />
+        </Grid>
+        <Slider x:Name="ZoomSlider" Minimum="1" Maximum="6" Value="1" Margin="0,16,0,0" ValueChanged="ZoomSlider_ValueChanged" AutomationProperties.Name="Zoom" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button Style="{StaticResource QuietButton}" Content="Cancel" IsCancel="True" Click="Cancel_Click" />
+            <Button Style="{StaticResource PrimaryButton}" Content="Use photo" IsDefault="True" Margin="8,0,0,0" Click="Use_Click" />
+        </StackPanel>
+    </StackPanel>
+</Window>
