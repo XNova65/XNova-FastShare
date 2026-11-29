@@ -63,6 +63,12 @@ left off if the connection drops. MIT licensed.
 - **Nothing is trusted blindly.** Every connection is pinned TLS 1.3, and every file is checked with SHA-256 before it is saved.
 - **Big transfers survive.** A dropped link resumes where it stopped instead of starting again.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/fig-routes-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/fig-routes-light.svg">
+  <img alt="Which route your files take: phone to phone and phone to PC use the direct Wi-Fi link and fall back to the router; a paired PC with no shared Wi-Fi is woken over Bluetooth, then the direct link carries the files" src="docs/assets/fig-routes-dark.svg" width="100%">
+</picture>
+
 # See it on your devices
 
 <p align="center">
