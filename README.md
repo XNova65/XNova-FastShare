@@ -39,6 +39,12 @@ left off if the connection drops. MIT licensed.
 
 **Tap, accept, done. That's the whole flow.**
 
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="A real recording: a Galaxy M35 sends a 1 GB file to a Windows PC over the direct link" width="100%">
+  <br/>
+  <sub>Real recording, not sped up: 1 GB from a Galaxy M35 to a Windows 11 PC over the direct link in 19 s.</sub>
+</p>
+
 <br/>
 
 # Send files like they're next to you.
@@ -56,6 +62,28 @@ left off if the connection drops. MIT licensed.
 - **Works with the app closed.** A liquid progress bar floats over whatever you're doing while files arrive.
 - **Nothing is trusted blindly.** Every connection is pinned TLS 1.3, and every file is checked with SHA-256 before it is saved.
 - **Big transfers survive.** A dropped link resumes where it stopped instead of starting again.
+
+# See it on your devices
+
+<p align="center">
+  <img src="docs/assets/hero.png" alt="FastShare on an Android phone sending while the Windows app receives" width="100%">
+</p>
+
+### Android
+
+<p align="center">
+  <img src="docs/assets/screens-android.png" alt="Android: choose files, nearby devices, sending at full speed, sent and verified" width="100%">
+</p>
+
+<sub>Choose files · pick a nearby device · watch it move at full speed · every file verified</sub>
+
+### Windows
+
+<p align="center">
+  <img src="docs/assets/screens-windows.png" alt="Windows: send page, received and verified, my devices, settings" width="100%">
+</p>
+
+<sub>Drop files to send · received and verified · your own devices · settings</sub>
 
 # Which FastShare do I need?
 
