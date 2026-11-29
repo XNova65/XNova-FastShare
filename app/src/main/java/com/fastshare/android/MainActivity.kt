@@ -204,6 +204,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     override fun onStart() {
         super.onStart()
         controller.setAppVisible(true)
+        com.fastshare.android.update.Updater.checkIfDue(this)
     }
 
     override fun onStop() {

@@ -400,6 +400,20 @@
                     </DockPanel>
                 </Border>
 
+                <!-- Updates (Penpot: Glass page, "25 · Updates · PC settings"). -->
+                <Border Style="{StaticResource GlassPanel}" Padding="24,16" Margin="0,14,0,0">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="UpdateCheckButton" Style="{StaticResource QuietButton}" Content="Check now" Click="UpdateCheck_Click" />
+                            <Button x:Name="UpdateRestartButton" Style="{StaticResource PrimaryButton}" Content="Restart to update" Margin="8,0,0,0" Visibility="Collapsed" Click="UpdateRestart_Click" />
+                        </StackPanel>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock Text="Updates" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock x:Name="UpdateText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
                 <!-- This PC: the name and photo other devices see. The photo only goes to paired devices. -->
                 <Border Style="{StaticResource GlassPanel}" Padding="24,16" Margin="0,14,0,0">
                     <StackPanel>

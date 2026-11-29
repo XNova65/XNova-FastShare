@@ -60,8 +60,11 @@ public partial class MainWindow : Window
         Ui.Frost.Changed += OnWallpaperChanged;
         Closed += (_, _) => Ui.Frost.Changed -= OnWallpaperChanged;
         ShowWallpaperChoice();
+        Updates.Shared.Changed += OnUpdatesChanged;
+        Closed += (_, _) => Updates.Shared.Changed -= OnUpdatesChanged;
         Loaded += (_, _) =>
         {
+            ShowUpdates();
             SaveFolderText.Text = BackgroundHost.Downloads;
             History.Changed += OnHistoryChanged;
             if (_host is not { } host) return;
@@ -396,6 +399,30 @@ public partial class MainWindow : Window
         UpdatePreview();
         RefreshDevices();
     }
+
+    private void OnUpdatesChanged() => Dispatcher.InvokeAsync(ShowUpdates);
+
+    /// <summary>The Updates card in Settings: the version, what's happening, and the buttons that fit.</summary>
+    private void ShowUpdates()
+    {
+        var u = Updates.Shared;
+        UpdateText.Text = u.Stage switch
+        {
+            UpdateStage.NotInstalled => $"FastShare {u.CurrentVersion}. Updates work in the installed app from the Releases page.",
+            UpdateStage.Checking => "Checking for a new version…",
+            UpdateStage.UpToDate => $"FastShare {u.CurrentVersion} · up to date · checked {u.CheckedAt:HH:mm}",
+            UpdateStage.Downloading => $"Downloading FastShare {u.NewVersion} in the background · {u.Percent}%",
+            UpdateStage.Ready => $"FastShare {u.NewVersion} is ready. You have {u.CurrentVersion}. It installs and restarts in a second.",
+            UpdateStage.Failed => u.Problem ?? "The update check didn't work. Try again later.",
+            _ => $"FastShare {u.CurrentVersion}. New versions download by themselves.",
+        };
+        UpdateRestartButton.Visibility = u.Stage == UpdateStage.Ready ? Visibility.Visible : Visibility.Collapsed;
+        UpdateCheckButton.IsEnabled = u.Stage is not (UpdateStage.NotInstalled or UpdateStage.Checking or UpdateStage.Downloading);
+    }
+
+    private async void UpdateCheck_Click(object sender, RoutedEventArgs e) => await Updates.Shared.CheckAsync(manual: true);
+
+    private void UpdateRestart_Click(object sender, RoutedEventArgs e) => Updates.Shared.RestartIntoUpdate();
 
     /// <summary>Wrong files chosen: remove them all (not while they're being sent).</summary>
     private void ClearSelection_Click(object sender, RoutedEventArgs e)

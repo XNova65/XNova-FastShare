@@ -19,6 +19,8 @@
     <!-- Only to tell the home screen from other apps, so the full receive effect never covers an app in use. -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- In-app updates from FastShare's GitHub releases; Android still asks the person to confirm every install. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Bluetooth finds paired devices when there's no shared Wi-Fi. It is never used for location. -->
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
@@ -70,6 +72,9 @@
             android:name=".TransferService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|location" />
+        <receiver
+            android:name=".update.InstallResultReceiver"
+            android:exported="false" />
         <receiver
             android:name=".StartReceiver"
             android:exported="true">

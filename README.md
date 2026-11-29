@@ -99,11 +99,13 @@ left off if the connection drops. MIT licensed.
 
 Download `FastShare.apk` from the **[latest release](https://github.com/XNova65/XNova-FastShare/releases/latest)**,
 open it and allow the install. Open FastShare once and allow nearby devices; after that it receives on its own.
+New versions show up in **Settings → Updates** and as a notification; Android asks you to confirm each install.
 
 ## Path 2: Windows app
 
-Download the Windows package from the **[latest release](https://github.com/XNova65/XNova-FastShare/releases/latest)**
-and run `FastShare.Windows.exe`. Drop files on the window, or choose a phone and send.
+Download `FastShare-win-Setup.exe` from the **[latest release](https://github.com/XNova65/XNova-FastShare/releases/latest)**
+and run it. Drop files on the window, or choose a phone and send. FastShare updates itself in the background and asks
+before it restarts into a new version.
 
 ## Path 3: Build from source
 
@@ -168,6 +170,14 @@ Android and Windows. The numbers above are measured, not promised.
 <summary><b>What happens if the connection drops?</b></summary>
 <br/>
 The transfer stops cleanly and resumes from where it stopped next time. Incomplete files stay private until they finish.
+</details>
+
+<details>
+<summary><b>How do updates work?</b></summary>
+<br/>
+Both apps check this repository's Releases once a day. The Windows app downloads the update in the background and
+restarts into it when you click. The Android app downloads the APK, checks it against GitHub's SHA-256, and Android asks
+you to confirm the install. Releases are built and signed automatically when a version tag is pushed.
 </details>
 
 <details>

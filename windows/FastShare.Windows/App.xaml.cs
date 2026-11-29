@@ -13,6 +13,7 @@ namespace FastShare.Windows;
 public partial class App : Application
 {
     private Mutex? _instance;
+    private bool _balloonIsUpdate;
     private EventWaitHandle? _showSignal;
     private RegisteredWaitHandle? _showWait;
     private Forms.NotifyIcon? _tray;
@@ -114,6 +115,12 @@ public partial class App : Application
         if (shellPaths.Length > 0) ShellMenu.Queue(shellPaths);
         await host.StartAsync();
         if (background) PowerProfile.EnterIdle();
+        Updates.Shared.ReadyToRestart += version => Dispatcher.InvokeAsync(() =>
+        {
+            _balloonIsUpdate = true;
+            _tray?.ShowBalloonTip(8000, $"FastShare {version} is ready", "Click to restart and update. It takes a second.", Forms.ToolTipIcon.None);
+        });
+        Updates.Shared.StartDailyChecks();
     }
 
     /// <summary>Puts received text on the clipboard. The clipboard can be busy for a moment, so it tries a few times.</summary>
@@ -203,7 +210,13 @@ public partial class App : Application
         menu.Items.Add("Quit", null, async (_, _) => await QuitAsync());
         _tray = new Forms.NotifyIcon { Icon = AppIcon(), Text = "FastShare", Visible = true, ContextMenuStrip = menu };
         _tray.MouseClick += (_, click) => { if (click.Button == Forms.MouseButtons.Left) ShowMainWindow(); };
-        _tray.BalloonTipClicked += (_, _) => Process.Start(new ProcessStartInfo(BackgroundHost.Downloads) { UseShellExecute = true });
+        _tray.BalloonTipClicked += (_, _) =>
+        {
+            // The update notice restarts into the new version; any other notice opens the received files.
+            if (_balloonIsUpdate) { _balloonIsUpdate = false; Updates.Shared.RestartIntoUpdate(); }
+            else Process.Start(new ProcessStartInfo(BackgroundHost.Downloads) { UseShellExecute = true });
+        };
+        _tray.BalloonTipClosed += (_, _) => _balloonIsUpdate = false;
     }
 
     /// <summary>The app icon at tray size, falling back to a drawn one.</summary>

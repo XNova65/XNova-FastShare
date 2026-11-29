@@ -1,0 +1,102 @@
+# Push a tag like v1.2.0 and this builds both apps and publishes a GitHub Release:
+#   Windows: a Velopack installer (FastShare-win-Setup.exe) and update packages the PC app checks for itself.
+#   Android: FastShare.apk, signed with the release key from the repository secrets; the phone app checks for it itself.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  VELOPACK_VERSION: "1.2.161"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Version from the tag
+        id: version
+        shell: bash
+        run: echo "number=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        run: dotnet test windows/FastShare.sln -c Release
+
+      - name: Publish the Windows app
+        run: >
+          dotnet publish windows/FastShare.Windows/FastShare.Windows.csproj -c Release -r win-x64 --self-contained true
+          -p:Version=${{ steps.version.outputs.number }} -o publish
+
+      - name: Package with Velopack
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          dotnet tool install -g vpk --version "$VELOPACK_VERSION"
+          # Earlier releases let Velopack build small "delta" updates; the very first release has none.
+          vpk download github -o Releases --repoUrl "https://github.com/${GITHUB_REPOSITORY}" --token "$GH_TOKEN" || true
+          vpk pack -o Releases --packId FastShare --packVersion "${{ steps.version.outputs.number }}" --packDir publish \
+            --mainExe FastShare.Windows.exe --packTitle FastShare --packAuthors XNova65 \
+            --icon windows/FastShare.Windows/FastShare.ico
+
+      - name: Release notes
+        shell: bash
+        run: |
+          previous=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          range=${previous:+$previous..}${GITHUB_REF_NAME}
+          { echo "## What's new"; echo; git log --no-merges --format='- %s' "$range"; } > notes.md
+          cat notes.md
+
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          vpk upload github -o Releases --repoUrl "https://github.com/${GITHUB_REPOSITORY}" --token "$GH_TOKEN" \
+            --tag "${GITHUB_REF_NAME}" --releaseName "FastShare ${{ steps.version.outputs.number }}" --publish
+          gh release edit "${GITHUB_REF_NAME}" --notes-file notes.md
+
+  android:
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test and build the signed APK
+        env:
+          FASTSHARE_KEYSTORE: ${{ runner.temp }}/fastshare-release.jks
+          FASTSHARE_KEYSTORE_PASSWORD: ${{ secrets.FASTSHARE_KEYSTORE_PASSWORD }}
+          FASTSHARE_KEY_ALIAS: ${{ secrets.FASTSHARE_KEY_ALIAS }}
+          FASTSHARE_KEY_PASSWORD: ${{ secrets.FASTSHARE_KEY_PASSWORD }}
+        run: |
+          echo "${{ secrets.FASTSHARE_KEYSTORE_B64 }}" | base64 --decode > "$FASTSHARE_KEYSTORE"
+          bash ./gradlew testDebugUnitTest assembleRelease -PappVersion="${GITHUB_REF_NAME}" --no-daemon
+          rm -f "$FASTSHARE_KEYSTORE"
+          cp app/build/outputs/apk/release/app-release.apk FastShare.apk
+
+      - name: Attach the APK to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${GITHUB_REF_NAME}" FastShare.apk --clobber

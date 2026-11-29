@@ -4,6 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Release builds get their version from the tag (vX.Y.Z) and are signed with the key kept outside the repository.
+val appVersion = (findProperty("appVersion") as String?)?.removePrefix("v") ?: "0.1.0"
+val appVersionCode = appVersion.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+    .let { (it.getOrElse(0) { 0 } * 10_000) + (it.getOrElse(1) { 0 } * 100) + it.getOrElse(2) { 0 } }.coerceAtLeast(1)
+
 android {
     namespace = "com.fastshare.android"
     compileSdk = 36
@@ -12,15 +17,27 @@ android {
         applicationId = "com.fastshare.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Real phones only (64- and 32-bit ARM): leaves out the emulator copies of the hand-tracking native code.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
+    signingConfigs {
+        System.getenv("FASTSHARE_KEYSTORE")?.let { keystore ->
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("FASTSHARE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("FASTSHARE_KEY_ALIAS")
+                keyPassword = System.getenv("FASTSHARE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             // R8 shrinks and optimises the code: Compose runs much smoother than in a debug build.
             isMinifyEnabled = true
             isShrinkResources = true

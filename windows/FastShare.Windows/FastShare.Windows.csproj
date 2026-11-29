@@ -15,6 +15,9 @@
     <UseSystemResourceKeys>true</UseSystemResourceKeys>
     <!-- The app icon (art/app-icon-source.png): Explorer, taskbar, the right-click menu entry. -->
     <ApplicationIcon>FastShare.ico</ApplicationIcon>
+    <!-- Velopack must run before WPF starts (Program.Main). -->
+    <StartupObject>FastShare.Windows.Program</StartupObject>
+    <Version>0.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -37,6 +40,7 @@
 
   <ItemGroup>
     <PackageReference Include="QRCoder" Version="1.8.1" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 
 </Project>
