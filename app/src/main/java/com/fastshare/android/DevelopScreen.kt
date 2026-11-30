@@ -643,9 +643,9 @@ private fun Stage(item: DevelopItem, p: Float, done: Boolean, receiving: Boolean
                 drawArc(a.copy(alpha = 0.18f), 0f, 360f, false, style = Stroke(5.dp.toPx()))
                 drawArc(a, -90f, 360f * progress, false, style = Stroke(5.dp.toPx(), cap = StrokeCap.Round))
             }
-            // Done: the file fills the square, so it sits right inside the green outline.
+            // While it moves the file is a circle inside the round ring; done, it grows into the square inside the green outline.
             val full by animateFloatAsState(if (done || saved) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), label = "fill")
-            PreviewTile(null, item.name, item.mime, 104.dp + (116.dp * full), 26.dp - (4.dp * full))
+            PreviewTile(null, item.name, item.mime, 104.dp + (116.dp * full), 52.dp - (30.dp * full))
         }
         else -> Box(Modifier.size(232.dp), contentAlignment = Alignment.Center) { PreviewCard(preview, item.name, item.mime, develop) }
     }
