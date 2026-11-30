@@ -421,6 +421,8 @@ private fun TopBar(onQr: () -> Unit, onSettings: () -> Unit) {
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        AppIcon(Modifier.size(36.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text("FastShare", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text("Visible as ${DeviceName.value}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)

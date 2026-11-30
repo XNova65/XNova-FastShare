@@ -417,12 +417,30 @@ public partial class MainWindow : Window
             _ => $"FastShare {u.CurrentVersion}. New versions download by themselves.",
         };
         UpdateRestartButton.Visibility = u.Stage == UpdateStage.Ready ? Visibility.Visible : Visibility.Collapsed;
+        AboutText.Text = $"Version {u.CurrentVersion} · MIT license · source, releases and issues";
         UpdateCheckButton.IsEnabled = u.Stage is not (UpdateStage.NotInstalled or UpdateStage.Checking or UpdateStage.Downloading);
     }
 
     private async void UpdateCheck_Click(object sender, RoutedEventArgs e) => await Updates.Shared.CheckAsync(manual: true);
 
     private void UpdateRestart_Click(object sender, RoutedEventArgs e) => Updates.Shared.RestartIntoUpdate();
+
+    public const string RepositoryUrl = "https://github.com/XNova65/XNova-FastShare";
+
+    private void OpenRepo_Click(object sender, RoutedEventArgs e) => OpenRepository();
+
+    private void RepoLink_RequestNavigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
+    {
+        OpenRepository();
+        e.Handled = true;
+    }
+
+    /// <summary>Opens FastShare's GitHub page in the default browser.</summary>
+    private static void OpenRepository()
+    {
+        try { Process.Start(new ProcessStartInfo(RepositoryUrl) { UseShellExecute = true }); }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { AppLog.Warn("Couldn't open the browser", error); }
+    }
 
     /// <summary>Wrong files chosen: remove them all (not while they're being sent).</summary>
     private void ClearSelection_Click(object sender, RoutedEventArgs e)

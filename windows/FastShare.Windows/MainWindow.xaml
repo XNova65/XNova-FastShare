@@ -18,7 +18,10 @@
         <!-- Sidebar -->
         <Border Style="{StaticResource GlassPanel}" Margin="14,14,0,14" Padding="12,20,12,18">
             <DockPanel>
-                <TextBlock DockPanel.Dock="Top" Text="FastShare" FontSize="22" FontWeight="SemiBold" Margin="10,0,0,22" />
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="10,0,0,22">
+                    <Image Source="Assets/app-icon.png" Width="30" Height="30" Margin="0,0,10,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="FastShare" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
                 <StackPanel DockPanel.Dock="Bottom" Margin="10,0,0,0">
                     <StackPanel Orientation="Horizontal">
                         <!-- Reachable on the network: Wi-Fi arcs, coloured when ready, grey when not. -->
@@ -410,6 +413,22 @@
                         <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                             <TextBlock Text="Updates" FontSize="15" FontWeight="SemiBold" />
                             <TextBlock x:Name="UpdateText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
+                <!-- About: the version and a link to the GitHub page, opened in the browser. -->
+                <Border Style="{StaticResource GlassPanel}" Padding="24,16" Margin="0,14,0,0">
+                    <DockPanel>
+                        <Image DockPanel.Dock="Left" Source="Assets/app-icon.png" Width="40" Height="40" Margin="0,0,14,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" />
+                        <Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Content="Open on GitHub ↗" VerticalAlignment="Center" Click="OpenRepo_Click"
+                                ToolTip="https://github.com/XNova65/XNova-FastShare" AutomationProperties.Name="Open FastShare on GitHub in the browser" />
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock Text="About FastShare" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock x:Name="AboutText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
+                            <TextBlock FontSize="13" Margin="0,3,0,0">
+                                <Hyperlink NavigateUri="https://github.com/XNova65/XNova-FastShare" RequestNavigate="RepoLink_RequestNavigate" Foreground="#B9A6FF">github.com/XNova65/XNova-FastShare</Hyperlink>
+                            </TextBlock>
                         </StackPanel>
                     </DockPanel>
                 </Border>

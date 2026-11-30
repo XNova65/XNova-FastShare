@@ -183,6 +183,7 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
         WallpaperSection()
         DoubleSnapSection()
         com.fastshare.android.update.UpdatesSection()
+        AboutSection()
         Spacer(Modifier.heightIn(min = 24.dp))
     }
 
