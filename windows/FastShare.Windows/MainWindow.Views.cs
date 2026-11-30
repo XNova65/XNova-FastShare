@@ -207,7 +207,12 @@ public partial class MainWindow
         DonePillText.Text = received ? $"Received from {peer}" : $"Delivered to {peer}";
         DoneGrid.ItemsSource = rows.Take(6).ToArray();
         DoneTitle.Text = $"{(received ? "Received" : "Sent")} {Plural(paths.Count, "file")}";
-        StatSpeed.Text = seconds is > 0.05 ? FormatSpeed((long)(bytes / seconds.Value)) : "Instant";
+        // First byte to last byte when the progress reports saw it (the phone measures the same), else the whole send.
+        long moved = bytes;
+        if (_lastMoved is { } window && window.Seconds > 0.2 && window.Total == bytes) { seconds = window.Seconds; moved = window.Moved; }
+        _lastMoved = null;
+        var average = seconds is > 0.05 ? Ui.Sizes.AverageMegabytesPerSecond(bytes, moved, seconds.Value) : 0;
+        StatSpeed.Text = seconds is > 0.05 ? FormatSpeed((long)(average * 1e6)) : "Instant";
         StatTime.Text = seconds is { } s ? (s < 1 ? "Under 1 s" : $"{s:0.0} s") : "–";
         StatSize.Text = FormatBytes(bytes);
         DonePrimary.Content = received ? "Open folder" : "Send more";

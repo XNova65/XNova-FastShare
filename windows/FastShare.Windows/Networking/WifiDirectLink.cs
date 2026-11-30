@@ -172,8 +172,7 @@ public sealed class WifiDirectLink : IAsyncDisposable
         }
     }
 
-    private static readonly string KnownIdsPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FastShare", "wifi-direct-devices.json");
+    private static readonly string KnownIdsPath = Path.Combine(Background.AppData.Root, "wifi-direct-devices.json");
 
     private static readonly Dictionary<string, string> KnownIds = LoadKnownIds();
     private static readonly HashSet<string> SeenThisRun = [];

@@ -800,14 +800,7 @@ private fun DrawScope.drawKind(kind: FileKind, p: Float, a: Color) {
     }
 }
 
-private fun bytes(value: Long): String {
-    if (value < 1000) return "$value B"
-    val units = arrayOf("KB", "MB", "GB", "TB")
-    var v = value.toDouble()
-    var i = -1
-    do { v /= 1000.0; i++ } while (v >= 1000 && i < units.lastIndex)
-    return String.format(Locale.US, "%.1f %s", v, units[i])
-}
+private fun bytes(value: Long): String = com.fastshare.android.model.Sizes.format(value)
 
 private fun clock(seconds: Long): String = if (seconds >= 60) "${seconds / 60}:${String.format(Locale.US, "%02d", seconds % 60)}" else "${seconds}s"
 

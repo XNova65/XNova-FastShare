@@ -23,7 +23,7 @@ public static class DeviceProfile
     public const int MaxBytes = 96 * 1024;
     private const int MaxSide = 512;
 
-    private static string _root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FastShare");
+    private static string _root = Background.AppData.Root;
 
     /// <summary>Where photos are kept. Only tests change this.</summary>
     public static string Root { get => _root; set => _root = value; }

@@ -361,9 +361,11 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     private fun recordSummary(message: String) {
         val nanos = lastProgressNanos - firstProgressNanos
         val bytes = lastProgressBytes - firstProgressBytes
+        val expected = _state.value.let { s -> (if (message.startsWith("Received ")) s.incomingFiles.sumOf { it.size } else s.selectedFiles.sumOf { it.size }) }
+        // Average = size / time with the same units the screen shows (Sizes), so the three numbers always agree.
+        val average = if (nanos > 0) com.fastshare.android.model.Sizes.averageMegabytesPerSecond(expected, bytes, nanos / 1e9) else 0.0
         val summary = if (firstProgressNanos != 0L && nanos > 0 && bytes > 0) {
-            val seconds = nanos / 1e9
-            String.format(Locale.US, "Average %.1f MB/s · %.1f s", bytes / 1e6 / seconds, seconds)
+            String.format(Locale.US, "Average %.1f MB/s · %.1f s", average, nanos / 1e9)
         } else null
         val title = message.substringBefore(" in Downloads").replace(" verified", "")
             .replace(" 1 file(s)", " 1 file").replace("file(s)", "files")
@@ -381,7 +383,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 com.fastshare.android.model.HistoryStore.add(context, com.fastshare.android.model.HistoryEntry(
                     time = System.currentTimeMillis(), received = received, peer = peer ?: "Nearby device",
                     firstName = files.first().first.first, firstMime = files.first().first.third, count = files.size, bytes = total,
-                    speed = seconds?.let { s -> (bytes / s).toLong() }?.takeIf { bytes > 0 },
+                    speed = seconds?.let { (average * 1e6).toLong() }?.takeIf { bytes > 0 },
                     folder = files.first().second?.substringBefore('/'),
                     firstUri = if (received) null else now.selectedFiles.firstOrNull()?.uri?.toString(),
                 ))

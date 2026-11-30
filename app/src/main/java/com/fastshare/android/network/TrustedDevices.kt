@@ -24,6 +24,9 @@ data class TrustedDevice(
     val platform: String? = null,
 ) {
     val deviceId: String get() = fingerprint.take(32)
+
+    /** Just the name: a data class's default text lists every field, including the link secret and the address. */
+    override fun toString(): String = name
 }
 
 /**

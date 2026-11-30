@@ -12,20 +12,20 @@ class IncomingPromptTest {
     fun oneFileHasAShortTitleAndItsNameAndSize() {
         val offer = IncomingOffer("MS234", listOf(file("SENETRY V10.1 (1).zip", 120L * 1024 * 1024)))
         assertEquals("File from MS234", IncomingPrompt.title(offer))
-        assertEquals("SENETRY V10.1 (1).zip · 120 MB", IncomingPrompt.line(offer))
+        assertEquals("SENETRY V10.1 (1).zip · 125.8 MB", IncomingPrompt.line(offer))
     }
 
     @Test
     fun severalFilesNameTheFirstAndCountTheRest() {
         val offer = IncomingOffer("Office PC", listOf(file("a.pdf", 1L shl 30), file("b.pdf", 1L shl 29), file("c.pdf", 1L shl 29)))
         assertEquals("3 files from Office PC", IncomingPrompt.title(offer))
-        assertEquals("a.pdf and 2 more · 2.0 GB", IncomingPrompt.line(offer))
+        assertEquals("a.pdf and 2 more · 2.15 GB", IncomingPrompt.line(offer))
     }
 
     @Test
     fun oneFolderIsCalledAFolder() {
         val offer = IncomingOffer("M35", listOf(file("1.jpg", 2048, "Trip"), file("2.jpg", 2048, "Trip")))
         assertEquals("Folder from M35", IncomingPrompt.title(offer))
-        assertEquals("Trip · 2 files · 4 KB", IncomingPrompt.line(offer))
+        assertEquals("Trip · 2 files · 4.1 KB", IncomingPrompt.line(offer))
     }
 }

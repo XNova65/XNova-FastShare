@@ -93,4 +93,4 @@ fun UpdatesSection() {
 @Composable
 private fun white() = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF101830))
 
-private fun mb(bytes: Long): String = if (bytes <= 0) "—" else String.format(java.util.Locale.US, "%.1f MB", bytes / 1e6)
+private fun mb(bytes: Long): String = if (bytes <= 0) "—" else com.fastshare.android.model.Sizes.format(bytes)

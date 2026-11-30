@@ -10,7 +10,7 @@ public sealed record HistoryEntry(DateTime Time, bool Received, string Peer, IRe
 public static class History
 {
     private const int Limit = 200;
-    private static readonly string FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FastShare", "history.json");
+    private static readonly string FilePath = Path.Combine(AppData.Root, "history.json");
     private static readonly object Gate = new();
     private static List<HistoryEntry>? _entries;
 

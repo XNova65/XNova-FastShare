@@ -12,6 +12,8 @@ public static class Program
     public static void Main(string[] args)
     {
         VelopackApp.Build().Run();
+        // Data used to live in the installer's folder, which installing replaces: move it to its own folder first.
+        Background.AppData.MoveFromInstallFolder();
         var app = new App();
         app.InitializeComponent();
         app.Run();

@@ -223,8 +223,7 @@ public sealed class TurboHotspot : IAsyncDisposable
         return $"DIRECT-{code[..2]}-FastShare-{code[2..]}";
     }
 
-    private static string OriginalPath => System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FastShare", "hotspot-original.json");
+    private static string OriginalPath => System.IO.Path.Combine(Background.AppData.Root, "hotspot-original.json");
 
     private sealed record SavedHotspot(string Ssid, string Passphrase, TetheringWiFiBand Band);
 

@@ -17,8 +17,7 @@ public static class Frost
     private static BitmapSource? Frosted;
 
     /// <summary>The user's own picture (Settings), kept as a private copy.</summary>
-    public static readonly string WallpaperPath = System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FastShare", "wallpaper.jpg");
+    public static readonly string WallpaperPath = System.IO.Path.Combine(Background.AppData.Root, "wallpaper.jpg");
 
     /// <summary>Raised on the UI thread after the wallpaper changes, so the window can repaint its background.</summary>
     public static event Action? Changed;

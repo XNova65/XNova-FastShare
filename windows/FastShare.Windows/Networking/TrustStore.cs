@@ -7,6 +7,12 @@ public sealed record TrustedDevice(string Fingerprint, string Name, DateTimeOffs
     string? Address = null, int Port = LanTransferServer.DefaultPort, string? LinkSecret = null)
 {
     public string DeviceId => Fingerprint[..32];
+
+    /// <summary>
+    /// Just the name. Lists and screen readers turn a device into text, and a record's default text lists every field,
+    /// including the link secret and the address.
+    /// </summary>
+    public override string ToString() => Name;
 }
 
 /// <summary>The devices the user has paired. Files from these are accepted without asking.</summary>

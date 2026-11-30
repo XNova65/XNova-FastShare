@@ -46,6 +46,8 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _turboReceiveStop;
     private Stopwatch? _transferClock;
     private long _transferBytesAtStart;
+    // Seconds from the first byte, bytes moved since then, and the transfer's total, from the latest progress report.
+    private (double Seconds, long Moved, long Total)? _lastMoved;
     private DeviceRow? _waitingForFiles;
     private string? _sendingTo;
 
@@ -932,6 +934,9 @@ public partial class MainWindow : Window
             SetTileStatus(target, $"Sending {percent}%");
         }
         ShowTransferProgress(progress);
+        // The done screen's time is first byte to last byte, the same window the phone measures, and its average is
+        // size / that time (Ui.Sizes), so the three numbers agree on both devices.
+        _lastMoved = (_transferClock.Elapsed.TotalSeconds, progress.CompletedBytes - _transferBytesAtStart, progress.TotalBytes);
         if (progress.TotalBytes > 0 && progress.CompletedBytes >= progress.TotalBytes) _transferClock = null;
     }
 
@@ -1121,14 +1126,8 @@ public partial class MainWindow : Window
         CancelButton.IsEnabled = !enabled;
     }
 
-    public static string FormatBytes(long bytes)
-    {
-        string[] units = ["B", "KB", "MB", "GB", "TB"];
-        var value = (double)Math.Max(0, bytes);
-        var index = 0;
-        while (value >= 1024 && index < units.Length - 1) { value /= 1024; index++; }
-        return index == 0 ? $"{bytes} B" : $"{value:0.0} {units[index]}";
-    }
+    /// <summary>One unit with the speed: 1 MB = 1,000,000 bytes (Ui.Sizes, the same rules as the phone).</summary>
+    public static string FormatBytes(long bytes) => Ui.Sizes.Format(bytes);
 
     /// <summary>Quit was chosen: end sends and code sessions so the hotspot is put back before exit.</summary>
     public async Task StopEverythingAsync()

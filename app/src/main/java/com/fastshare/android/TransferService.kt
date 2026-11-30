@@ -388,11 +388,7 @@ class TransferService : Service() {
             context.getSystemService(NotificationManager::class.java).notify(DONE_ID, builder.build())
         }
 
-        private fun formatSize(bytes: Long): String = when {
-            bytes >= 1L shl 30 -> String.format(Locale.US, "%.1f GB", bytes / (1L shl 30).toDouble())
-            bytes >= 1L shl 20 -> String.format(Locale.US, "%.0f MB", bytes / (1L shl 20).toDouble())
-            else -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
-        }
+        private fun formatSize(bytes: Long): String = com.fastshare.android.model.Sizes.format(bytes)
 
         /** A paired device removed this phone, so it now asks before accepting from it. */
         fun notifyUnpaired(context: Context, name: String) {

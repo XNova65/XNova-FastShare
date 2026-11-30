@@ -86,7 +86,7 @@ public sealed class BackgroundHost : IAsyncDisposable
 
     public BackgroundHost(string? root = null)
     {
-        Root = root ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FastShare");
+        Root = root ?? AppData.Root;
         Identity = DeviceIdentity.LoadOrCreate(Root);
         Trust = new TrustStore(Path.Combine(Root, "trusted-devices.json"));
         Settings = AppSettings.Load(Path.Combine(Root, "settings.json"));

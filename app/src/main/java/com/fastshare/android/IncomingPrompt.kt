@@ -29,9 +29,5 @@ object IncomingPrompt {
         }
     }
 
-    fun size(bytes: Long): String = when {
-        bytes >= 1L shl 30 -> String.format(Locale.US, "%.1f GB", bytes / (1L shl 30).toDouble())
-        bytes >= 1L shl 20 -> String.format(Locale.US, "%.0f MB", bytes / (1L shl 20).toDouble())
-        else -> String.format(Locale.US, "%.0f KB", (bytes / 1024.0).coerceAtLeast(1.0))
-    }
+    fun size(bytes: Long): String = com.fastshare.android.model.Sizes.format(bytes)
 }

@@ -12,7 +12,7 @@ public static class AppLog
     private static readonly object Gate = new();
     // Tests and tools that borrow this code log beside themselves, never into the user's own log.
     private static readonly string Folder = IsFastShare()
-        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FastShare")
+        ? AppData.Root
         : Path.Combine(Path.GetTempPath(), "FastShare-test-logs");
 
     private static bool IsFastShare() =>

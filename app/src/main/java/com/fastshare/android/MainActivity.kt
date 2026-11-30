@@ -934,11 +934,4 @@ private fun timeLeft(transfer: TransferProgress): String? {
     return if (seconds >= 60) "${seconds / 60} min ${seconds % 60} s" else "$seconds s"
 }
 
-private fun formatBytes(bytes: Long): String {
-    if (bytes < 1000) return "$bytes B"
-    val units = arrayOf("KB", "MB", "GB", "TB")
-    var value = bytes.toDouble()
-    var index = -1
-    do { value /= 1000.0; index++ } while (value >= 1000 && index < units.lastIndex)
-    return String.format(Locale.US, "%.1f %s", value, units[index])
-}
+private fun formatBytes(bytes: Long): String = com.fastshare.android.model.Sizes.format(bytes)

@@ -154,12 +154,7 @@ object Content {
         } finally { copy.delete() }
     }
 
-    fun bytesShort(value: Long): String = when {
-        value >= 1_000_000_000 -> String.format(java.util.Locale.US, "%.1f GB", value / 1e9)
-        value >= 1_000_000 -> String.format(java.util.Locale.US, "%.1f MB", value / 1e6)
-        value >= 1_000 -> String.format(java.util.Locale.US, "%.0f KB", value / 1e3)
-        else -> "$value B"
-    }
+    fun bytesShort(value: Long): String = com.fastshare.android.model.Sizes.format(value)
 
     /** The colour of a picture, calmed down so it glows rather than shouts. */
     fun toneOf(image: ImageBitmap): Color {
