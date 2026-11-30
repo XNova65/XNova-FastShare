@@ -24,7 +24,9 @@ public sealed class FileRow : INotifyPropertyChanged
         Name = name;
         Size = size;
         Path = path;
+        // A file still on its way has no copy on disk yet: its type icon shows until the real preview can be made.
         if (path.Length > 0) _ = LoadAsync(path);
+        else Thumb = Ui.FileIcons.Draw(name, 160);
     }
 
     public string Name { get; }
@@ -130,7 +132,8 @@ public partial class MainWindow
         var index = _moving.IndexOf(row);
         NowName.Text = row.Name;
         NowDetail.Text = _moving.Count > 1 ? $"{index + 1} of {_moving.Count} · {row.Size}" : row.Size;
-        NowImage.Source = row.Thumb;
+        // Arriving files have no copy on disk yet: the large view shows the type icon instead of an empty tile.
+        NowImage.Source = row.Path.Length == 0 ? Ui.FileIcons.Draw(row.Name, 640) : row.Thumb;
         LiquidThumb.Source = row.Thumb;
         if (row.Path.Length > 0 && row.Thumb is null)
             _ = Thumbnails.GetAsync(row.Path, 640).ContinueWith(task => Dispatcher.InvokeAsync(() =>
