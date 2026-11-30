@@ -73,6 +73,7 @@ public partial class MainWindow
         var send = SendNav.IsChecked == true;
         SendPage.Visibility = send && _view == SendView.Choose ? Visibility.Visible : Visibility.Collapsed;
         TransferView.Visibility = send && _view == SendView.Transfer ? Visibility.Visible : Visibility.Collapsed;
+        if (TransferView.Visibility == Visibility.Visible) NowStage.Start(); else NowStage.Stop();
         DoneView.Visibility = send && _view == SendView.Done ? Visibility.Visible : Visibility.Collapsed;
         HistoryPage.Visibility = HistoryNav.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         DevicesPage.Visibility = DevicesNav.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -131,6 +132,7 @@ public partial class MainWindow
         _nowFile = row.Name;
         var index = _moving.IndexOf(row);
         NowName.Text = row.Name;
+        ShowStage(row);
         NowDetail.Text = _moving.Count > 1 ? $"{index + 1} of {_moving.Count} · {row.Size}" : row.Size;
         // Arriving files have no copy on disk yet: the large view shows the type icon instead of an empty tile.
         NowImage.Source = row.Path.Length == 0 ? Ui.FileIcons.Draw(row.Name, 640) : row.Thumb;
@@ -146,11 +148,29 @@ public partial class MainWindow
             _ = Thumbnails.GetAsync(row.Path, 640).ContinueWith(task => Dispatcher.InvokeAsync(() => { if (_nowFile == row.Name) NowImage.Source = task.Result; }), TaskScheduler.Default);
     }
 
+    /// <summary>
+    /// A photo or video shows its picture, larger, inside the grains; anything else shows its icon inside the progress ring
+    /// (Penpot board 30, as on the phone).
+    /// </summary>
+    private void ShowStage(FileRow row)
+    {
+        var picture = row.Path.Length > 0 && Ui.FileIcons.StyleOf(row.Name, folder: false) is "photo" or "video";
+        NowStage.ShowRing = !picture;
+        NowStage.RingRadius = picture ? 130 : 105;
+        NowFrame.Width = NowFrame.Height = picture ? 230 : 128;
+        NowFrame.Background = picture ? (Brush)FindResource("Glass") : Brushes.Transparent;
+        NowImage.Stretch = picture ? Stretch.UniformToFill : Stretch.Uniform;
+        NowStage.InvalidateVisual();
+    }
+
     /// <summary>Progress: the liquid fills, the current file shows large, the list says Sent / 58% / Next.</summary>
     private void ShowTransferProgress(TransferProgress progress)
     {
         if (_view != SendView.Transfer) return;
         var fraction = progress.TotalBytes <= 0 ? 0 : Math.Clamp((double)progress.CompletedBytes / progress.TotalBytes, 0, 1);
+        NowStage.Progress = fraction;
+        NowStage.BytesPerSecond = progress.BytesPerSecond;
+        NowStage.Receiving = progress.Direction != "Sending";
         var width = Math.Max(64, LiquidPill.ActualWidth * fraction);
         if (Math.Abs(width - _liquid) > 1)
         {
