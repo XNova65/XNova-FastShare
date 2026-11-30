@@ -62,6 +62,8 @@ left off if the connection drops. MIT licensed.
 - **Works with the app closed.** A liquid progress bar floats over whatever you're doing while files arrive.
 - **Nothing is trusted blindly.** Every connection is pinned TLS 1.3, and every file is checked with SHA-256 before it is saved.
 - **Big transfers survive.** A dropped link resumes where it stopped instead of starting again.
+- **Every file looks like itself.** Photos and videos show the picture, APKs show the app's own icon, PDFs show the first page; anything else gets a clear icon for its type.
+- **Updates itself.** Both apps check this repository's Releases. The PC downloads quietly and restarts into the new version with one click; the phone shows Update and Android asks once to confirm.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/fig-routes-dark.svg">
@@ -89,7 +91,7 @@ left off if the connection drops. MIT licensed.
   <img src="docs/assets/screens-windows.png" alt="Windows: send page, received and verified, my devices, settings" width="100%">
 </p>
 
-<sub>Drop files to send · received and verified · your own devices · settings</sub>
+<sub>Drop files to send, each with its real icon · updates and about · your own devices · settings</sub>
 
 # Which FastShare do I need?
 
