@@ -88,6 +88,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import kotlin.math.cos
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
@@ -216,10 +220,12 @@ fun DevelopScreen(state: UiState, onStop: () -> Unit, onDone: () -> Unit, onOpen
                 radius = size.width * (0.7f + 0.3f * pulse.value), center = center,
             )
         }
+        // Where the file and its ring sit on screen, so the grains circle it exactly.
+        var ringCenter by remember { mutableStateOf<Offset?>(null) }
         if (!done && !reduceMotion) {
             Grains(
                 Modifier.fillMaxSize(), accent,
-                bytesPerSecond = transfer?.bytesPerSecond ?: 0L, receiving = receiving,
+                bytesPerSecond = transfer?.bytesPerSecond ?: 0L, receiving = receiving, center = ringCenter,
             )
         }
         val peerDevice = if (receiving) state.nearbyReceivers.firstOrNull { it.displayName == state.lastSender }
@@ -249,7 +255,11 @@ fun DevelopScreen(state: UiState, onStop: () -> Unit, onDone: () -> Unit, onOpen
                 accent, peerIsPhone,
             )
             Spacer(Modifier.height(24.dp))
-            Box(Modifier.fillMaxWidth().height(if (done && items.size > 1) 268.dp else 232.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.fillMaxWidth().height(if (done && items.size > 1) 268.dp else 232.dp)
+                    .onGloballyPositioned { ringCenter = it.boundsInRoot().center },
+                contentAlignment = Alignment.Center,
+            ) {
                 when {
                     done && items.size > 1 -> FanStack(items, receiving)
                     current != null -> AnimatedContent(index, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "file") {
@@ -560,14 +570,17 @@ private fun DevelopButton(label: String, primary: Boolean, onClick: () -> Unit) 
 }
 
 /**
- * Grains of light: one stream rises off this phone when sending, and settles into the file when
- * receiving. How many appear each second follows the real speed; when the transfer stalls, so do they.
+ * Grains of light in a circle around the file's ring: when sending they leave the ring's edge and drift
+ * outward evenly all the way round; when receiving they come in from every side and settle into the ring.
+ * How many appear each second follows the real speed; when the transfer stalls, so do they.
  */
 @Composable
-private fun Grains(modifier: Modifier, color: Color, bytesPerSecond: Long, receiving: Boolean) {
-    class Grain(var x: Float, var y: Float, var vx: Float, var vy: Float, var life: Float, val r: Float)
+private fun Grains(modifier: Modifier, color: Color, bytesPerSecond: Long, receiving: Boolean, center: Offset?) {
+    // Polar, in dp from the ring's centre: angle, distance, outward speed, turn speed.
+    class Grain(var a: Float, var r: Float, val vr: Float, val va: Float, var life: Float, val size: Float)
     val grains = remember { ArrayList<Grain>(220) }
     var frame by remember { mutableLongStateOf(0L) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
     // The stream keeps flowing as the speed changes, instead of restarting on every update.
     val rate by rememberUpdatedState((bytesPerSecond / 1e6f * 1.6f).coerceIn(0f, 140f))
     LaunchedEffect(Unit) {
@@ -580,36 +593,46 @@ private fun Grains(modifier: Modifier, color: Color, bytesPerSecond: Long, recei
                 owed += rate * dt
                 while (owed >= 1f && grains.size < 220) {
                     owed -= 1f
-                    grains += Grain(
-                        x = 0.5f + (Random.nextFloat() - 0.5f) * 0.55f,
-                        y = if (receiving) 0.44f else 0.15f,
-                        vx = (Random.nextFloat() - 0.5f) * 0.05f,
-                        vy = -(0.08f + Random.nextFloat() * 0.1f),
-                        life = 1f, r = 1.5f + Random.nextFloat() * 2.5f,
+                    val angle = Random.nextFloat() * 2f * PI.toFloat()
+                    grains += if (receiving) Grain(
+                        a = angle, r = GRAIN_RING_DP + 90f + Random.nextFloat() * 50f,
+                        vr = -(55f + Random.nextFloat() * 45f), va = (Random.nextFloat() - 0.5f) * 0.5f,
+                        life = 1f, size = 1.5f + Random.nextFloat() * 2.5f,
+                    ) else Grain(
+                        a = angle, r = GRAIN_RING_DP + Random.nextFloat() * 6f,
+                        vr = 30f + Random.nextFloat() * 45f, va = (Random.nextFloat() - 0.5f) * 0.5f,
+                        life = 1f, size = 1.5f + Random.nextFloat() * 2.5f,
                     )
                 }
                 if (owed > 1f) owed = 1f
                 val iterator = grains.iterator()
                 while (iterator.hasNext()) {
                     val g = iterator.next()
-                    g.x += g.vx * dt
-                    g.y += g.vy * dt
-                    if (receiving) g.x += (0.5f - g.x) * dt * 1.4f
-                    g.life -= dt * (if (receiving) 0.6f else 0.75f)
-                    val arrived = receiving && g.y < 0.3f
-                    if (g.life <= 0f || g.y < -0.05f || arrived) iterator.remove()
+                    g.r += g.vr * dt
+                    g.a += g.va * dt
+                    g.life -= dt * (if (receiving) 0.55f else 0.75f)
+                    val arrived = receiving && g.r <= GRAIN_RING_DP
+                    if (g.life <= 0f || arrived) iterator.remove()
                 }
                 frame = now
             }
         }
     }
-    Canvas(modifier) {
+    Canvas(modifier.onGloballyPositioned { origin = it.positionInRoot() }) {
         frame
+        val c = (center ?: Offset(size.width / 2, size.height * 0.4f)) - origin
         grains.forEach { g ->
-            drawCircle(color.copy(alpha = (g.life * 0.9f).coerceIn(0f, 1f)), radius = g.r.dp.toPx(), center = Offset(g.x * size.width, g.y * size.height))
+            val r = g.r.dp.toPx()
+            drawCircle(
+                color.copy(alpha = (g.life * 0.9f).coerceIn(0f, 1f)), radius = g.size.dp.toPx(),
+                center = Offset(c.x + cos(g.a) * r, c.y + sin(g.a) * r),
+            )
         }
     }
 }
+
+/** Just outside the 176dp progress ring. */
+private const val GRAIN_RING_DP = 94f
 
 /**
  * How a single file develops: its real content sharpens as the real bytes arrive. Photos and video
@@ -643,9 +666,9 @@ private fun Stage(item: DevelopItem, p: Float, done: Boolean, receiving: Boolean
                 drawArc(a.copy(alpha = 0.18f), 0f, 360f, false, style = Stroke(5.dp.toPx()))
                 drawArc(a, -90f, 360f * progress, false, style = Stroke(5.dp.toPx(), cap = StrokeCap.Round))
             }
-            // While it moves the file is a circle inside the round ring; done, it grows into the square inside the green outline.
+            // Done: the file fills the square, so it sits right inside the green outline.
             val full by animateFloatAsState(if (done || saved) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), label = "fill")
-            PreviewTile(null, item.name, item.mime, 104.dp + (116.dp * full), 52.dp - (30.dp * full))
+            PreviewTile(null, item.name, item.mime, 104.dp + (116.dp * full), 26.dp - (4.dp * full))
         }
         else -> Box(Modifier.size(232.dp), contentAlignment = Alignment.Center) { PreviewCard(preview, item.name, item.mime, develop) }
     }
