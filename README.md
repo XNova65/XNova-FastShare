@@ -40,9 +40,9 @@ left off if the connection drops. MIT licensed.
 **Tap, accept, done. That's the whole flow.**
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="A real recording: a Galaxy M35 sends a 1 GB file to a Windows PC over the direct link" width="100%">
+  <img src="docs/assets/demo.gif" alt="A real recording: a Windows PC sends a 1 GB file to a Galaxy M35 over the direct link at about 79 MB/s" width="100%">
   <br/>
-  <sub>Real recording, not sped up: 1 GB from a Galaxy M35 to a Windows 11 PC over the direct link in 19 s.</sub>
+  <sub>Real recording, not sped up: 1 GB from a Windows 11 PC to a Galaxy M35 over the direct link in 13 s (about 79 MB/s).</sub>
 </p>
 
 <br/>
@@ -74,16 +74,16 @@ left off if the connection drops. MIT licensed.
 # See it on your devices
 
 <p align="center">
-  <img src="docs/assets/hero.png" alt="FastShare on an Android phone sending while the Windows app receives" width="100%">
+  <img src="docs/assets/hero.png" alt="The Windows app sending at full speed while FastShare on an Android phone receives, both with the ring and circle of light" width="100%">
 </p>
 
 ### Android
 
 <p align="center">
-  <img src="docs/assets/screens-android.png" alt="Android: choose files, nearby devices, sending at full speed, sent and verified" width="100%">
+  <img src="docs/assets/screens-android.png" alt="Android: send screen, receiving at 80 MB/s, received and verified, updates and about" width="100%">
 </p>
 
-<sub>Choose files · pick a nearby device · watch it move at full speed · every file verified</sub>
+<sub>Pick files and a nearby device · receiving at full speed · every file verified · updates and about</sub>
 
 ### Windows
 
