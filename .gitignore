@@ -36,3 +36,6 @@ tools/interop/logs/
 .codegraph/
 
 __pycache__/
+
+# Icon source art, kept locally only
+art/

@@ -13,7 +13,7 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredPGO>false</TieredPGO>
     <UseSystemResourceKeys>true</UseSystemResourceKeys>
-    <!-- The app icon (art/app-icon.svg): Explorer, taskbar, the right-click menu entry. -->
+    <!-- The app icon (Penpot: "Brand · icon + About"): Explorer, taskbar, the right-click menu entry. -->
     <ApplicationIcon>FastShare.ico</ApplicationIcon>
     <!-- Velopack must run before WPF starts (Program.Main). -->
     <StartupObject>FastShare.Windows.Program</StartupObject>
