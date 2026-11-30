@@ -704,6 +704,9 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     override fun onReceiveStarted(senderName: String, files: List<com.fastshare.android.model.OfferedFile>, fromMyDevice: Boolean) {
         // Files arriving over Wi-Fi while still waiting to join the direct link: the PC fell back, so stop waiting.
         if (turboServer == null) pendingJoin?.set(true)
+        // The Received screen's time and average speed count from this transfer's first byte, not from an earlier one that
+        // never finished (that showed "0.8 MB/s · 1385 s" for a 1 GB file that took 15 s).
+        firstProgressNanos = 0L
         _state.update { it.copy(lastSender = senderName, incomingFiles = files, turboStatus = null, receivingSoon = true,
             viaDirectLink = turboServer != null || held?.server?.hasConnection() == true) }
         val context = appContext ?: return
