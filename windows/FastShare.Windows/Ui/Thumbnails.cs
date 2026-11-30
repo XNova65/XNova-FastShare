@@ -49,6 +49,8 @@ public static class Thumbnails
             // PDFs often have no thumbnail maker (a browser opens them): draw the first page ourselves.
             if (hr != 0 && path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) && PdfFirstPage(path, size) is { } page) return page;
             if (hr != 0 && TextExtensions.Contains(Path.GetExtension(path)) && TextPage(path, size) is { } text) return text;
+            // An Android app shows its own icon, as on the phone; FastShare's file-type icon only when it has none.
+            if (hr != 0 && path.EndsWith(".apk", StringComparison.OrdinalIgnoreCase) && ApkIcon.Read(path) is { } appIcon) return appIcon;
             // No real preview: a program keeps its own icon, anything else gets a clear type badge. Windows' stand-in
             // for an unknown type is a blank white page, which glares on the dark glass and says nothing.
             if (hr != 0 && !KeepsShellIcon(path)) return Badge(path, size);
