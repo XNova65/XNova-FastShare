@@ -111,6 +111,23 @@ public partial class ReceiveCard : Window
         card._autoHide.Start();
     }
 
+    /// <summary>
+    /// The receive ended without the files (the sender stopped, the link broke, or it was cancelled here): say so and
+    /// slide away, instead of staying on "starting" or a percentage. Incomplete files were already removed.
+    /// </summary>
+    public static void Stopped(string why)
+    {
+        if (_current is not { } card || card.Actions.Visibility == Visibility.Visible || !card.IsVisible) return;
+        card.Liquid.BeginAnimation(WidthProperty, null);
+        card.Liquid.Visibility = Visibility.Collapsed;
+        card.SpeedText.Text = "";
+        card.DetailText.Text = $"{card._sender} · {why}";
+        card.StopButton.IsEnabled = false;
+        card._autoHide.Stop();
+        card._autoHide.Interval = TimeSpan.FromSeconds(5);
+        card._autoHide.Start();
+    }
+
     /// <summary>"photos" when every file is a picture, "videos" for videos, otherwise "files".</summary>
     private static string Noun(string[] names)
     {

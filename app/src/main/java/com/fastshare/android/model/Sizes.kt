@@ -11,10 +11,11 @@ object Sizes {
     /** "999 B", "1.5 KB", "125.8 MB", "1.05 GB", "12.3 GB". */
     fun format(bytes: Long): String = when {
         bytes < 1_000 -> "$bytes B"
-        bytes < 1_000_000 -> String.format(Locale.US, "%.1f KB", bytes / 1e3)
-        bytes < 1_000_000_000 -> String.format(Locale.US, "%.1f MB", bytes / 1e6)
-        bytes < 10_000_000_000 -> String.format(Locale.US, "%.2f GB", bytes / 1e9)
-        bytes < 1_000_000_000_000 -> String.format(Locale.US, "%.1f GB", bytes / 1e9)
+        // Each limit is where rounding would show the next unit ("1000.0 KB"), so the unit is picked after rounding.
+        bytes < 999_950 -> String.format(Locale.US, "%.1f KB", bytes / 1e3)
+        bytes < 999_950_000 -> String.format(Locale.US, "%.1f MB", bytes / 1e6)
+        bytes < 9_995_000_000 -> String.format(Locale.US, "%.2f GB", bytes / 1e9)
+        bytes < 999_950_000_000 -> String.format(Locale.US, "%.1f GB", bytes / 1e9)
         else -> String.format(Locale.US, "%.2f TB", bytes / 1e12)
     }
 

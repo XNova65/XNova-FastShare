@@ -57,6 +57,8 @@ public partial class MainWindow : Window
         _host = (Application.Current as App)?.Host;
         Closing += MainWindow_Closing;
         Closed += MainWindow_Closed;
+        // The transfer effect listens to every frame: a closed window must stop it, or it keeps running in the tray.
+        Closed += (_, _) => NowStage.Stop();
         _queryTimer.Tick += async (_, _) => { if (_host is not null) await _host.QueryNearbyAsync(); };
         Root.Background = Ui.Frost.SceneBrush();
         Ui.Frost.Changed += OnWallpaperChanged;
@@ -510,6 +512,7 @@ public partial class MainWindow : Window
         _transferStop = new CancellationTokenSource();
         SetTransferEnabled(false);
         _transferClock = null;
+        _lastMoved = null;
         _sendingTo = device.Peer.CertificateFingerprint;
         _lastTilePercent = -1;
         SetTileStatus(_sendingTo, "Connecting…");
@@ -1010,6 +1013,7 @@ public partial class MainWindow : Window
             TurboSendStatus.Text = $"Connected to {phone.Name}. Sending…";
             _transferStop = CancellationTokenSource.CreateLinkedTokenSource(token);
             _transferClock = null;
+            _lastMoved = null;
             var result = await new LanTransferClient(host.Identity).SendAsync(
                 phone.Address, phone.Port, phone.ReceiverSessionId, phone.Fingerprint,
                 host.Name, _selectedFiles, _selectedFiles.Select(path => _fileIds[path]).ToArray(),
@@ -1071,6 +1075,7 @@ public partial class MainWindow : Window
                 session.SessionId, session.CertificateFingerprint, host.Name);
             TurboReceiveQr.Source = RenderQr(uri);
             _transferClock = null;
+            _lastMoved = null;
             TurboReceiveStatus.Text = $"Link ready ({BandLabel(link.Band)}). On your phone, choose files, then scan this code.";
             using (token.Register(() => completed.TrySetCanceled()))
                 await completed.Task;

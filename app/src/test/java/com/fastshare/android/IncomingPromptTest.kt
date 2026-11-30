@@ -28,4 +28,14 @@ class IncomingPromptTest {
         assertEquals("Folder from M35", IncomingPrompt.title(offer))
         assertEquals("Trip · 2 files · 4.1 KB", IncomingPrompt.line(offer))
     }
+
+    @Test
+    fun theIconAndTheTitleAgreeAboutFolders() {
+        val oneFileInAFolder = IncomingOffer("M35", listOf(file("a.jpg", 10, "Trip")))
+        val mixed = IncomingOffer("M35", listOf(file("a.jpg", 10, "Trip"), file("b.pdf", 10)))
+        assertEquals("Folder from M35", IncomingPrompt.title(oneFileInAFolder))
+        assertEquals(true, IncomingPrompt.isFolder(oneFileInAFolder))
+        assertEquals("2 files from M35", IncomingPrompt.title(mixed))
+        assertEquals(false, IncomingPrompt.isFolder(mixed))
+    }
 }

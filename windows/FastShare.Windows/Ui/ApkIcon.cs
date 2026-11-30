@@ -88,14 +88,17 @@ internal static partial class ApkIcon
     /// <summary>The strings of a string pool chunk that starts at [at].</summary>
     private static string[] Strings(byte[] b, int at)
     {
-        var count = (int)U32(b, at + 8);
+        var count = U32(b, at + 8);
         var utf8 = (U32(b, at + 16) & 0x100) != 0;
-        var start = at + (int)U32(b, at + 20);
+        var start = at + (long)U32(b, at + 20);
         var offsets = at + U16(b, at + 2);
+        // Counts and offsets come from the file: check them against its real size before using them, so a crafted APK
+        // can't make this allocate gigabytes or read past the end.
+        if (count > (uint)Math.Max(0, (b.Length - offsets) / 4) || start > b.Length) throw new InvalidDataException("Bad string pool");
         var result = new string[count];
         for (var i = 0; i < count; i++)
         {
-            var p = start + (int)U32(b, offsets + i * 4);
+            var p = (int)(start + U32(b, offsets + i * 4));
             if (utf8)
             {
                 p += (b[p] & 0x80) != 0 ? 2 : 1;                  // length in characters
@@ -116,6 +119,12 @@ internal static partial class ApkIcon
     /// <summary>The resource id in &lt;application android:icon&gt; of a binary AndroidManifest.xml.</summary>
     internal static uint? IconResource(byte[] b)
     {
+        try { return ReadIconResource(b); }
+        catch (Exception error) when (error is InvalidDataException or ArgumentException or IndexOutOfRangeException or OverflowException) { return null; }
+    }
+
+    private static uint? ReadIconResource(byte[] b)
+    {
         if (U16(b, 0) != 0x0003) return null;
         string[] strings = [];
         uint[] ids = [];
@@ -124,7 +133,7 @@ internal static partial class ApkIcon
         {
             var type = U16(b, at);
             var size = (int)U32(b, at + 4);
-            if (size <= 0) break;
+            if (size <= 0 || size > b.Length - at) break;
             if (type == 0x0001) strings = Strings(b, at);
             else if (type == 0x0180) ids = Enumerable.Range(0, (size - U16(b, at + 2)) / 4).Select(i => U32(b, at + U16(b, at + 2) + i * 4)).ToArray();
             else if (type == 0x0102)
@@ -154,6 +163,12 @@ internal static partial class ApkIcon
     /// <summary>Every value [id] has in resources.arsc: a file path per screen density, or another resource it points to.</summary>
     internal static List<ResourceFile> ResourceFiles(byte[] b, uint id)
     {
+        try { return ReadResourceFiles(b, id); }
+        catch (Exception error) when (error is InvalidDataException or ArgumentException or IndexOutOfRangeException or OverflowException) { return []; }
+    }
+
+    private static List<ResourceFile> ReadResourceFiles(byte[] b, uint id)
+    {
         var found = new List<ResourceFile>();
         if (U16(b, 0) != 0x0002) return found;
         int packageId = (int)(id >> 24), typeId = (int)((id >> 16) & 0xFF), entryIndex = (int)(id & 0xFFFF);
@@ -163,7 +178,7 @@ internal static partial class ApkIcon
         {
             var type = U16(b, at);
             var size = (int)U32(b, at + 4);
-            if (size <= 0) break;
+            if (size <= 0 || size > b.Length - at) break;
             if (type == 0x0001) values = Strings(b, at);
             else if (type == 0x0200 && (int)U32(b, at + 8) == packageId)
             {
@@ -172,7 +187,7 @@ internal static partial class ApkIcon
                 {
                     var chunk = U16(b, inner);
                     var chunkSize = (int)U32(b, inner + 4);
-                    if (chunkSize <= 0) break;
+                    if (chunkSize <= 0 || chunkSize > b.Length - inner) break;
                     if (chunk == 0x0201 && b[inner + 8] == typeId) ReadEntry(b, inner, entryIndex, values, found);
                     inner += chunkSize;
                 }

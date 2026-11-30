@@ -32,5 +32,20 @@ public class ApkIconTests
     }
 
     [Fact]
+    public void AManifestThatLiesAboutItsSizeIsRefusedNotACrash()
+    {
+        // Binary XML header, then a string pool that claims 2 billion strings in a 64-byte file.
+        var manifest = new byte[64];
+        BitConverter.GetBytes((ushort)0x0003).CopyTo(manifest, 0); BitConverter.GetBytes((ushort)8).CopyTo(manifest, 2);
+        BitConverter.GetBytes(64).CopyTo(manifest, 4);
+        BitConverter.GetBytes((ushort)0x0001).CopyTo(manifest, 8); BitConverter.GetBytes((ushort)28).CopyTo(manifest, 10);
+        BitConverter.GetBytes(56).CopyTo(manifest, 12);
+        BitConverter.GetBytes(0x7FFFFFFF).CopyTo(manifest, 16);    // string count
+        BitConverter.GetBytes(28).CopyTo(manifest, 28);            // strings start
+
+        Assert.Null(ApkIcon.IconResource(manifest));
+    }
+
+    [Fact]
     public void NoLauncherIconMeansNone() => Assert.Null(ApkIcon.Pick(["res/a1.png", "classes.dex"]));
 }

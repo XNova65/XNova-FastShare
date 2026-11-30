@@ -12,6 +12,10 @@ class SizesTest {
         assertEquals("999 B", Sizes.format(999))
         assertEquals("1.5 KB", Sizes.format(1_500))
         assertEquals("12.3 GB", Sizes.format(12_300_000_000))
+        // Just under a unit, rounding must not give "1000.0 KB" or "10.00 GB".
+        assertEquals("1.0 MB", Sizes.format(999_999))
+        assertEquals("1.00 GB", Sizes.format(999_960_000))
+        assertEquals("10.0 GB", Sizes.format(9_999_000_000))
     }
 
     @Test

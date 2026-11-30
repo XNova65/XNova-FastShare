@@ -48,6 +48,31 @@ public class AppDataTests : IDisposable
     [Fact]
     public void NothingToMoveIsFine() => AppData.MoveFromInstallFolder(Old, New);
 
+    [Fact]
+    public void RunsOnceSoDeletedDataStaysDeleted()
+    {
+        Make(Old, "wallpaper.jpg"); Make(Old, "hotspot-original.json", "old hotspot");
+        AppData.MoveFromInstallFolder(Old, New);
+        File.Delete(Path.Combine(New, "wallpaper.jpg"));          // the user cleared the wallpaper
+        File.Delete(Path.Combine(New, "hotspot-original.json"));  // the hotspot was put back
+
+        AppData.MoveFromInstallFolder(Old, New);                  // the next start
+
+        Assert.False(File.Exists(Path.Combine(New, "wallpaper.jpg")));
+        Assert.False(File.Exists(Path.Combine(New, "hotspot-original.json")));
+    }
+
+    [Fact]
+    public void AFolderThatFailedHalfwayIsFinishedNextTime()
+    {
+        Make(Old, Path.Combine("Partial", "a.part")); Make(Old, Path.Combine("Partial", "b.part"));
+        Make(New, Path.Combine("Partial", "a.part"));              // an earlier run stopped after the first file
+
+        AppData.MoveFromInstallFolder(Old, New);
+
+        Assert.True(File.Exists(Path.Combine(New, "Partial", "b.part")));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }

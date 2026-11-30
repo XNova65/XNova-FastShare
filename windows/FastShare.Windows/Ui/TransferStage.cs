@@ -27,8 +27,14 @@ internal sealed class TransferStage : FrameworkElement
     private double _owed;
     private bool _running;
 
-    /// <summary>0..1: how much of the current file has moved.</summary>
-    public double Progress { get; set; }
+    private double _progress;
+
+    /// <summary>0..1: how much of the current file has moved. Redrawn at once when no animation is running.</summary>
+    public double Progress
+    {
+        get => _progress;
+        set { _progress = value; if (!_running) InvalidateVisual(); }
+    }
 
     /// <summary>The live speed; it sets how many grains appear.</summary>
     public long BytesPerSecond { get; set; }

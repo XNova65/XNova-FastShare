@@ -88,6 +88,13 @@ public partial class App : Application
             _ = PromptWindow.AskAsync($"Link with {phone}", $"Type this PIN on {phone}. Only needed the first time.", pin, "Done", "Close", CancellationToken.None));
         DateTime? receiveStarted = null;
         host.ReceiveStarted += offer => { receiveStarted = DateTime.Now; Dispatcher.InvokeAsync(() => ReceiveCard.Begin(offer)); };
+        // A receive that ends without its files ends the corner card too (it used to stay on "starting").
+        host.StatusChanged += status =>
+        {
+            if (status == "Transfer cancelled") Dispatcher.InvokeAsync(() => ReceiveCard.Stopped("cancelled"));
+            else if (status.StartsWith("Transfer stopped", StringComparison.Ordinal))
+                Dispatcher.InvokeAsync(() => ReceiveCard.Stopped("stopped, nothing was saved"));
+        };
         host.ProgressChanged += progress =>
         {
             UpdateTooltip(progress);

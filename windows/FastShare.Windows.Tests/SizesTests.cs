@@ -11,6 +11,9 @@ public class SizesTests
     [InlineData(120L * 1024 * 1024, "125.8 MB")]
     [InlineData(1_048_576_000, "1.05 GB")]
     [InlineData(12_300_000_000, "12.3 GB")]
+    [InlineData(999_999, "1.0 MB")]
+    [InlineData(999_960_000, "1.00 GB")]
+    [InlineData(9_999_000_000, "10.0 GB")]
     public void UsesTheSameMegabyteAsTheSpeed(long bytes, string text) => Assert.Equal(text, Sizes.Format(bytes));
 
     [Fact]

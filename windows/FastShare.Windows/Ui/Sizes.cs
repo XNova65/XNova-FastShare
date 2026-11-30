@@ -13,10 +13,11 @@ public static class Sizes
     public static string Format(long bytes) => bytes switch
     {
         < 1_000 => $"{Math.Max(0, bytes)} B",
-        < 1_000_000 => string.Format(CultureInfo.InvariantCulture, "{0:0.0} KB", bytes / 1e3),
-        < 1_000_000_000 => string.Format(CultureInfo.InvariantCulture, "{0:0.0} MB", bytes / 1e6),
-        < 10_000_000_000 => string.Format(CultureInfo.InvariantCulture, "{0:0.00} GB", bytes / 1e9),
-        < 1_000_000_000_000 => string.Format(CultureInfo.InvariantCulture, "{0:0.0} GB", bytes / 1e9),
+        // Each limit is where rounding would show the next unit ("1000.0 KB"), so the unit is picked after rounding.
+        < 999_950 => string.Format(CultureInfo.InvariantCulture, "{0:0.0} KB", bytes / 1e3),
+        < 999_950_000 => string.Format(CultureInfo.InvariantCulture, "{0:0.0} MB", bytes / 1e6),
+        < 9_995_000_000 => string.Format(CultureInfo.InvariantCulture, "{0:0.00} GB", bytes / 1e9),
+        < 999_950_000_000 => string.Format(CultureInfo.InvariantCulture, "{0:0.0} GB", bytes / 1e9),
         _ => string.Format(CultureInfo.InvariantCulture, "{0:0.00} TB", bytes / 1e12),
     };
 

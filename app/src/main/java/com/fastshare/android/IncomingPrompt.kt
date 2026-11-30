@@ -8,6 +8,9 @@ import java.util.Locale
  * collapsed pop-up shows it whole; the line under it says what and how big.
  */
 object IncomingPrompt {
+    /** True when the title says "Folder from …": the pop-up's icon uses the same answer, so the two always agree. */
+    fun isFolder(offer: IncomingOffer): Boolean = oneFolder(offer) != null
+
     private fun oneFolder(offer: IncomingOffer): String? =
         offer.files.map { it.folder?.substringBefore('/') }.distinct().singleOrNull()
 

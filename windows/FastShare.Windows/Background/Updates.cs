@@ -61,6 +61,14 @@ public sealed class Updates
             Set(UpdateStage.Ready);
             ReadyToRestart?.Invoke(NewVersion);
         }
+        catch (System.Net.Http.HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            // GitHub says "not found" while a release is still uploading, and for a private or renamed repository:
+            // the internet works, so say what can actually be wrong. The full error is kept in the log.
+            AppLog.Warn("Update check: GitHub answered 404", error);
+            Problem = manual ? "FastShare's releases on GitHub can't be reached. If a new version is being published, try again in a few minutes." : null;
+            Set(manual ? UpdateStage.Failed : UpdateStage.Idle);
+        }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             AppLog.Warn("Update check failed", error);
