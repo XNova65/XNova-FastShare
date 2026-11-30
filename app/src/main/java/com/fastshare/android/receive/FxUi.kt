@@ -245,10 +245,10 @@ private fun PlayMark(size: Dp, modifier: Modifier) {
     }
 }
 
-/** For small tiles with no picture: a plain sheet (or folder) with the type written small. */
+/** For small tiles with no picture: the file-type icon (FileIcons). */
 @Composable
 private fun Monogram(file: FxFile) {
-    com.fastshare.android.BlankSheet(file.name, file.kind == FileKind.FOLDER, Modifier.fillMaxSize())
+    com.fastshare.android.FileIcon(file.name, file.kind == FileKind.FOLDER, Modifier.fillMaxSize())
 }
 
 /** Before a file's contents can be read (most arrive as one piece), its type and size stand in. */

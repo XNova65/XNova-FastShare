@@ -195,7 +195,7 @@ class TransferService : Service() {
         val sender = state.lastSender ?: "a nearby device"
         val count = state.incomingFiles.size.coerceAtLeast(1)
         return NotificationCompat.Builder(this, CHANNEL_LIVE)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(com.fastshare.android.R.drawable.ic_stat_fastshare).setColor(0xFF7C5CFF.toInt())
             .setContentTitle("Receiving ${items(count)} from $sender")
             .setContentText(progressLine(transfer))
             .setSubText(transfer.currentFile)
@@ -219,7 +219,7 @@ class TransferService : Service() {
         val transfer = state.transfer
         if (!state.busy) {
             return NotificationCompat.Builder(this, CHANNEL_READY)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setSmallIcon(com.fastshare.android.R.drawable.ic_stat_fastshare).setColor(0xFF7C5CFF.toInt())
                 .setContentTitle("Ready to receive")
                 .setContentText("Your devices can send you files. Tap to open FastShare.")
                 .setContentIntent(open)
@@ -244,7 +244,7 @@ class TransferService : Service() {
                 (state.nearbyReceivers.firstOrNull { it.deviceId == state.activeDeviceId }?.let { " to ${it.displayName}" } ?: "")
         }
         val builder = NotificationCompat.Builder(this, CHANNEL_TRANSFERS)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setSmallIcon(com.fastshare.android.R.drawable.ic_stat_fastshare).setColor(0xFF7C5CFF.toInt())
             .setContentTitle(title)
             .setContentIntent(open)
             .setOngoing(true)
@@ -308,13 +308,19 @@ class TransferService : Service() {
         fun notifyIncoming(context: Context, offer: IncomingOffer) {
             if (!canNotify(context)) return
             createChannels(context)
-            val names = offer.files.take(3).joinToString(", ") { it.name } + if (offer.files.size > 3) " and ${offer.files.size - 3} more" else ""
-            val title = if (offer.files.size == 1) "${offer.senderName} wants to send a file" else "${offer.senderName} wants to send ${offer.files.size} files"
+            // Penpot "File type icons", board 29: a short title that fits the collapsed pop-up, what and how big under it,
+            // and the file's own type icon.
+            val line = IncomingPrompt.line(offer)
+            val first = offer.files.firstOrNull()
+            val icon = runCatching {
+                FileIcons.bitmap(first?.name.orEmpty(), first?.folder != null && offer.files.size > 1, 192)
+            }.getOrNull()
             val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(title)
-                .setContentText(names)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(names))
+                .setSmallIcon(com.fastshare.android.R.drawable.ic_stat_fastshare).setColor(0xFF7C5CFF.toInt())
+                .setContentTitle(IncomingPrompt.title(offer))
+                .setContentText(line)
+                .setLargeIcon(icon)
+                .setStyle(NotificationCompat.BigTextStyle().bigText("$line\nNot one of your devices. Accept to receive it over the direct link."))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setContentIntent(openAppIntent(context))
@@ -331,7 +337,7 @@ class TransferService : Service() {
             if (!canNotify(context)) return
             createChannels(context)
             val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING)
-                .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setSmallIcon(com.fastshare.android.R.drawable.ic_stat_fastshare).setColor(0xFF7C5CFF.toInt())
                 .setContentTitle("${request.peerName} wants to pair")
                 .setContentText("Tap to check the code")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -356,7 +362,7 @@ class TransferService : Service() {
             )
             // With the floating card on, this is only a record, so it goes on the quiet channel and never pops up.
             val builder = NotificationCompat.Builder(context, if (OverlayCard.allowed(context)) CHANNEL_TRANSFERS else CHANNEL_DONE)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setSmallIcon(com.fastshare.android.R.drawable.ic_stat_fastshare).setColor(0xFF7C5CFF.toInt())
                 .setContentTitle(title)
                 .setContentText("From $senderName · ${formatSize(totalBytes)} · checked and identical")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -393,7 +399,7 @@ class TransferService : Service() {
             if (!canNotify(context)) return
             createChannels(context)
             val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING)
-                .setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setSmallIcon(com.fastshare.android.R.drawable.ic_stat_fastshare).setColor(0xFF7C5CFF.toInt())
                 .setContentTitle("$name removed this phone")
                 .setContentText("Files from it will now ask first. Pair again in FastShare to undo this.")
                 .setContentIntent(openAppIntent(context))

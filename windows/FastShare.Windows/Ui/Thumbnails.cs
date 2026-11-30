@@ -109,47 +109,10 @@ public static class Thumbnails
         Path.GetExtension(path).ToLowerInvariant() is ".exe" or ".lnk" or ".msi" or ".ico" or ".url";
 
     /// <summary>
-    /// A rounded square tinted by the kind of file, with its type written on it (PDF, ZIP, BIN, DIR...). The same badges the
-    /// phone uses, so a file looks the same on both. Drawn at [size] pixels and kept sharp at any display scale.
+    /// The file-type icon (FileIcons): a gradient tile with a symbol and the extension. The same set the phone uses, so a
+    /// file looks the same on both. Drawn at [size] pixels and kept sharp at any display scale.
     /// </summary>
-    internal static ImageSource Badge(string path, int size)
-    {
-        var folder = Directory.Exists(path);
-        var extension = folder ? "" : Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
-        var label = folder ? "DIR" : extension.Length == 0 ? "FILE" : extension.Length > 4 ? extension[..4] : extension;
-        var tint = BadgeColor(folder ? "dir" : extension.ToLowerInvariant());
-        var visual = new DrawingVisual();
-        using (var context = visual.RenderOpen())
-        {
-            var rect = new Rect(size * 0.04, size * 0.04, size * 0.92, size * 0.92);
-            var fill = new SolidColorBrush(Color.FromArgb(0x30, tint.R, tint.G, tint.B));
-            var edge = new Pen(new SolidColorBrush(Color.FromArgb(0x99, tint.R, tint.G, tint.B)), Math.Max(1, size * 0.03));
-            context.DrawRoundedRectangle(fill, edge, rect, size * 0.22, size * 0.22);
-            var text = new FormattedText(label, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal),
-                size * (label.Length > 3 ? 0.24 : 0.28), new SolidColorBrush(tint), 1.0);
-            context.DrawText(text, new Point((size - text.Width) / 2, (size - text.Height) / 2));
-        }
-        var bitmap = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(visual);
-        bitmap.Freeze();
-        return bitmap;
-    }
-
-    private static Color BadgeColor(string extension) => extension switch
-    {
-        "dir" => Color.FromRgb(0x9F, 0xB3, 0xD9),
-        "pdf" => Color.FromRgb(0xFF, 0x7A, 0x7A),
-        "xls" or "xlsx" or "csv" => Color.FromRgb(0x4A, 0xDE, 0x80),
-        "doc" or "docx" or "txt" or "md" or "rtf" => Color.FromRgb(0x7B, 0x8C, 0xFF),
-        "mp4" or "mkv" or "mov" or "avi" or "webm" => Color.FromRgb(0x7B, 0x8C, 0xFF),
-        "mp3" or "m4a" or "wav" or "flac" or "ogg" => Color.FromRgb(0xC7, 0x92, 0xEA),
-        "jpg" or "jpeg" or "png" or "heic" or "webp" or "gif" or "bmp" => Color.FromRgb(0xFF, 0x9A, 0x62),
-        "zip" or "rar" or "7z" or "tar" or "gz" => Color.FromRgb(0xFF, 0xD1, 0x66),
-        "apk" => Color.FromRgb(0x4F, 0xD1, 0xC5),
-        "bin" or "dat" or "iso" => Color.FromRgb(0xB0, 0xB8, 0xCC),
-        _ => Color.FromRgb(0x9F, 0xB3, 0xD9),
-    };
+    internal static ImageSource Badge(string path, int size) => FileIcons.Draw(path, size);
 
     private static ImageSource? TypeIcon(string path)
     {

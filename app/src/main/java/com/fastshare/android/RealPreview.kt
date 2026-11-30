@@ -140,7 +140,7 @@ fun PreviewTile(preview: FilePreview?, name: String, mime: String, size: Dp, rad
             if (kind == FileKind.VIDEO && size >= 40.dp) PlayMark(Modifier.align(Alignment.Center), size * 0.38f)
         }
     } else {
-        BlankSheet(name, folder || kind == FileKind.FOLDER, Modifier.size(size).clip(shape))
+        FileIcon(name, folder || kind == FileKind.FOLDER, Modifier.size(size))
     }
 }
 

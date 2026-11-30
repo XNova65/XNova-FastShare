@@ -208,7 +208,7 @@ object Updater {
             Intent(context, MainActivity::class.java).putExtra("open_updates", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(com.fastshare.android.R.drawable.ic_stat_fastshare).setColor(0xFF7C5CFF.toInt())
             .setContentTitle("FastShare ${release.version} is ready")
             .setContentText("Tap to update. Takes a few seconds.")
             .setContentIntent(open)
