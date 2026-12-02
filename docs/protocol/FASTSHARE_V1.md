@@ -27,7 +27,15 @@ JSON property names are camelCase. `type` is required on every object. `protocol
 
 - `hello`: `type`, `protocolVersion`, `sessionId`, `senderDeviceId`, `senderName`.
 - `helloAck`: `type`, `protocolVersion`, `sessionId`, `receiverDeviceId`, `receiverName`.
-- `offer`: `type`, `sessionId`, `files`; each file has `fileId`, `displayName`, `mimeType`, `sizeBytes`.
+- `offer`: `type`, `sessionId`, `files`; each file has `fileId`, `displayName`, `mimeType`, `sizeBytes`. Optional `previews` (see below).
+- `linkAsk` (a device that isn't paired asks before any direct link): `type`, `sessionId`, `senderName`, `files` as in `offer`, and the same optional `previews`.
+
+### Previews (optional)
+
+`previews` is a list of `{ "name": <displayName of an offered file>, "jpeg": <base64> }`, so the person sees what they are accepting before Accept. Receivers that don't know the field ignore it, and receivers must accept offers without it.
+
+- Senders include at most 3, only for photos and videos, and only to devices that will ask (not paired ones). Each is a JPEG at most 256 px on its longest side and at most 48 KB (49,152 bytes) before base64, written on one line. Senders never wait more than a moment for them, and leave them all out if the message would exceed the 1 MiB control frame.
+- Receivers look at the first 3 entries only, and drop any entry that is not valid base64, is over 48 KB decoded, does not start with the JPEG start marker `FF D8 FF`, has no frame header or is larger than 256 x 256 px (or 0 px), or whose `name` does not match an offered file. Pictures are decoded off the UI thread with the size checked first. A bad preview is simply not shown; it never fails the offer.
 - `decision`: `type`, `sessionId`, `accepted`, optional `reason`.
 - `resume`: `type`, `sessionId`, `files`; each item has `fileId`, `offsetBytes`.
 - `fileStart`: `type`, `fileId`, `offsetBytes`, `lengthBytes`. The body is a sequence of `4-byte unsigned big-endian chunk length` followed by that many file bytes. Chunks are at most 1 MiB. A zero chunk length ends the body; the next control frame is `fileComplete` or `cancel`.

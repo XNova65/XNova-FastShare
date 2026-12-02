@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace FastShare.Protocol;
 
 public static class ProtocolVersion
@@ -19,10 +22,16 @@ public sealed record HelloAckMessage(
     string ReceiverDeviceId,
     string ReceiverName);
 
-public sealed record OfferMessage(string Type, string SessionId, IReadOnlyList<TransferFile> Files);
+/// <summary>
+/// <paramref name="Previews"/> is optional: <c>[{"name", "jpeg"}]</c> (see <see cref="OfferPreviews"/>). It is kept as raw JSON so
+/// that a malformed one can never fail the offer; older devices ignore it.
+/// </summary>
+public sealed record OfferMessage(string Type, string SessionId, IReadOnlyList<TransferFile> Files,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? Previews = null);
 
-/// <summary>A device that isn't paired asks, before any direct link, whether these files are wanted.</summary>
-public sealed record LinkAskMessage(string Type, string SessionId, string SenderName, IReadOnlyList<TransferFile> Files);
+/// <summary>A device that isn't paired asks, before any direct link, whether these files are wanted. Previews as in an offer.</summary>
+public sealed record LinkAskMessage(string Type, string SessionId, string SenderName, IReadOnlyList<TransferFile> Files,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? Previews = null);
 
 /// <summary>"accepted", "declined", or "unavailable" (offer over Wi-Fi as before).</summary>
 public sealed record LinkAnswerMessage(string Type, string SessionId, string Answer);
