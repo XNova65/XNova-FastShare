@@ -515,7 +515,7 @@
                 </StackPanel>
                 <Border x:Name="TurboSendPanel" Style="{StaticResource GlassPanel}" Padding="16" Margin="0,12,0,0" Visibility="Collapsed">
                     <DockPanel>
-                        <Border DockPanel.Dock="Left" Background="White" CornerRadius="10" Padding="8"><Image x:Name="TurboSendQr" Width="170" Height="170" RenderOptions.BitmapScalingMode="NearestNeighbor" /></Border>
+                        <Border x:Name="TurboSendQrFrame" DockPanel.Dock="Left" Background="White" CornerRadius="10" Padding="8"><Image x:Name="TurboSendQr" Width="170" Height="170" RenderOptions.BitmapScalingMode="NearestNeighbor" /></Border>
                         <StackPanel Margin="16,0,0,0" VerticalAlignment="Center">
                             <TextBlock x:Name="TurboSendStatus" Text="Starting…" FontSize="14" TextWrapping="Wrap" />
                             <Button x:Name="TurboSendStopButton" Style="{StaticResource QuietButton}" Content="Stop" Margin="0,12,0,0" HorizontalAlignment="Left" Click="TurboSendStop_Click" />
@@ -524,7 +524,7 @@
                 </Border>
                 <Border x:Name="TurboReceivePanel" Style="{StaticResource GlassPanel}" Padding="16" Margin="0,12,0,0" Visibility="Collapsed">
                     <DockPanel>
-                        <Border DockPanel.Dock="Left" Background="White" CornerRadius="10" Padding="8"><Image x:Name="TurboReceiveQr" Width="170" Height="170" RenderOptions.BitmapScalingMode="NearestNeighbor" /></Border>
+                        <Border x:Name="TurboReceiveQrFrame" DockPanel.Dock="Left" Background="White" CornerRadius="10" Padding="8"><Image x:Name="TurboReceiveQr" Width="170" Height="170" RenderOptions.BitmapScalingMode="NearestNeighbor" /></Border>
                         <StackPanel Margin="16,0,0,0" VerticalAlignment="Center">
                             <TextBlock x:Name="TurboReceiveStatus" Text="Starting…" FontSize="14" TextWrapping="Wrap" />
                             <Button x:Name="TurboReceiveStopButton" Style="{StaticResource QuietButton}" Content="Stop" Margin="0,12,0,0" HorizontalAlignment="Left" Click="TurboReceiveStop_Click" />

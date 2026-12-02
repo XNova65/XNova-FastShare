@@ -995,7 +995,10 @@ public partial class MainWindow : Window
         _turboSendStop = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         var token = _turboSendStop.Token;
         TurboSendPanel.Visibility = Visibility.Visible;
+        TurboSendQrFrame.Visibility = Visibility.Visible;
+        TurboSendStopButton.Content = "Stop";
         TurboSendQr.Source = null;
+        var stopped = false;
         TurboSendStatus.Text = "Starting the direct link…";
         SetTransferEnabled(false);
         TurboSendButton.IsEnabled = false;
@@ -1022,7 +1025,7 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
-            TurboSendStatus.Text = "Stopped.";
+            stopped = true;
         }
         catch (Exception error)
         {
@@ -1037,6 +1040,10 @@ public partial class MainWindow : Window
             _turboSendStop?.Dispose();
             _turboSendStop = null;
             TurboSendQr.Source = null;
+            // Stopped: the panel goes away. Finished or failed: the result stays, without an empty code, until Close.
+            if (stopped) TurboSendPanel.Visibility = Visibility.Collapsed;
+            TurboSendQrFrame.Visibility = Visibility.Collapsed;
+            TurboSendStopButton.Content = "Close";
             TurboSendButton.IsEnabled = true;
             SetTransferEnabled(true);
             if (!IsVisible) Close();
@@ -1055,7 +1062,11 @@ public partial class MainWindow : Window
         _turboReceiveStop = new CancellationTokenSource(TimeSpan.FromMinutes(15));
         var token = _turboReceiveStop.Token;
         TurboReceivePanel.Visibility = Visibility.Visible;
+        TurboReceiveQrFrame.Visibility = Visibility.Visible;
+        TurboReceiveStopButton.Content = "Stop";
         TurboReceiveQr.Source = null;
+        _turboReceiveStopPressed = false;
+        var stopped = false;
         TurboReceiveStatus.Text = "Starting the direct link…";
         TurboReceiveButton.IsEnabled = false;
         // The normal receiver uses the same port, so it pauses while this runs.
@@ -1083,7 +1094,8 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
-            TurboReceiveStatus.Text = "Stopped.";
+            stopped = _turboReceiveStopPressed;
+            if (!stopped) TurboReceiveStatus.Text = "The code expired after 15 minutes. Start again when your phone is ready.";
         }
         catch (Exception error)
         {
@@ -1096,14 +1108,21 @@ public partial class MainWindow : Window
             _turboReceiveStop?.Dispose();
             _turboReceiveStop = null;
             TurboReceiveQr.Source = null;
+            if (stopped) TurboReceivePanel.Visibility = Visibility.Collapsed;
+            TurboReceiveQrFrame.Visibility = Visibility.Collapsed;
+            TurboReceiveStopButton.Content = "Close";
             TurboReceiveButton.IsEnabled = true;
             await host.ResumeReceiverAsync();
             if (!IsVisible) Close();
         }
     }
 
+    // Set when Stop is pressed, so a code that simply expired (15 minutes) can say so instead of vanishing.
+    private bool _turboReceiveStopPressed;
+
     private async void TurboReceiveStop_Click(object sender, RoutedEventArgs e)
     {
+        _turboReceiveStopPressed = true;
         if (_turboReceiveStop is not null) await _turboReceiveStop.CancelAsync();
         else TurboReceivePanel.Visibility = Visibility.Collapsed;
     }
