@@ -76,7 +76,7 @@
                             <DataTemplate>
                                 <DockPanel Margin="8,6">
                                     <Border DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="11" Background="{StaticResource Glass}" ClipToBounds="True">
-                                        <Image Source="{Binding Thumb}" Stretch="UniformToFill" />
+                                        <Border CornerRadius="11" RenderOptions.BitmapScalingMode="HighQuality"><Border.Background><ImageBrush ImageSource="{Binding Thumb}" Stretch="UniformToFill" /></Border.Background></Border>
                                     </Border>
                                     <Button DockPanel.Dock="Right" Style="{StaticResource RoundButton}" Tag="{Binding Path}" Click="RemoveFile_Click" Margin="10,0,4,0" VerticalAlignment="Center" ToolTip="Remove this file" AutomationProperties.Name="Remove this file">
                                         <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stroke="{StaticResource Ink}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
@@ -240,7 +240,7 @@
                                 <Button.Template>
                                     <ControlTemplate TargetType="Button">
                                         <Border Width="92" Height="92" CornerRadius="16" BorderBrush="#45D38A" BorderThickness="2" Background="{StaticResource Glass}" ClipToBounds="True">
-                                            <Image Source="{Binding Thumb}" Stretch="UniformToFill" />
+                                            <Border CornerRadius="14" RenderOptions.BitmapScalingMode="HighQuality"><Border.Background><ImageBrush ImageSource="{Binding Thumb}" Stretch="UniformToFill" /></Border.Background></Border>
                                         </Border>
                                     </ControlTemplate>
                                 </Button.Template>
@@ -318,7 +318,7 @@
                                         </Button.Template>
                                         <DockPanel>
                                             <Border DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="11" Background="{StaticResource Glass}" ClipToBounds="True">
-                                                <Image Source="{Binding Thumb}" Stretch="UniformToFill" />
+                                                <Border CornerRadius="11" RenderOptions.BitmapScalingMode="HighQuality"><Border.Background><ImageBrush ImageSource="{Binding Thumb}" Stretch="UniformToFill" /></Border.Background></Border>
                                             </Border>
                                             <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="10,0,6,0" />
                                             <StackPanel Margin="14,0" VerticalAlignment="Center">
@@ -669,7 +669,7 @@
                                 <DataTemplate>
                                     <DockPanel Margin="0,0,0,14">
                                         <Border DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="11" Background="{StaticResource Glass}" ClipToBounds="True">
-                                            <Image Source="{Binding Thumb}" Stretch="UniformToFill" />
+                                            <Border CornerRadius="11" RenderOptions.BitmapScalingMode="HighQuality"><Border.Background><ImageBrush ImageSource="{Binding Thumb}" Stretch="UniformToFill" /></Border.Background></Border>
                                         </Border>
                                         <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" Foreground="{Binding StatusBrush}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Margin="8,0,0,0" />
                                         <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
