@@ -649,7 +649,7 @@ private fun OutlinedPill(label: String, color: Color, modifier: Modifier = Modif
 private fun SavedCard(s: FxState, context: Context) {
     val first = s.files.firstOrNull() ?: return
     val shape = RoundedCornerShape(22.dp)
-    val media = s.batchKind == FileKind.PHOTO || s.batchKind == FileKind.VIDEO
+    val media = s.savedToGallery
     Row(Modifier.fillMaxWidth().tinted(V.ok, shape, 16.dp).clip(shape).background(Color(0xFF14151A))
         .border(1.dp, Color.White.copy(alpha = 0.07f), shape).clickable { ReceiveFx.holdOpen() }.padding(10.dp),
         verticalAlignment = Alignment.CenterVertically) {

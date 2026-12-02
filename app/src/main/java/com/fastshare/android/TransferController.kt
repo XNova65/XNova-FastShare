@@ -367,8 +367,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val summary = if (firstProgressNanos != 0L && nanos > 0 && bytes > 0) {
             String.format(Locale.US, "Average %.1f MB/s · %.1f s", average, nanos / 1e9)
         } else null
-        val title = message.substringBefore(" in Downloads").replace(" verified", "")
-            .replace(" 1 file(s)", " 1 file").replace("file(s)", "files")
+        val title = com.fastshare.android.model.DoneTitle.from(message)
         val seconds = if (firstProgressNanos != 0L && nanos > 0) nanos / 1e9 else null
         firstProgressNanos = 0L
         val now = _state.value

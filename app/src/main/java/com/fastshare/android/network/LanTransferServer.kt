@@ -557,13 +557,13 @@ class LanTransferServer(
 
             val total = files.fold(0L) { sum, file -> Math.addExact(sum, file.size) }
             var completed = offsets.sumOf { it.second }
-            // Small files in a batch are received privately and published to Downloads on background threads,
-            // so the ~80 ms Android takes per Downloads item no longer holds up the next file.
+            // Small files in a batch are received privately and published to the gallery or Downloads on background threads,
+            // so the ~80 ms Android takes per media item no longer holds up the next file.
             // One thread on Android 9, where publishing goes through shared temporary names.
             val publisher = if (files.size > 1) java.util.concurrent.Executors.newFixedThreadPool(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) 4 else 1) else null
             // Before clearing a cancelled session, let every acknowledged (verified) file finish publishing,
-            // so what ends up in Downloads is exactly the files that completed, not a race.
+            // so what ends up saved is exactly the files that completed, not a race.
             fun settlePublishing() {
                 publisher?.shutdown()
                 runCatching { publisher?.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS) }
@@ -742,7 +742,7 @@ class LanTransferServer(
             }
             require(complete.string("type") == "complete" && complete.string("sessionId") == activeSessionId &&
                 complete.long("completedFileCount") == files.size.toLong()) { "Transfer completion did not match the offer" }
-            // Done only once every file is really in Downloads.
+            // Done only once every file is really saved.
             published.forEach { future ->
                 val uri = try { future.get() } catch (error: java.util.concurrent.ExecutionException) { throw error.cause ?: error }
                 if (firstSaved == null) firstSaved = uri
