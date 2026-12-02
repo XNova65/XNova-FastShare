@@ -49,6 +49,13 @@ Mockups 26·7 and 26·7 PC.
 - [ ] Implement; finished card on Android shows "Gallery" button that opens the image; History open still works (Previews.kt queries both paths).
 - [ ] Commit.
 
+### Task 2b: Status chips with small icons instead of green dots
+User choice 2026-12-02: Penpot board "27 · Status chips · A · small icons".
+**Files:** `app/.../Design.kt` (`FsChip`), its callers in `MainActivity.kt` (~870-875), icons drawn like the other `Glyphs` (thin line, same stroke weight). PC: none (it already shows a Wi-Fi line icon for "Ready").
+**Interfaces:** `enum class ChipIcon { Anyone, MyDevices, Timer, Warning }`; `FsChip(label: String, icon: ChipIcon, modifier, tint: Color = Color.White, onClick)` replaces the `dot: Color` parameter. Mapping: "Open to anyone · always" → Anyone (radiating waves), "Only your devices" → MyDevices (lock), "Open to anyone · m:ss" → Timer (stopwatch), "N settings left" → Warning (triangle, amber tint).
+- [ ] Icon size 14 dp, 7 dp gap to the label, white at 90% (Warning amber `#F5A524`); no coloured dot anywhere in the app.
+- [ ] Build; screenshot test not required; commit "Status chips: small icons instead of coloured dots".
+
 ### Task 3: History search (Android + PC)
 Mockup 26·11 History.
 **Files:** `app/.../model/History.kt`, History screen in `GlassScreens.kt`; `windows/.../Background/History.cs`, History view in `MainWindow.Views.cs`.
