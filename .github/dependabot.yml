@@ -1,0 +1,15 @@
+# Keeps the build tools and libraries current: one grouped pull request per ecosystem each week.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups: { actions: { patterns: ["*"] } }
+  - package-ecosystem: gradle
+    directory: /
+    schedule: { interval: weekly }
+    groups: { android: { patterns: ["*"] } }
+  - package-ecosystem: nuget
+    directory: /windows
+    schedule: { interval: weekly }
+    groups: { windows: { patterns: ["*"] } }

@@ -60,7 +60,7 @@ public sealed class RetryBatchTests : IDisposable
             await SendAsync(session, identity, files, ids);
             await SendAsync(session, identity, files, ids);
 
-            var saved = Directory.GetFiles(_out).Select(Path.GetFileName).OrderBy(name => name).ToArray();
+            var saved = Directory.GetFiles(_out).Select(path => Path.GetFileName(path)!).OrderBy(name => name).ToArray();
             Assert.Equal(["a.bin", "b.bin", "c.bin"], saved);
             foreach (var file in files)
                 Assert.Equal(File.ReadAllBytes(file), File.ReadAllBytes(Path.Combine(_out, Path.GetFileName(file))));
