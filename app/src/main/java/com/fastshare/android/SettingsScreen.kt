@@ -118,6 +118,19 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
             }
         }
 
+        val blockList = remember { com.fastshare.android.network.BlockList.get(context) }
+        val blocked by blockList.devices.collectAsState()
+        if (blocked.isNotEmpty()) {
+            Section("Blocked devices", "These can't send you anything. Remove one to let it ask again.") {
+                blocked.forEach { device ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(device.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        FilledTonalButton(onClick = { blockList.unblock(device.fingerprint) }) { Text("Remove") }
+                    }
+                }
+            }
+        }
+
         val pairable = state.nearbyReceivers.filter { peer -> state.trustedDevices.none { it.fingerprint == peer.certificateFingerprint } }
         Section("Add a device", state.pairingStatus ?: "Open FastShare on the other device, on the same Wi-Fi. It appears here.") {
             if (pairable.isEmpty()) {

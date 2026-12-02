@@ -444,6 +444,24 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Devices refused with "Decline and block". Shown only when there are some. -->
+                <Border x:Name="BlockedPanel" Style="{StaticResource GlassPanel}" Padding="24,8" Margin="0,14,0,0" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock Text="Blocked devices" FontSize="15" FontWeight="SemiBold" Margin="0,12,0,0" />
+                        <TextBlock Text="These can't send you anything. Remove one to let it ask again." Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,6" />
+                        <ItemsControl x:Name="BlockedList" Margin="0,0,0,8">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="0,4">
+                                        <Button DockPanel.Dock="Right" Tag="{Binding}" Style="{StaticResource QuietButton}" Content="Remove" Click="Unblock_Click" />
+                                        <TextBlock Foreground="{StaticResource Ink}" Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
                 <Border Style="{StaticResource GlassPanel}" Padding="24,16" Margin="0,14,0,0">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">

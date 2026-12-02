@@ -6,7 +6,7 @@ package com.fastshare.android.network
  * Without it one stranger on the same Wi-Fi can raise a prompt every second, or leave one unanswered and hold this phone's
  * single transfer slot so nobody else can send. Keyed by the sender's network address. A sender gets one open prompt at a time,
  * at most three offers a minute, and a cool-down that grows with every decline: 30 seconds, then 5 minutes, then 30 minutes.
- * Being accepted once clears all of it. Paired devices never pass through here.
+ * Being accepted once clears all of it. A blocked certificate is refused outright. Paired devices never pass through here.
  */
 class OfferGate(private val now: () -> Long = System::currentTimeMillis) {
     private class Entry {
@@ -21,9 +21,19 @@ class OfferGate(private val now: () -> Long = System::currentTimeMillis) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean = size > MAX_SENDERS
     }
 
+    /** Whether a certificate is on the person's block list. Set once the app has its [BlockList]. */
+    @Volatile var blocked: (String) -> Boolean = { false }
+
+    /**
+     * A sender the person chose "Decline and block" for: refused at once, without a prompt and before it can take the
+     * transfer slot. Checked before anything else about a sender that isn't paired.
+     */
+    fun isBlocked(fingerprint: String?): Boolean = fingerprint != null && blocked(fingerprint)
+
     /** True: ask the person. False: turn this sender away without a prompt. Call [close] when the person has answered. */
     @Synchronized
-    fun tryOpen(sender: String): Boolean {
+    fun tryOpen(sender: String, fingerprint: String? = null): Boolean {
+        if (isBlocked(fingerprint)) return false
         val time = now()
         val entry = entries.getOrPut(sender) { Entry() }
         if (entry.open || time < entry.coolUntil) return false

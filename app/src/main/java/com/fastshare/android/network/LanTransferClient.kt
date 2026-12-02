@@ -121,6 +121,7 @@ class LanTransferClient(
         cancelSent.set(false)
         activeSessionId = sessionId
         callbacks.onStatus("Connecting over Wi-Fi")
+        val previews = OfferPreviewMaker.start(appContext, files, expectedFingerprint)
 
         try {
             val tlsFactory = TransferTls.clientSocketFactory(expectedFingerprint)
@@ -160,11 +161,15 @@ class LanTransferClient(
                     file.folder?.let { put("folder", it) }
                 }
             }
-            writeMessage(output, ProtocolMessages.message("offer") {
-                put("sessionId", sessionId)
-                put("files", ProtocolMessages.fileArray(manifest))
-                // Optional; receivers that don't know it ignore it and accept as usual.
-                if (callbacks.sentWithSnap()) put("snap", true)
+            val snap = callbacks.sentWithSnap()
+            writeMessage(output, OfferPreviewMaker.withPreviews(previews.ready()) { pictures ->
+                ProtocolMessages.message("offer") {
+                    put("sessionId", sessionId)
+                    put("files", ProtocolMessages.fileArray(manifest))
+                    // Optional; receivers that don't know these ignore them and accept as usual.
+                    if (snap) put("snap", true)
+                    if (pictures.isNotEmpty()) put("previews", com.fastshare.android.protocol.OfferPreviews.write(pictures))
+                }
             })
             // The person on the other device may take a while to answer, so no timeout while waiting for that.
             socket.soTimeout = 0

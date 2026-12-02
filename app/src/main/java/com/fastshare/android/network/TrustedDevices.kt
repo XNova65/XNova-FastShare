@@ -172,3 +172,92 @@ class TrustedDeviceStore private constructor(private val file: File?) {
 
     private fun isFingerprint(value: String) = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
 }
+
+data class BlockedDevice(val fingerprint: String, val name: String, val blockedAtMillis: Long) {
+    override fun toString(): String = name
+}
+
+/**
+ * Devices the person chose "Decline and block" for. Keyed by certificate, which (unlike a name) a sender can't fake. Their
+ * offers are refused without a prompt. Paired devices are never in here: they are removed from My devices first.
+ */
+class BlockList private constructor(private val file: File?) {
+    companion object {
+        @Volatile private var shared: BlockList? = null
+
+        fun get(context: Context): BlockList = shared ?: synchronized(this) {
+            shared ?: BlockList(File(context.applicationContext.noBackupFilesDir, "blocked-devices.json")).also { shared = it }
+        }
+
+        /** Keeps nothing on disk. */
+        fun inMemory() = BlockList(null)
+
+        private fun isFingerprint(value: String?) = value != null && value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
+    }
+
+    private val entries = linkedMapOf<String, BlockedDevice>()
+    private val atomic = file?.let { android.util.AtomicFile(it) }
+    private val _devices = kotlinx.coroutines.flow.MutableStateFlow<List<BlockedDevice>>(emptyList())
+    /** For Settings → Blocked devices, newest last. */
+    val devices: kotlinx.coroutines.flow.StateFlow<List<BlockedDevice>> = _devices
+
+    init {
+        load()
+        _devices.value = entries.values.toList()
+    }
+
+    private fun load() {
+        val source = atomic ?: return
+        if (file?.exists() != true && file?.let { File(it.path + ".bak").exists() } != true) return
+        val list = runCatching { Json.parseToJsonElement(String(source.readFully(), Charsets.UTF_8)).jsonArray }.getOrElse {
+            com.fastshare.android.AppLog.e("Blocked devices file is damaged", it)
+            return
+        }
+        list.forEach { element ->
+            runCatching {
+                val item = element.jsonObject
+                val fingerprint = item.getValue("fingerprint").jsonPrimitive.content
+                if (isFingerprint(fingerprint)) entries[fingerprint] = BlockedDevice(fingerprint,
+                    item["name"]?.jsonPrimitive?.content.orEmpty().take(80).ifBlank { "A device" },
+                    item["blockedAt"]?.jsonPrimitive?.long ?: 0L)
+            }
+        }
+    }
+
+    @Synchronized fun isBlocked(fingerprint: String?): Boolean = fingerprint != null && entries.containsKey(fingerprint)
+
+    fun block(fingerprint: String, name: String) {
+        if (!isFingerprint(fingerprint)) return
+        change { entries[fingerprint] = BlockedDevice(fingerprint, name.take(80).ifBlank { "A device" }, System.currentTimeMillis()) }
+    }
+
+    fun unblock(fingerprint: String) = change { entries.remove(fingerprint) }
+
+    private fun change(block: () -> Unit) {
+        synchronized(this) {
+            block()
+            _devices.value = entries.values.toList()
+            val writer = atomic ?: return
+            val json = buildJsonArray {
+                entries.values.forEach { device ->
+                    add(buildJsonObject {
+                        put("fingerprint", JsonPrimitive(device.fingerprint))
+                        put("name", JsonPrimitive(device.name))
+                        put("blockedAt", JsonPrimitive(device.blockedAtMillis))
+                    })
+                }
+            }
+            val stream = runCatching { writer.startWrite() }.getOrElse {
+                com.fastshare.android.AppLog.e("Couldn't save blocked devices", it)
+                return
+            }
+            try {
+                stream.write(json.toString().toByteArray(Charsets.UTF_8))
+                writer.finishWrite(stream)
+            } catch (error: Throwable) {
+                writer.failWrite(stream)
+                com.fastshare.android.AppLog.e("Couldn't save blocked devices", error)
+            }
+        }
+    }
+}

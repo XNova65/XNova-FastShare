@@ -37,8 +37,9 @@ enum class LinkAnswer {
 object LinkAskClient {
     private const val ANSWER_WAIT_MILLIS = 135_000
 
-    fun ask(receiver: NearbyReceiver, senderName: String, files: List<SelectedFile>, fileIds: List<String>,
+    fun ask(context: android.content.Context?, receiver: NearbyReceiver, senderName: String, files: List<SelectedFile>, fileIds: List<String>,
             opened: (Socket) -> Unit = {}): LinkAnswer = runCatching {
+        val previews = context?.let { OfferPreviewMaker.start(it, files, receiver.certificateFingerprint) }
         val plain = Socket()
         opened(plain)          // so Stop can close it while the other person is still deciding
         plain.connect(InetSocketAddress(receiver.address, receiver.port), 5_000)
@@ -50,18 +51,22 @@ object LinkAskClient {
             socket.soTimeout = 15_000
             socket.startHandshake()
             socket.soTimeout = ANSWER_WAIT_MILLIS
-            val message = ProtocolMessages.message("linkAsk") {
-                put("sessionId", receiver.sessionId)
-                put("senderName", senderName.take(80))
-                put("files", ProtocolMessages.fileArray(files.mapIndexed { index, file ->
-                    ProtocolMessages.message("file") {
-                        put("fileId", fileIds[index])
-                        put("displayName", file.name)
-                        put("mimeType", file.mimeType.ifBlank { "application/octet-stream" })
-                        put("sizeBytes", file.size)
-                        file.folder?.let { put("folder", it) }
-                    }
-                }))
+            val message = OfferPreviewMaker.withPreviews(previews?.ready().orEmpty()) { pictures ->
+                ProtocolMessages.message("linkAsk") {
+                    put("sessionId", receiver.sessionId)
+                    put("senderName", senderName.take(80))
+                    put("files", ProtocolMessages.fileArray(files.mapIndexed { index, file ->
+                        ProtocolMessages.message("file") {
+                            put("fileId", fileIds[index])
+                            put("displayName", file.name)
+                            put("mimeType", file.mimeType.ifBlank { "application/octet-stream" })
+                            put("sizeBytes", file.size)
+                            file.folder?.let { put("folder", it) }
+                        }
+                    }))
+                    // Optional, as in an offer: older devices ignore it.
+                    if (pictures.isNotEmpty()) put("previews", com.fastshare.android.protocol.OfferPreviews.write(pictures))
+                }
             }
             ProtocolFrameCodec.write(socket.outputStream, ProtocolMessageCodec.encode(message.toString()))
             socket.outputStream.flush()

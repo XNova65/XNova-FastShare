@@ -1785,7 +1785,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     private fun askFirst(receiver: NearbyReceiver, phase: (String) -> Unit): com.fastshare.android.network.LinkAnswer {
         val files = _state.value.selectedFiles
         _state.update { it.copy(turboStatus = "Waiting for ${receiver.displayName} to accept…") }
-        val answer = com.fastshare.android.network.LinkAskClient.ask(receiver, DeviceName.value, files, idsFor(files)) { askSocket = it }
+        val answer = com.fastshare.android.network.LinkAskClient.ask(appContext, receiver, DeviceName.value, files, idsFor(files)) { askSocket = it }
         askSocket = null
         phase("asked them first: $answer")
         if (answer == com.fastshare.android.network.LinkAnswer.ACCEPTED) {
@@ -1802,6 +1802,20 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     fun rejectOffer() {
         offerDecision = false
         offerDecisionLatch?.countDown()
+    }
+
+    /** "Decline and block": this sender's offers are refused without a prompt from now on, until removed in Settings. */
+    fun declineAndBlock() {
+        val offer = _state.value.incomingOffer
+        val context = appContext
+        val fingerprint = offer?.senderFingerprint
+        // A paired device is never blocked this way: it is removed from My devices first.
+        if (offer != null && context != null && fingerprint != null && !offer.paired &&
+            !com.fastshare.android.network.TrustedDeviceStore.get(context).isTrusted(fingerprint)) {
+            com.fastshare.android.network.BlockList.get(context).block(fingerprint, offer.senderName)
+            AppLog.i("Blocked a device that isn't paired")
+        }
+        rejectOffer()
     }
 
     /** Status from receiving only; sending reports through [sendCallbacks]. */

@@ -91,6 +91,7 @@ public partial class MainWindow : Window
             FastShare.Windows.Networking.DeviceProfile.Changed += OnProfileChanged;
             host.PeersChanged += OnDevicesChanged;
             host.Trust.Changed += OnDevicesChanged;
+            host.Blocked.Changed += OnDevicesChanged;
             host.ProgressChanged += OnProgress;
             host.StatusChanged += OnStatus;
             host.SetWindowOpen(true);
@@ -263,6 +264,9 @@ public partial class MainWindow : Window
         TrustedList.ItemsSource = trusted;
         NoDevicesText.Visibility = trusted.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         PairableList.ItemsSource = nearby.Where(peer => !host.Trust.IsTrusted(peer.CertificateFingerprint)).ToArray();
+        var blocked = host.Blocked.All;
+        BlockedList.ItemsSource = blocked;
+        BlockedPanel.Visibility = blocked.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OnStatus(string status) => Dispatcher.InvokeAsync(() =>
@@ -836,6 +840,12 @@ public partial class MainWindow : Window
         CopyReceivedTextCheck.IsChecked = host.Settings.CopyReceivedText;
     }
 
+    /// <summary>Settings → Blocked devices → Remove: that device may ask again.</summary>
+    private void Unblock_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is { } host && sender is FrameworkElement { Tag: BlockedDevice device }) host.Blocked.Unblock(device.Fingerprint);
+    }
+
     private void CopyReceivedText_Click(object sender, RoutedEventArgs e)
     {
         if (_host is not { } host) return;
@@ -1211,6 +1221,7 @@ public partial class MainWindow : Window
         {
             host.PeersChanged -= OnDevicesChanged;
             host.Trust.Changed -= OnDevicesChanged;
+            host.Blocked.Changed -= OnDevicesChanged;
             host.ProgressChanged -= OnProgress;
             host.StatusChanged -= OnStatus;
             host.ReceiveStarted -= OnReceiveStarted;

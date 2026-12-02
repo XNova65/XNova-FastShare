@@ -78,6 +78,53 @@ public static class Thumbnails
         return done.Task;
     }
 
+    /// <summary>
+    /// A small JPEG of a photo or video for an offer's preview: at most <paramref name="side"/> pixels on its longest side and
+    /// <paramref name="maxBytes"/> long, or null when Windows has no picture for it or it won't fit.
+    /// </summary>
+    public static Task<byte[]?> OfferPreviewAsync(string path, int side, int maxBytes)
+    {
+        var done = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Work.Add(() =>
+        {
+            try { done.SetResult(EncodeSmall(path, side, maxBytes)); }
+            catch (Exception error) when (error is COMException or IOException or ArgumentException or UnauthorizedAccessException or InvalidCastException or NotSupportedException or InvalidOperationException)
+            { done.SetResult(null); }
+        });
+        return done.Task;
+    }
+
+    private static byte[]? EncodeSmall(string path, int side, int maxBytes)
+    {
+        if (!File.Exists(path)) return null;
+        var iid = typeof(IShellItemImageFactory).GUID;
+        SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var factory);
+        try
+        {
+            var hr = factory.GetImage(new NativeSize(side, side), ThumbnailOnly | BiggerSizeOk, out var bitmap);
+            if (hr != 0 || bitmap == IntPtr.Zero) return null;
+            ImageSource? image;
+            try { image = ToImage(bitmap); }
+            finally { DeleteObject(bitmap); }
+            if (image is not BitmapSource source || source.PixelWidth < 1 || source.PixelHeight < 1) return null;
+            // Windows may hand back a bigger picture than asked for: scaled down so the longest side fits.
+            // A pixel to spare, so rounding never lands one over.
+            var longest = Math.Max(source.PixelWidth, source.PixelHeight);
+            var scale = longest <= side ? 1.0 : (side - 1.0) / longest;
+            BitmapSource small = scale < 1 ? new TransformedBitmap(source, new ScaleTransform(scale, scale)) : source;
+            foreach (var quality in new[] { 70, 55, 40 })
+            {
+                var encoder = new JpegBitmapEncoder { QualityLevel = quality };
+                encoder.Frames.Add(BitmapFrame.Create(small));
+                using var stream = new MemoryStream();
+                encoder.Save(stream);
+                if (stream.Length <= maxBytes) return stream.ToArray();
+            }
+            return null;
+        }
+        finally { Marshal.ReleaseComObject(factory); }
+    }
+
     private static byte[]? EncodeReal(string path, int size, int quality)
     {
         if (!File.Exists(path)) return null;

@@ -157,6 +157,87 @@ public sealed class TrustStore
     }
 }
 
+public sealed record BlockedDevice(string Fingerprint, string Name, DateTimeOffset BlockedAt)
+{
+    public override string ToString() => Name;
+}
+
+/// <summary>
+/// Devices the person chose "Decline and block" for. Keyed by certificate, which (unlike a name) a sender can't fake. Their
+/// offers are refused without a prompt. Paired devices are never in here: they are removed from My devices first.
+/// </summary>
+public sealed class BlockList
+{
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private readonly object _gate = new();
+    private readonly string? _path;
+    private readonly Dictionary<string, BlockedDevice> _devices = new(StringComparer.Ordinal);
+
+    public BlockList(string? path = null)
+    {
+        _path = path;
+        if (path is null || !File.Exists(path)) return;
+        try
+        {
+            var saved = JsonSerializer.Deserialize<List<BlockedDevice>>(File.ReadAllText(path), JsonOptions) ?? [];
+            foreach (var device in saved.Where(item => IsFingerprint(item.Fingerprint))) _devices[device.Fingerprint] = device;
+        }
+        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException)
+        {
+            Background.AppLog.Error("Couldn't read blocked devices", error);
+        }
+    }
+
+    public event Action? Changed;
+
+    /// <summary>For Settings → Blocked devices, oldest first.</summary>
+    public IReadOnlyList<BlockedDevice> All
+    {
+        get { lock (_gate) return _devices.Values.OrderBy(item => item.BlockedAt).ToArray(); }
+    }
+
+    public bool IsBlocked(string? fingerprint)
+    {
+        if (fingerprint is null) return false;
+        lock (_gate) return _devices.ContainsKey(fingerprint);
+    }
+
+    public void Block(string fingerprint, string name)
+    {
+        if (!IsFingerprint(fingerprint)) return;
+        var shown = string.IsNullOrWhiteSpace(name) ? "A device" : name[..Math.Min(80, name.Length)];
+        Update(() => _devices[fingerprint] = new BlockedDevice(fingerprint, shown, DateTimeOffset.UtcNow));
+    }
+
+    public void Unblock(string fingerprint) => Update(() => _devices.Remove(fingerprint));
+
+    private void Update(Action change)
+    {
+        lock (_gate)
+        {
+            change();
+            if (_path is not null)
+            {
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+                    var temporary = _path + ".tmp";
+                    File.WriteAllText(temporary, JsonSerializer.Serialize(_devices.Values.ToList(), JsonOptions));
+                    File.Move(temporary, _path, overwrite: true);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    // Still applies until restart; only the saved copy is behind.
+                    Background.AppLog.Error("Couldn't save blocked devices", error);
+                }
+            }
+        }
+        Changed?.Invoke();
+    }
+
+    private static bool IsFingerprint(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+}
+
 /// <summary>Who may reach this device. Read on each connection, so a change applies at once.</summary>
 public sealed class ReceivePolicy
 {

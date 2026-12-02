@@ -79,4 +79,37 @@ public class OfferGateTests
         }
         Assert.True(_gate.TryOpen("192.168.1.1"));
     }
+
+    private static readonly string BlockedKey = new('b', 64);
+    private static readonly string OtherKey = new('c', 64);
+
+    [Fact]
+    public void ABlockedSenderIsRefusedWithoutAPrompt()
+    {
+        var list = new BlockList();
+        _gate.Blocked = list.IsBlocked;
+        list.Block(BlockedKey, "Stranger's phone");
+        Assert.True(_gate.IsBlocked(BlockedKey));
+        Assert.False(_gate.TryOpen("10.0.0.5", BlockedKey));
+        Assert.False(_gate.IsBlocked(OtherKey));
+        Assert.True(_gate.TryOpen("10.0.0.5", OtherKey));
+    }
+
+    [Fact]
+    public void ARemovedBlockLetsTheSenderAskAgain()
+    {
+        var list = new BlockList();
+        _gate.Blocked = list.IsBlocked;
+        list.Block(BlockedKey, "Stranger's phone");
+        list.Unblock(BlockedKey);
+        Assert.False(_gate.IsBlocked(BlockedKey));
+        Assert.True(_gate.TryOpen("10.0.0.5", BlockedKey));
+    }
+
+    [Fact]
+    public void ASenderWithNoKeyIsNeverTreatedAsBlocked()
+    {
+        _gate.Blocked = _ => true;
+        Assert.False(_gate.IsBlocked(null));
+    }
 }

@@ -93,6 +93,10 @@ public sealed class BackgroundHost : IAsyncDisposable
         Root = root ?? AppData.Root;
         Identity = DeviceIdentity.LoadOrCreate(Root);
         Trust = new TrustStore(Path.Combine(Root, "trusted-devices.json"));
+        Blocked = new BlockList(Path.Combine(Root, "blocked-devices.json"));
+        // "Decline and block" is checked before any prompt; previews go only to devices that will prompt.
+        OfferGate.Shared.Blocked = Blocked.IsBlocked;
+        OfferPreviewMaker.IsPaired = Trust.IsTrusted;
         Settings = AppSettings.Load(Path.Combine(Root, "settings.json"));
         Pull = new PullShare(() => Settings.SharedFolders,
             () => Settings.SharedFolders.Where(folder => !Settings.ReadOnlyFolders.Contains(folder, StringComparer.OrdinalIgnoreCase)).ToList()) { Send = SendPulledAsync, Thumbnail = (path, size) => Ui.Thumbnails.JpegAsync(path, size) };
@@ -145,6 +149,8 @@ public sealed class BackgroundHost : IAsyncDisposable
         uint flags, IntPtr token, out string path);
     public DeviceIdentity Identity { get; }
     public TrustStore Trust { get; }
+    /// <summary>Devices refused with "Decline and block".</summary>
+    public BlockList Blocked { get; }
     public AppSettings Settings { get; }
     public ReceivePolicy Policy { get; }
     /// <summary>The name other devices see: the one chosen in Settings, or this PC's own name.</summary>

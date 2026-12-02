@@ -5,7 +5,7 @@ namespace FastShare.Windows.Networking;
 /// Without it one stranger on the same network can raise a prompt every second, or leave one unanswered and hold this PC's single
 /// transfer slot so nobody else can send. Keyed by the sender's network address. A sender gets one open prompt at a time, at most
 /// three offers a minute, and a cool-down that grows with every decline: 30 seconds, then 5 minutes, then 30 minutes. Being accepted
-/// once clears all of it. Paired devices never pass through here.
+/// once clears all of it. A blocked certificate is refused outright. Paired devices never pass through here.
 /// </summary>
 public sealed class OfferGate
 {
@@ -33,9 +33,19 @@ public sealed class OfferGate
 
     public OfferGate(Func<DateTimeOffset>? now = null) => _now = now ?? (() => DateTimeOffset.UtcNow);
 
+    /// <summary>Whether a certificate is on the person's block list. Set once the app has its <see cref="BlockList"/>.</summary>
+    public Func<string, bool> Blocked { get; set; } = _ => false;
+
+    /// <summary>
+    /// A sender the person chose "Decline and block" for: refused at once, without a prompt and before it can take the
+    /// transfer slot. Checked before anything else about a sender that isn't paired.
+    /// </summary>
+    public bool IsBlocked(string? fingerprint) => fingerprint is not null && Blocked(fingerprint);
+
     /// <summary>True: ask the person. False: turn this sender away without a prompt. Call <see cref="Close"/> when the person has answered.</summary>
-    public bool TryOpen(string sender)
+    public bool TryOpen(string sender, string? fingerprint = null)
     {
+        if (IsBlocked(fingerprint)) return false;
         lock (_lock)
         {
             var time = _now();

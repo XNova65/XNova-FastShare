@@ -128,6 +128,11 @@ class LanTransferServer(
     @Volatile private var beaconInterval = BACKGROUND_BEACON_MILLIS
     private val power = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
 
+    init {
+        val blocked = BlockList.get(appContext)
+        sharedOfferGate.blocked = blocked::isBlocked
+    }
+
     /** The address this receiver listens on, or null when stopped. */
     val boundAddress: String? get() = session?.address
 
@@ -462,7 +467,10 @@ class LanTransferServer(
 
             // One transfer at a time. A second sender waits up to two minutes, then is told this phone is busy.
             // Someone who would be refused anyway never takes the slot, and gets only a short time to send the offer.
-            val refusedUpFront = !trusted && callbacks.onlyMyDevices()
+            // A device the person blocked is refused the same way, and silently: no prompt, no status, no file names.
+            val blocked = !trusted && sharedOfferGate.isBlocked(peerFingerprint)
+            if (blocked) AppLog.i("Refused an offer from a blocked device")
+            val refusedUpFront = !trusted && (blocked || callbacks.onlyMyDevices())
             if (refusedUpFront) {
                 secure.soTimeout = 15_000
             } else {
@@ -474,6 +482,7 @@ class LanTransferServer(
                 "Invalid file offer"
             }
             val files = parseOffer(offerMessage)
+            val previews = if (refusedUpFront) emptyList() else acceptPreviews(offerMessage, files)
             val sentWithSnap = (offerMessage["snap"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
             // Never lets in a sender that would otherwise be refused: catching is just another way to accept.
             val catching = sentWithSnap && callbacks.catchesSnaps() && (trusted || !callbacks.onlyMyDevices())
@@ -492,7 +501,8 @@ class LanTransferServer(
                 grantedEarlier -> true
                 catching -> {
                     callbacks.onStatus("Your turn. Snap twice to catch.")
-                    callbacks.requestApproval(IncomingOffer(senderName, files, peerFingerprint, sentWithSnap = true))
+                    callbacks.requestApproval(IncomingOffer(senderName, files, peerFingerprint, sentWithSnap = true,
+                        previews = previews, paired = trusted))
                 }
                 trusted -> true
                 callbacks.onlyMyDevices() -> false
@@ -500,14 +510,14 @@ class LanTransferServer(
                     // A stranger gets one prompt at a time, and a cool-down after being declined, so nobody can flood this phone
                     // with prompts or hold its single transfer slot with one nobody answers.
                     val sender = peerAddress ?: "unknown"
-                    if (!sharedOfferGate.tryOpen(sender)) {
+                    if (!sharedOfferGate.tryOpen(sender, peerFingerprint)) {
                         callbacks.onStatus("Turned away a request from $senderName: too many requests")
                         false
                     } else {
                         callbacks.onStatus("Reviewing ${files.size} file(s) from $senderName")
                         var answer = false
                         try {
-                            answer = callbacks.requestApproval(IncomingOffer(senderName, files, peerFingerprint))
+                            answer = callbacks.requestApproval(IncomingOffer(senderName, files, peerFingerprint, previews = previews))
                         } finally {
                             sharedOfferGate.close(sender, answer)
                         }
@@ -756,6 +766,12 @@ class LanTransferServer(
         }
     }
 
+    /** The offer's previews that are safe to show, matched to the names files are saved under. Never fails the offer. */
+    private fun acceptPreviews(message: kotlinx.serialization.json.JsonObject, files: List<OfferedFile>) = runCatching {
+        val raw = com.fastshare.android.protocol.OfferPreviews.read(message).map { (name, jpeg) -> name?.let(::safeFileName) to jpeg }
+        com.fastshare.android.protocol.OfferPreviews.accept(raw, files.map { it.name })
+    }.getOrDefault(emptyList())
+
     private fun parseOffer(message: kotlinx.serialization.json.JsonObject): List<OfferedFile> {
         val raw = message.objects("files")
         require(raw.isNotEmpty() && raw.size <= 10_000) { "Invalid file count" }
@@ -780,6 +796,10 @@ class LanTransferServer(
                               trusted: Boolean): String {
         if (peerFingerprint == null || !callbacks.canLinkForStranger()) return "unavailable"
         if (!trusted && callbacks.onlyMyDevices()) return "unavailable"
+        if (!trusted && sharedOfferGate.isBlocked(peerFingerprint)) {
+            AppLog.i("Refused a link ask from a blocked device")
+            return "declined"
+        }
         val files = parseOffer(message)
         if (files.fold(0L) { sum, file -> sum + file.size } > freeSpaceBytes()) return "unavailable"
         if (trusted) {
@@ -792,14 +812,14 @@ class LanTransferServer(
         try {
             val sender = peerAddress ?: "unknown"
             val senderName = message.string("senderName").take(80).ifBlank { "Android device" }
-            if (!sharedOfferGate.tryOpen(sender)) {
+            if (!sharedOfferGate.tryOpen(sender, peerFingerprint)) {
                 callbacks.onStatus("Turned away a request from $senderName: too many requests")
                 return "declined"
             }
             callbacks.onStatus("Reviewing ${files.size} file(s) from $senderName")
             var yes = false
             try {
-                yes = callbacks.requestApproval(IncomingOffer(senderName, files, peerFingerprint))
+                yes = callbacks.requestApproval(IncomingOffer(senderName, files, peerFingerprint, previews = acceptPreviews(message, files)))
             } finally {
                 sharedOfferGate.close(sender, yes)
             }

@@ -68,4 +68,34 @@ class OfferGateTest {
         repeat(5_000) { assertTrue(gate.tryOpen("10.1.${it / 250}.${it % 250}")); gate.close("10.1.${it / 250}.${it % 250}", accepted = false) }
         assertTrue("the gate still works after a flood of addresses", gate.tryOpen("192.168.1.1"))
     }
+
+    private val blockedKey = "b".repeat(64)
+    private val otherKey = "c".repeat(64)
+
+    @Test
+    fun aBlockedSenderIsRefusedWithoutAPrompt() {
+        val list = BlockList.inMemory()
+        gate.blocked = list::isBlocked
+        list.block(blockedKey, "Stranger's phone")
+        assertTrue(gate.isBlocked(blockedKey))
+        assertFalse("never asked", gate.tryOpen("10.0.0.5", blockedKey))
+        assertFalse(gate.isBlocked(otherKey))
+        assertTrue("someone else on the same address is still asked", gate.tryOpen("10.0.0.5", otherKey))
+    }
+
+    @Test
+    fun aRemovedBlockLetsTheSenderAskAgain() {
+        val list = BlockList.inMemory()
+        gate.blocked = list::isBlocked
+        list.block(blockedKey, "Stranger's phone")
+        list.unblock(blockedKey)
+        assertFalse(gate.isBlocked(blockedKey))
+        assertTrue(gate.tryOpen("10.0.0.5", blockedKey))
+    }
+
+    @Test
+    fun aSenderWithNoKeyIsNeverTreatedAsBlocked() {
+        gate.blocked = { true }
+        assertFalse(gate.isBlocked(null))
+    }
 }

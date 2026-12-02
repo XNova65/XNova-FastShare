@@ -16,8 +16,9 @@ namespace FastShare.Windows.Networking;
 public sealed record ReceiverSession(string DeviceId, string DisplayName, string SessionId,
     string CertificateFingerprint, string Address, int Port, string ComparisonCode);
 
+/// <summary><paramref name="Previews"/>: the sender's checked pictures of up to three photos or videos (OfferPreviews.Accept).</summary>
 public sealed record IncomingOffer(string SenderName, IReadOnlyList<TransferFile> Files,
-    string? PeerFingerprint = null);
+    string? PeerFingerprint = null, IReadOnlyList<OfferPreview>? Previews = null);
 
 public sealed record ReceivedSummary(string SenderName, int FileCount, long TotalBytes, bool FromMyDevice,
     string? FirstSavedPath = null, IReadOnlyList<string>? SavedPaths = null);
@@ -431,7 +432,10 @@ public sealed class LanTransferServer : IAsyncDisposable
             _sessionId, _deviceId, _displayName), cancellationToken).ConfigureAwait(false);
 
         // Someone who would be refused anyway never takes the slot, and gets only a short time to send the offer.
-        var refusedUpFront = !trusted && _policy.RefusesStrangers;
+        // A device the person blocked is refused the same way, and silently: no prompt, no status, no file names.
+        var blocked = !trusted && _gate.IsBlocked(peerFingerprint);
+        if (blocked) Background.AppLog.Info("Refused an offer from a blocked device");
+        var refusedUpFront = !trusted && (blocked || _policy.RefusesStrangers);
         if (refusedUpFront)
         {
             idle.CancelAfter(TimeSpan.FromSeconds(15));
@@ -468,7 +472,7 @@ public sealed class LanTransferServer : IAsyncDisposable
         }
         // A stranger gets one prompt at a time, and a cool-down after being declined, so nobody can flood this PC
         // with prompts or hold its single transfer slot with one nobody answers.
-        else if (!_gate.TryOpen(peerAddress ?? "unknown"))
+        else if (!_gate.TryOpen(peerAddress ?? "unknown", peerFingerprint))
         {
             _status?.Invoke($"Turned away a request from {senderName}: too many requests");
             accepted = false;
@@ -481,7 +485,7 @@ public sealed class LanTransferServer : IAsyncDisposable
             using var answer = CancellationTokenSource.CreateLinkedTokenSource(outer);
             var watch = WatchForDisconnectAsync(client, answer);
             accepted = false;
-            try { accepted = await _approve(new IncomingOffer(senderName, offer.Files, peerFingerprint), answer.Token).ConfigureAwait(false); }
+            try { accepted = await _approve(new IncomingOffer(senderName, offer.Files, peerFingerprint, AcceptPreviews(offer.Previews, offer.Files)), answer.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) when (!outer.IsCancellationRequested) { accepted = false; }
             finally { _gate.Close(peerAddress ?? "unknown", accepted); }
             await answer.CancelAsync().ConfigureAwait(false);
@@ -698,7 +702,12 @@ public sealed class LanTransferServer : IAsyncDisposable
     {
         if (peerFingerprint is null || _turboRequested is null) return "unavailable";
         if (!trusted && _policy.RefusesStrangers) return "unavailable";
-        var offer = new OfferMessage("offer", ask.SessionId, ask.Files);
+        if (!trusted && _gate.IsBlocked(peerFingerprint))
+        {
+            Background.AppLog.Info("Refused a link ask from a blocked device");
+            return "declined";
+        }
+        var offer = new OfferMessage("offer", ask.SessionId, ask.Files, ask.Previews);
         ValidateOffer(offer);
         if (offer.Files.Sum(file => file.SizeBytes) > FreeSpaceBytes()) return "unavailable";
         if (trusted)
@@ -712,7 +721,7 @@ public sealed class LanTransferServer : IAsyncDisposable
         {
             var senderName = string.IsNullOrWhiteSpace(ask.SenderName) ? "Nearby device"
                 : ask.SenderName[..Math.Min(80, ask.SenderName.Length)];
-            if (!_gate.TryOpen(peerAddress ?? "unknown"))
+            if (!_gate.TryOpen(peerAddress ?? "unknown", peerFingerprint))
             {
                 _status?.Invoke($"Turned away a request from {senderName}: too many requests");
                 return "declined";
@@ -722,7 +731,7 @@ public sealed class LanTransferServer : IAsyncDisposable
             using var answer = CancellationTokenSource.CreateLinkedTokenSource(outer);
             var watch = WatchForDisconnectAsync(client, answer);
             var yes = false;
-            try { yes = await _approve(new IncomingOffer(senderName, offer.Files, peerFingerprint), answer.Token).ConfigureAwait(false); }
+            try { yes = await _approve(new IncomingOffer(senderName, offer.Files, peerFingerprint, AcceptPreviews(offer.Previews, offer.Files)), answer.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) when (!outer.IsCancellationRequested) { yes = false; }
             finally { _gate.Close(peerAddress ?? "unknown", yes); }
             await answer.CancelAsync().ConfigureAwait(false);
@@ -780,6 +789,13 @@ public sealed class LanTransferServer : IAsyncDisposable
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes($"{sessionId}:{fingerprint}"));
         var number = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(0, sizeof(uint))) % 1_000_000;
         return number.ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>The offer's previews that are safe to show. Never fails the offer.</summary>
+    private static IReadOnlyList<OfferPreview> AcceptPreviews(System.Text.Json.JsonElement? previews, IReadOnlyList<TransferFile> files)
+    {
+        try { return OfferPreviews.Accept(OfferPreviews.Read(previews), files.Select(file => file.DisplayName)); }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException) { return []; }
     }
 
     private static void ValidateOffer(OfferMessage offer)

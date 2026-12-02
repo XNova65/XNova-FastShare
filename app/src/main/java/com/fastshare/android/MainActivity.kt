@@ -383,6 +383,7 @@ private fun FastShareApp(controller: TransferController) {
                     sender?.let(controller::pair)
                 },
                 onSnapCatch = if (snap.catchOn) ({ catching = true }) else null,
+                onBlock = controller::declineAndBlock,
             )
             // Double Snap: catching a snap-sent file. Accepts only this offer, the one on screen.
             if (catching && offer != null) {

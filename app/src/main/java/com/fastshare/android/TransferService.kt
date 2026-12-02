@@ -123,6 +123,7 @@ class TransferService : Service() {
             ACTION_STOP -> { AppLog.i("Phase: Stop pressed in the notification"); TransferController.shared.stopTransfer() }
             ACTION_ACCEPT -> TransferController.shared.acceptOffer()
             ACTION_DECLINE -> TransferController.shared.rejectOffer()
+            ACTION_BLOCK -> TransferController.shared.declineAndBlock()
         }
         return if (TransferController.shared.backgroundEnabled) START_STICKY else START_NOT_STICKY
     }
@@ -290,6 +291,7 @@ class TransferService : Service() {
         private const val ACTION_STOP = "com.fastshare.android.STOP_TRANSFER"
         private const val ACTION_ACCEPT = "com.fastshare.android.ACCEPT"
         private const val ACTION_DECLINE = "com.fastshare.android.DECLINE"
+        private const val ACTION_BLOCK = "com.fastshare.android.DECLINE_AND_BLOCK"
 
         @Volatile var running = false
             private set
@@ -316,12 +318,18 @@ class TransferService : Service() {
             val icon = runCatching {
                 FileIcons.bitmap(first?.name.orEmpty(), IncomingPrompt.isFolder(offer), 192)
             }.getOrNull()
-            val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING)
+            // Penpot 26 · 1: the sender's first preview as the big picture, and a warning when an app or program is included.
+            val picture = offer.previews.firstNotNullOfOrNull(OfferPictures::decode)
+            val warning = com.fastshare.android.model.RiskyFiles.note(offer.files.map { it.name })
+            val details = listOfNotNull(line, warning?.let { "⚠ $it" }).joinToString("\n")
+            val builder = NotificationCompat.Builder(context, CHANNEL_INCOMING)
                 .setSmallIcon(com.fastshare.android.R.drawable.ic_stat_fastshare).setColor(0xFF7C5CFF.toInt())
                 .setContentTitle(IncomingPrompt.title(offer))
-                .setContentText(line)
+                .setContentText(warning?.let { "⚠ $it" } ?: line)
                 .setLargeIcon(icon)
-                .setStyle(NotificationCompat.BigTextStyle().bigText("$line\nTap Accept to receive it, or Decline."))
+                .setStyle(if (picture != null) NotificationCompat.BigPictureStyle().bigPicture(picture).bigLargeIcon(null as android.graphics.Bitmap?)
+                    .setSummaryText(details)
+                    else NotificationCompat.BigTextStyle().bigText("$details\nTap Accept to receive it, or Decline."))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setContentIntent(openAppIntent(context))
@@ -329,7 +337,9 @@ class TransferService : Service() {
                 .setTimeoutAfter(120_000)
                 .addAction(0, "Decline", serviceAction(context, ACTION_DECLINE, 2))
                 .addAction(0, "Accept", serviceAction(context, ACTION_ACCEPT, 3))
-                .build()
+            // Only for a device that isn't paired: a paired one is removed from My devices instead.
+            if (!offer.paired && offer.senderFingerprint != null) builder.addAction(0, "Decline and block", serviceAction(context, ACTION_BLOCK, 4))
+            val notification = builder.build()
             context.getSystemService(NotificationManager::class.java).notify(INCOMING_ID, notification)
         }
 

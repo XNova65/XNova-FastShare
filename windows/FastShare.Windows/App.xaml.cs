@@ -219,13 +219,35 @@ public partial class App : Application
         _tray?.ShowBalloonTip(5000, "FastShare is still running", "Your devices can still send you files. To stop it, right-click this icon and choose Quit.", Forms.ToolTipIcon.None);
     }
 
-    private static Task<bool> AskToAcceptAsync(IncomingOffer offer, CancellationToken cancellationToken)
+    /// <summary>
+    /// Only devices that aren't paired are asked (Penpot 26 · 1): the sender's previews, a warning for apps and programs, and
+    /// "Decline and block", which refuses that device without a prompt from now on.
+    /// </summary>
+    private static async Task<bool> AskToAcceptAsync(IncomingOffer offer, CancellationToken cancellationToken)
     {
         var total = offer.Files.Sum(file => file.SizeBytes);
         var names = string.Join(", ", offer.Files.Take(3).Select(file => file.DisplayName));
         if (offer.Files.Count > 3) names += $" and {offer.Files.Count - 3} more";
-        var title = offer.Files.Count == 1 ? $"{offer.SenderName} wants to send a file" : $"{offer.SenderName} wants to send {offer.Files.Count} files";
-        return PromptWindow.AskAsync(title, $"{names}\n{FastShare.Windows.MainWindow.FormatBytes(total)}, saved to {SaveFolder.Describe(offer.Files.Select(file => (file.DisplayName, file.Folder)), (Current as App)?.Host?.Settings.MediaToLibraries == true, BackgroundHost.Downloads)}.", null, "Accept", "Decline", cancellationToken);
+        // A sent folder counts as one item, as on the phone.
+        var items = offer.Files.Count(file => file.Folder is null) +
+                    offer.Files.Where(file => file.Folder is not null).Select(file => file.Folder!.Split('/')[0]).Distinct().Count();
+        var saveTo = SaveFolder.Describe(offer.Files.Select(file => (file.DisplayName, file.Folder)), (Current as App)?.Host?.Settings.MediaToLibraries == true, BackgroundHost.Downloads);
+        // Decoded here, off the UI thread, with the size checked first.
+        var pictures = Ui.OfferPictures.DecodeAll(offer.Previews);
+        var tiles = offer.Files.Take(4).Select(file => new OfferTile(file.DisplayName,
+            pictures.GetValueOrDefault(file.DisplayName), file.MimeType.StartsWith("video/", StringComparison.OrdinalIgnoreCase),
+            Ui.RiskyFiles.IsRisky(file.DisplayName) ? Ui.RiskyFiles.Label(file.DisplayName) : null)).ToArray();
+        var prompt = new OfferPrompt($"{offer.SenderName} wants to share",
+            $"Not paired · {(items == 1 ? "1 item" : $"{items} items")} · {FastShare.Windows.MainWindow.FormatBytes(total)}\nSaved to {saveTo}.",
+            tiles, names, Ui.RiskyFiles.Note(offer.Files.Select(file => file.DisplayName)),
+            offer.PeerFingerprint is null ? null : $"Decline and block {offer.SenderName}");
+        var answer = await PromptWindow.AskOfferAsync(prompt, cancellationToken).ConfigureAwait(false);
+        if (answer == OfferAnswer.Block && offer.PeerFingerprint is { } fingerprint && (Current as App)?.Host is { } host && !host.Trust.IsTrusted(fingerprint))
+        {
+            host.Blocked.Block(fingerprint, offer.SenderName);
+            AppLog.Info("Blocked a device that isn't paired");
+        }
+        return answer == OfferAnswer.Accept;
     }
 
     private static Task<bool> ConfirmPairingAsync(PairingRequest request, CancellationToken cancellationToken) => PromptWindow.AskAsync(

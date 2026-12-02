@@ -54,6 +54,10 @@ data class IncomingOffer(
     val senderFingerprint: String? = null,
     /** Sent with a double snap: the receiver may catch it with one (Double Snap). */
     val sentWithSnap: Boolean = false,
+    /** Small pictures of up to three offered photos or videos, already checked (OfferPreviews.accept). */
+    val previews: List<com.fastshare.android.protocol.OfferPreview> = emptyList(),
+    /** From a paired device (only asked when it was sent with a snap); otherwise a device that isn't paired. */
+    val paired: Boolean = false,
 )
 
 data class TransferProgress(

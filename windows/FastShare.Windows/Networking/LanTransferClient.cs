@@ -41,6 +41,7 @@ public sealed class LanTransferClient
     {
         var pinnedFingerprint = NormalizeFingerprint(expectedFingerprint);
         var manifest = Manifest(filePaths, fileIds, folders);
+        var previews = OfferPreviewMaker.Start(filePaths, pinnedFingerprint);
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         wait.CancelAfter(TimeSpan.FromSeconds(135));
         try
@@ -50,7 +51,9 @@ public sealed class LanTransferClient
             await using var tls = new SslStream(client.GetStream(), leaveInnerStreamOpen: false,
                 (_, certificate, _, _) => IsPinnedCertificate(certificate, pinnedFingerprint));
             await tls.AuthenticateAsClientAsync(Pairing.ClientOptions(_identity), wait.Token).ConfigureAwait(false);
-            await WriteMessageAsync(tls, new LinkAskMessage("linkAsk", sessionId, senderName, manifest), wait.Token)
+            var pictures = OfferPreviewMaker.Field(await previews.ReadyAsync().ConfigureAwait(false),
+                field => new LinkAskMessage("linkAsk", sessionId, senderName, manifest, field));
+            await WriteMessageAsync(tls, new LinkAskMessage("linkAsk", sessionId, senderName, manifest, pictures), wait.Token)
                 .ConfigureAwait(false);
             var reply = await ReadMessageAsync<LinkAnswerMessage>(tls, wait.Token).ConfigureAwait(false);
             return reply.Type != "linkAnswer" ? LinkAnswer.Unavailable : reply.Answer switch
@@ -97,6 +100,7 @@ public sealed class LanTransferClient
             throw new ArgumentException("Each selected file needs a stable file ID", nameof(fileIds));
         var pinnedFingerprint = NormalizeFingerprint(expectedFingerprint);
         var manifest = Manifest(filePaths, fileIds, folders);
+        var previews = OfferPreviewMaker.Start(filePaths, pinnedFingerprint);
 
         using var busy = Background.PowerProfile.Busy();
         using var client = new TcpClient(AddressFamily.InterNetwork) { NoDelay = true, ReceiveBufferSize = 4 * 1024 * 1024, SendBufferSize = 4 * 1024 * 1024 };
@@ -116,7 +120,8 @@ public sealed class LanTransferClient
         if (helloAck.Type != "helloAck" || helloAck.ProtocolVersion != ProtocolVersion.Current || helloAck.SessionId != sessionId)
             throw new InvalidDataException("Receiver did not accept this session");
 
-        var offer = new OfferMessage("offer", sessionId, manifest);
+        var offer = new OfferMessage("offer", sessionId, manifest, OfferPreviewMaker.Field(
+            await previews.ReadyAsync().ConfigureAwait(false), field => new OfferMessage("offer", sessionId, manifest, field)));
         await WriteMessageAsync(tls, offer, cancellationToken).ConfigureAwait(false);
         var decision = await ReadMessageAsync<DecisionMessage>(tls, cancellationToken).ConfigureAwait(false);
         if (decision.Type != "decision" || decision.SessionId != sessionId)
