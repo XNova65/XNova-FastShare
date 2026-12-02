@@ -482,7 +482,6 @@ class LanTransferServer(
                 "Invalid file offer"
             }
             val files = parseOffer(offerMessage)
-            val previews = if (refusedUpFront) emptyList() else acceptPreviews(offerMessage, files)
             val sentWithSnap = (offerMessage["snap"] as? kotlinx.serialization.json.JsonPrimitive)?.content == "true"
             // Never lets in a sender that would otherwise be refused: catching is just another way to accept.
             val catching = sentWithSnap && callbacks.catchesSnaps() && (trusted || !callbacks.onlyMyDevices())
@@ -502,7 +501,7 @@ class LanTransferServer(
                 catching -> {
                     callbacks.onStatus("Your turn. Snap twice to catch.")
                     callbacks.requestApproval(IncomingOffer(senderName, files, peerFingerprint, sentWithSnap = true,
-                        previews = previews, paired = trusted))
+                        previews = acceptPreviews(offerMessage, files), paired = trusted))
                 }
                 trusted -> true
                 callbacks.onlyMyDevices() -> false
@@ -517,7 +516,8 @@ class LanTransferServer(
                         callbacks.onStatus("Reviewing ${files.size} file(s) from $senderName")
                         var answer = false
                         try {
-                            answer = callbacks.requestApproval(IncomingOffer(senderName, files, peerFingerprint, previews = previews))
+                            // Previews are only checked for a prompt that is really shown.
+                            answer = callbacks.requestApproval(IncomingOffer(senderName, files, peerFingerprint, previews = acceptPreviews(offerMessage, files)))
                         } finally {
                             sharedOfferGate.close(sender, answer)
                         }
