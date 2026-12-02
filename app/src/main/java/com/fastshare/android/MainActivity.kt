@@ -384,6 +384,7 @@ private fun FastShareApp(controller: TransferController) {
                 },
                 onSnapCatch = if (snap.catchOn) ({ catching = true }) else null,
                 onBlock = controller::declineAndBlock,
+                senderIsPhone = offer?.senderFingerprint?.let { fp -> state.nearbyReceivers.firstOrNull { it.certificateFingerprint.equals(fp, ignoreCase = true) } }?.isPhone == true,
             )
             // Double Snap: catching a snap-sent file. Accepts only this offer, the one on screen.
             if (catching && offer != null) {

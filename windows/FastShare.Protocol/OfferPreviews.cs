@@ -29,9 +29,9 @@ public static class OfferPreviews
     {
         if (field is not { ValueKind: JsonValueKind.Array } list) return [];
         var entries = new List<(string?, string?)>();
-        foreach (var item in list.EnumerateArray())
+        // The first three items of the list, as on the phone: junk in front is not skipped past.
+        foreach (var item in list.EnumerateArray().Take(MaxCount))
         {
-            if (entries.Count == MaxCount) break;
             if (item.ValueKind != JsonValueKind.Object) continue;
             entries.Add((StringOf(item, "name"), StringOf(item, "jpeg")));
         }

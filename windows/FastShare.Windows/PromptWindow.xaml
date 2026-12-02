@@ -14,9 +14,8 @@
             <TextBlock x:Name="BodyText" Foreground="{StaticResource Muted}" FontSize="13" LineHeight="19" TextWrapping="Wrap" Margin="0,8,0,0" />
             <!-- Offers only (Penpot 26 · 1): up to four tiles with the sender's previews, and a warning for apps and programs. -->
             <StackPanel x:Name="TilesPanel" Orientation="Horizontal" Margin="0,14,0,0" Visibility="Collapsed" />
-            <TextBlock x:Name="NamesText" Foreground="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,8,0,0" Visibility="Collapsed" />
-            <Border x:Name="WarningFrame" Background="#1FF5A524" CornerRadius="12" Padding="12,9" Margin="0,12,0,0" Visibility="Collapsed">
-                <TextBlock x:Name="WarningText" Foreground="#F5A524" FontSize="13" FontWeight="SemiBold" LineHeight="18" TextWrapping="Wrap" />
+            <Border x:Name="WarningFrame" Background="#33F5A524" BorderBrush="#73F5A524" BorderThickness="1" CornerRadius="12" Padding="12,9" Margin="0,12,0,0" Visibility="Collapsed">
+                <TextBlock x:Name="WarningText" Foreground="#FFF1DC" FontSize="13" LineHeight="18" TextWrapping="Wrap" />
             </Border>
             <TextBlock x:Name="CodeText" FontSize="34" FontWeight="Bold" Margin="0,16,0,0" Visibility="Collapsed" HorizontalAlignment="Center" />
             <Border x:Name="PinFrame" Visibility="Collapsed" Margin="0,16,0,0" CornerRadius="12" Background="{StaticResource GlassStrong}"

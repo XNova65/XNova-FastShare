@@ -12,9 +12,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,7 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -249,12 +250,13 @@ fun HistoryTab(state: UiState) {
 }
 
 /**
- * 06 · Incoming (Penpot 26 · 1): the offered files fan out as tiles, with the sender's previews of photos and videos and an
- * amber mark on apps and programs, then the list, then Decline / Accept, and "Decline and block" for a device that isn't paired.
+ * 06 · Incoming (Penpot 26 · 1): who is sending, then up to four tiles with the sender's previews of photos and videos and an
+ * amber mark on apps and programs, a warning when one is included, Decline / Accept, and "Decline and block" for a device that
+ * isn't paired.
  */
 @Composable
 fun IncomingSheet(offer: IncomingOffer?, canTrust: Boolean, onAccept: () -> Unit, onReject: () -> Unit, onAlways: () -> Unit,
-                  onSnapCatch: (() -> Unit)? = null, onBlock: (() -> Unit)? = null) {
+                  onSnapCatch: (() -> Unit)? = null, onBlock: (() -> Unit)? = null, senderIsPhone: Boolean = false) {
     val haptics = LocalHapticFeedback.current
     var shown by remember { mutableStateOf<IncomingOffer?>(null) }
     if (offer != null) shown = offer
@@ -286,20 +288,16 @@ fun IncomingSheet(offer: IncomingOffer?, canTrust: Boolean, onAccept: () -> Unit
                     OfferPictures.decodeAll(current.previews).mapValues { (_, bitmap) -> bitmap.asImageBitmap() }
                 }
             }
-            fun pictureOf(r: Row) = if (r.folder) null else pictures[r.name]?.let { com.fastshare.android.receive.FilePreview.Picture(it) }
             val riskyNote = com.fastshare.android.model.RiskyFiles.note(current.files.map { it.name })
             Column(
-                Modifier.fillMaxWidth().padding(12.dp).glass(RoundedCornerShape(34.dp), strength = 1.6f).padding(horizontal = 24.dp),
+                Modifier.fillMaxWidth().padding(12.dp).glass(RoundedCornerShape(34.dp), strength = 1.6f).padding(horizontal = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.height(12.dp))
                 Box(Modifier.size(40.dp, 5.dp).clip(CircleShape).background(Color(0x40FFFFFF)))
-                Spacer(Modifier.height(20.dp))
-                Fan(rows.take(4).map { r ->
-                    FanTile(r.name, r.mime, r.folder, pictureOf(r),
-                        if (!r.folder && com.fastshare.android.model.RiskyFiles.isRisky(r.name)) com.fastshare.android.model.RiskyFiles.label(r.name) else null)
-                })
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(18.dp))
+                SenderBadge(senderIsPhone)
+                Spacer(Modifier.height(14.dp))
                 Text("${current.senderName} wants to share", fontWeight = FontWeight.SemiBold, fontSize = 22.sp, textAlign = TextAlign.Center)
                 // Double Snap: sent with a snap, and this phone catches snaps.
                 if (current.sentWithSnap && onSnapCatch != null) {
@@ -310,27 +308,20 @@ fun IncomingSheet(offer: IncomingOffer?, canTrust: Boolean, onAccept: () -> Unit
                 val count = if (rows.size == 1) "1 item" else "${rows.size} items"
                 val total = groupBytes(current.files.sumOf { it.size })
                 Text(if (current.paired) "$count · $total · to ${com.fastshare.android.model.SaveFolder.describe(current.files)}" else "Not paired · $count · $total",
-                    color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(16.dp))
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    rows.take(2).forEach { r ->
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            PreviewTile(pictureOf(r), r.name, r.mime, 44.dp, 12.dp, folder = r.folder)
-                            Column {
-                                Text(r.name, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(r.detail, color = Muted, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                    if (rows.size > 2) Text("and ${rows.size - 2} more", color = Muted, fontSize = 12.sp)
-                }
+                    color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(18.dp))
+                PreviewRow(rows.take(4).map { r ->
+                    PreviewRowTile(r.name, r.mime, r.folder, if (r.folder) null else pictures[r.name],
+                        if (!r.folder && com.fastshare.android.model.RiskyFiles.isRisky(r.name)) com.fastshare.android.model.RiskyFiles.label(r.name) else null)
+                })
                 if (riskyNote != null) {
                     Spacer(Modifier.height(14.dp))
-                    Text("⚠ $riskyNote", color = ChipAmber, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium,
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ChipAmber.copy(alpha = 0.12f))
+                    Text(riskyNote, color = Color(0xFFFFF1DC), fontSize = 13.sp, lineHeight = 18.sp,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x33F5A524))
+                            .border(1.dp, ChipAmber.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                             .padding(horizontal = 14.dp, vertical = 10.dp))
                 }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(18.dp))
                 if (current.sentWithSnap && onSnapCatch != null) {
                     // The camera only starts when this is tapped, never on its own.
                     Button(onClick = onSnapCatch, modifier = Modifier.fillMaxWidth().height(54.dp), shape = FsShape.Round,
@@ -354,45 +345,79 @@ fun IncomingSheet(offer: IncomingOffer?, canTrust: Boolean, onAccept: () -> Unit
                     }
                 }
                 // Only for a device that isn't paired: a paired one is removed from My devices instead.
-                if (onBlock != null && !current.paired && current.senderFingerprint != null) {
-                    TextButton(onClick = onBlock, modifier = Modifier.padding(top = if (canTrust) 0.dp else 4.dp)) {
+                val blockable = onBlock != null && !current.paired && current.senderFingerprint != null
+                if (blockable) {
+                    TextButton(onClick = { onBlock?.invoke() }, modifier = Modifier.padding(top = if (canTrust) 0.dp else 4.dp)) {
                         Text("Decline and block ${current.senderName}", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (canTrust || (onBlock != null && !current.paired && current.senderFingerprint != null)) Spacer(Modifier.height(6.dp))
-                else Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(if (canTrust || blockable) 6.dp else 20.dp))
             }
         }
     }
 }
 
-/** One tile of the incoming fan: the sender's preview when there is one, and "⚠ App" / "⚠ Program" on files that run. */
-private class FanTile(val name: String, val mime: String, val folder: Boolean,
-                      val picture: com.fastshare.android.receive.FilePreview?, val warning: String?)
-
-/** The offered files as a hand of tiles that spreads open as the sheet arrives. */
+/** Who is sending: a phone or a PC, in the app's purple. */
 @Composable
-private fun Fan(tiles: List<FanTile>) {
-    val spread = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        delay(120)
-        spread.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessLow))
+private fun SenderBadge(phone: Boolean) {
+    Box(
+        Modifier.size(60.dp).clip(CircleShape)
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFB9A4FF), Color(0xFF7C5CFF)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.size(24.dp)) {
+            val u = size.width / 24f
+            val line = androidx.compose.ui.graphics.drawscope.Stroke(1.8f * u, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            val ink = Color(0xFF14101F)
+            if (phone) {
+                drawRoundRect(ink, androidx.compose.ui.geometry.Offset(7 * u, 3 * u), androidx.compose.ui.geometry.Size(10 * u, 18 * u),
+                    androidx.compose.ui.geometry.CornerRadius(2.5f * u), style = line)
+                drawLine(ink, androidx.compose.ui.geometry.Offset(11 * u, 18 * u), androidx.compose.ui.geometry.Offset(13 * u, 18 * u), 1.8f * u, androidx.compose.ui.graphics.StrokeCap.Round)
+            } else {
+                drawRoundRect(ink, androidx.compose.ui.geometry.Offset(4 * u, 5 * u), androidx.compose.ui.geometry.Size(16 * u, 11 * u),
+                    androidx.compose.ui.geometry.CornerRadius(2 * u), style = line)
+                drawLine(ink, androidx.compose.ui.geometry.Offset(2 * u, 19 * u), androidx.compose.ui.geometry.Offset(22 * u, 19 * u), 1.8f * u, androidx.compose.ui.graphics.StrokeCap.Round)
+            }
+        }
     }
-    val step = 47f
-    val width = 58f + step * (tiles.size - 1).coerceAtLeast(0)
-    Box(Modifier.size(width.dp, 66.dp)) {
-        tiles.forEachIndexed { i, tile ->
-            val mid = (tiles.size - 1) / 2f
+}
+
+/** One tile of the incoming row: the sender's preview when there is one, and "⚠ App" / "⚠ Program" on files that run. */
+private class PreviewRowTile(val name: String, val mime: String, val folder: Boolean, val picture: ImageBitmap?, val warning: String?)
+
+/** Penpot 26 · 1: up to four tall tiles side by side, rising in one after another as the sheet arrives. */
+@Composable
+private fun PreviewRow(tiles: List<PreviewRowTile>) {
+    val arrive = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(100)
+        arrive.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow))
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Always four slots, so one or two files keep the same tile size instead of stretching.
+        repeat(4) { i ->
+            val tile = tiles.getOrNull(i)
+            val shown = ((arrive.value * 4f) - i * 0.6f).coerceIn(0f, 1f)
             Box(
-                Modifier.offset(x = (mid * step + (i - mid) * step * spread.value).dp, y = (kotlin.math.abs(i - mid) * 3f * spread.value).dp)
-                    .rotate((i - mid) * 5f * spread.value).alpha(0.4f + 0.6f * spread.value)
-                    .clip(RoundedCornerShape(16.dp)).background(Color(0xFF1C1F29)),
+                Modifier.weight(1f).aspectRatio(0.78f).offset(y = (10f * (1f - shown)).dp).alpha(if (tile == null) 0f else shown)
+                    .clip(RoundedCornerShape(14.dp)).background(Color(0xFF1C1F29))
+                    .border(1.dp, Color(0x29FFFFFF), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center,
             ) {
-                PreviewTile(tile.picture, tile.name, tile.mime, 58.dp, 16.dp, folder = tile.folder)
+                if (tile == null) return@Box
+                val picture = tile.picture
+                if (picture != null) {
+                    androidx.compose.foundation.Image(picture, tile.name, Modifier.fillMaxSize(),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                    if (com.fastshare.android.receive.FileKind.of(tile.name, tile.mime) == com.fastshare.android.receive.FileKind.VIDEO)
+                        PlayMark(Modifier.align(Alignment.Center), 26.dp)
+                } else {
+                    FileIcon(tile.name, tile.folder, Modifier.size(44.dp).offset(y = if (tile.warning != null) (-6).dp else 0.dp))
+                }
                 tile.warning?.let { warning ->
-                    Text("⚠ $warning", color = Color(0xFF1A1405), fontSize = 9.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                        maxLines = 1, modifier = Modifier.align(Alignment.BottomCenter).size(58.dp, 15.dp).background(ChipAmber))
+                    Text("⚠ $warning", color = Color(0xFF1A1405), fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                        maxLines = 1, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(ChipAmber).padding(vertical = 2.dp))
                 }
             }
         }

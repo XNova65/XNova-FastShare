@@ -88,5 +88,11 @@ public sealed class OfferPreviewFlowTests : IDisposable
         Assert.InRange(preview.Jpeg.Length, 4, OfferPreviews.MaxBytes);
         var size = OfferPreviews.JpegSize(preview.Jpeg)!.Value;
         Assert.InRange(Math.Max(size.Width, size.Height), 1, OfferPreviews.MaxSide);
+
+        // The prompt decodes it off the UI thread, as here, and must get a picture it can show on another thread.
+        var picture = Ui.OfferPictures.Decode(preview);
+        Assert.NotNull(picture);
+        Assert.True(picture.IsFrozen);
+        Assert.InRange(Math.Max(picture.PixelWidth, picture.PixelHeight), 1, OfferPreviews.MaxSide);
     }
 }

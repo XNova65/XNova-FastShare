@@ -8,7 +8,7 @@ public enum OfferAnswer { Decline, Accept, Block }
 public sealed record OfferTile(string Name, System.Windows.Media.ImageSource? Picture, bool Video, string? Warning);
 
 /// <summary>What the offer prompt shows. <paramref name="BlockLabel"/> is null for a paired device, which can't be blocked.</summary>
-public sealed record OfferPrompt(string Title, string Body, IReadOnlyList<OfferTile> Tiles, string? Names, string? Warning, string? BlockLabel);
+public sealed record OfferPrompt(string Title, string Body, IReadOnlyList<OfferTile> Tiles, string? Warning, string? BlockLabel);
 
 /// <summary>A small prompt in the screen corner that works even when the main window is closed.</summary>
 public partial class PromptWindow : Window
@@ -111,18 +111,17 @@ public partial class PromptWindow : Window
     private void ShowOffer(OfferPrompt offer)
     {
         foreach (var tile in offer.Tiles.Take(4)) TilesPanel.Children.Add(Tile(tile));
+        // Four tiles and three gaps fill the card exactly.
+        if (TilesPanel.Children.Count > 0 && TilesPanel.Children[^1] is FrameworkElement last) last.Margin = new Thickness(0);
         TilesPanel.Visibility = TilesPanel.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (!string.IsNullOrEmpty(offer.Names))
-        {
-            NamesText.Text = offer.Names;
-            NamesText.ToolTip = offer.Names;
-            NamesText.Visibility = Visibility.Visible;
-        }
         if (offer.Warning is { } warning)
         {
-            WarningText.Text = "⚠ " + warning;
+            WarningText.Text = warning;
             WarningFrame.Visibility = Visibility.Visible;
         }
+        // Penpot 26 · 1: Accept first on this prompt.
+        System.Windows.Controls.Grid.SetColumn(YesButton, 0);
+        System.Windows.Controls.Grid.SetColumn(NoButton, 2);
         if (offer.BlockLabel is { } label)
         {
             BlockLink.Inlines.Add(label);
@@ -140,10 +139,10 @@ public partial class PromptWindow : Window
         return brush;
     }
 
-    /// <summary>One 64 px tile: the preview, or the file's type icon; a play mark on a video; "⚠ App" / "⚠ Program" on files that run.</summary>
+    /// <summary>One 76 px tile (four fill the card): the preview, or the file's type icon; a play mark on a video; "⚠ App" / "⚠ Program" on files that run.</summary>
     private static UIElement Tile(OfferTile tile)
     {
-        const double size = 64;
+        const double size = 76;
         var grid = new System.Windows.Controls.Grid { Width = size, Height = size };
         var image = new System.Windows.Controls.Image
         {
@@ -181,10 +180,10 @@ public partial class PromptWindow : Window
         }
         return new System.Windows.Controls.Border
         {
-            Width = size, Height = size, CornerRadius = new CornerRadius(14), Background = TileBack, Margin = new Thickness(0, 0, 8, 0),
+            Width = size, Height = size, CornerRadius = new CornerRadius(12), Background = TileBack, Margin = new Thickness(0, 0, 8, 0),
             ClipToBounds = true, Child = grid, ToolTip = tile.Name,
             // Rounded corners for the picture too.
-            Clip = new System.Windows.Media.RectangleGeometry(new Rect(0, 0, size, size), 14, 14),
+            Clip = new System.Windows.Media.RectangleGeometry(new Rect(0, 0, size, size), 12, 12),
         };
     }
 
