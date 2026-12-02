@@ -424,6 +424,25 @@
                     </CheckBox>
                 </Border>
 
+                <!-- Clipboard both ways: a shortcut sends what you copied; text from a phone lands on this PC's clipboard. -->
+                <Border Style="{StaticResource GlassPanel}" Padding="24,8" Margin="0,14,0,0">
+                    <StackPanel>
+                        <TextBlock Text="Clipboard" FontSize="15" FontWeight="SemiBold" Margin="0,12,0,0" />
+                        <StackPanel Margin="0,10,0,12">
+                            <TextBlock Text="Send what you copied to your phone" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock x:Name="ClipboardKeysText" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Mint}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                            <TextBlock x:Name="ClipboardTargetText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Border Height="1" Background="#1AFFFFFF" />
+                        <CheckBox x:Name="CopyReceivedTextCheck" Style="{StaticResource GlassSwitch}" Margin="0,12" Click="CopyReceivedText_Click">
+                            <StackPanel>
+                                <TextBlock Text="Copy what my phone sends" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="Text and links from your phone go on this PC's clipboard, ready to paste. Off: they're only saved as a file." Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,0" />
+                            </StackPanel>
+                        </CheckBox>
+                    </StackPanel>
+                </Border>
+
                 <Border Style="{StaticResource GlassPanel}" Padding="24,16" Margin="0,14,0,0">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">

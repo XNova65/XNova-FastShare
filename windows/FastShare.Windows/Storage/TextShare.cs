@@ -38,6 +38,20 @@ public static class TextShare
         }
     }
 
+    /// <summary>
+    /// What the notice for received text says: "Link from ..." when the whole text is one web address (which may then be
+    /// opened), otherwise "Text from ...". Only http and https open: the text comes from another device.
+    /// </summary>
+    public static (string Title, string Body, Uri? Link) Notice(string text, string sender)
+    {
+        var trimmed = text.Trim();
+        var link = !trimmed.Any(char.IsWhiteSpace) && Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) ? uri : null;
+        return link is null
+            ? ($"Text from {sender}", "Copied — paste it anywhere", null)
+            : ($"Link from {sender}", "Copied — paste it anywhere. Click to open link.", link);
+    }
+
     /// <summary>Writes [text] to a new shared-text file in [directory] and returns its path.</summary>
     public static string CreateFile(string text, string directory)
     {

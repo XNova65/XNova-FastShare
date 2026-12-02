@@ -79,6 +79,7 @@ public partial class MainWindow
         DevicesPage.Visibility = DevicesNav.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = SettingsNav.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (HistoryNav.IsChecked == true) ShowHistory();
+        if (SettingsNav.IsChecked == true) ShowClipboardSettings();
         UpdatePreview();
     }
 

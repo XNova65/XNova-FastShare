@@ -79,6 +79,7 @@ public partial class MainWindow : Window
             StartAtLoginCheck.IsChecked = host.Settings.StartAtLogin;
             ExplorerMenuCheck.IsChecked = host.Settings.ShowInExplorerMenu;
             MediaToLibrariesCheck.IsChecked = host.Settings.MediaToLibraries;
+            ShowClipboardSettings();
             BluetoothCheck.IsChecked = host.Settings.UseBluetooth;
             (host.Settings.LinkMode switch { "direct" => SpeedDirect, "wifi" => SpeedWifi, _ => SpeedAuto }).IsChecked = true;
             ShowSpeedDetail(host.Settings.LinkMode);
@@ -821,6 +822,26 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Photos and videos to Pictures and Videos, or to the chosen folder. Read for each file, so it applies at once.</summary>
+    /// <summary>Settings → Clipboard: the shortcut (or that it can't be used), where copied text goes, and the copy switch.</summary>
+    private void ShowClipboardSettings()
+    {
+        if (_host is not { } host) return;
+        var hotkey = (Application.Current as App)?.ClipboardHotkey;
+        var keys = hotkey?.Keys ?? Hotkey.Describe(Hotkey.DefaultModifiers, Hotkey.DefaultKey);
+        ClipboardKeysText.Text = hotkey?.Available == true ? keys : $"{keys} is unavailable: another app uses it";
+        var target = LastTarget.Pick(host.Trust.All, History.All);
+        ClipboardTargetText.Text = target is null ? "Send to: pair a phone first" : $"Send to: {target.Name}";
+        CopyReceivedTextCheck.IsChecked = host.Settings.CopyReceivedText;
+    }
+
+    private void CopyReceivedText_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host) return;
+        host.Settings.CopyReceivedText = CopyReceivedTextCheck.IsChecked == true;
+        try { host.Settings.Save(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AppLog.Warn("Couldn't save settings", error); }
+    }
+
     private void MediaToLibraries_Click(object sender, RoutedEventArgs e)
     {
         if (_host is not { } host) return;

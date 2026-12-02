@@ -957,6 +957,34 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         }, "FastShare-Select").start()
     }
 
+    /**
+     * Send clipboard: sends copied text to the paired device you last sent to, the same way shared text goes (a small
+     * text file the other side copies to its clipboard). Returns the short message to show.
+     */
+    fun sendClipboard(text: String?): String {
+        val context = appContext ?: return "FastShare is still starting. Try again."
+        val state = _state.value
+        val plan = com.fastshare.android.model.ClipboardSend.plan(text, trust?.all.orEmpty(), state.history)
+        if (plan !is com.fastshare.android.model.ClipboardPlan.Send) return com.fastshare.android.model.ClipboardSend.message(plan)
+        // Choosing files while a transfer runs is refused without a word, so say it here instead of claiming it was sent.
+        if (state.busy) return "Wait for the current transfer to finish"
+        val device = plan.device
+        val receiver = state.nearbyReceivers.firstOrNull { it.certificateFingerprint == device.fingerprint }
+            ?: device.address?.let { NearbyReceiver(device.deviceId, device.name, it, device.port, device.deviceId, device.fingerprint, platform = device.platform) }
+            ?: return "${device.name} isn't reachable right now"
+        val file = com.fastshare.android.model.TextShare.createFile(context, plan.text)
+            ?: return com.fastshare.android.model.ClipboardSend.message(com.fastshare.android.model.ClipboardPlan.NothingCopied)
+        AppLog.i("Phase: send clipboard to ${device.name} (${plan.text.length} characters)")
+        // Listed, so the finished send is recorded in History under this device's name even when no search has run.
+        _state.update { s ->
+            if (s.nearbyReceivers.any { it.certificateFingerprint == device.fingerprint }) s
+            else s.copy(nearbyReceivers = (s.nearbyReceivers + receiver).sortedBy { it.displayName.lowercase() })
+        }
+        pendingReceiver = receiver
+        selectUris(listOf(Uri.fromFile(file)))
+        return com.fastshare.android.model.ClipboardSend.message(plan)
+    }
+
     /** Sends a whole folder. Each file keeps its place inside the folder on the receiver. */
     fun selectFolder(tree: Uri) {
         val context = appContext ?: return

@@ -223,6 +223,7 @@ class TransferService : Service() {
                 .setContentTitle("Ready to receive")
                 .setContentText("Your devices can send you files. Tap to open FastShare.")
                 .setContentIntent(open)
+                .addAction(0, "Send clipboard", sendClipboardIntent(this))
                 .setOngoing(true)
                 .setSilent(true)
                 .setShowWhen(false)
@@ -418,6 +419,13 @@ class TransferService : Service() {
         private fun openAppIntent(context: Context) = PendingIntent.getActivity(
             context, 0,
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        /** Opens the invisible clipboard screen directly: Android 12+ blocks a service or receiver from starting one. */
+        private fun sendClipboardIntent(context: Context) = PendingIntent.getActivity(
+            context, 7,
+            Intent(context, ClipboardSendActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 

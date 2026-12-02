@@ -15,6 +15,14 @@ public partial class App : Application
 {
     private Mutex? _instance;
     private bool _balloonIsUpdate;
+    /// <summary>Set while the notice for a received link is showing: clicking it opens the link.</summary>
+    private Uri? _balloonLink;
+    /// <summary>Set while a notice that has nothing to open is showing (Send clipboard's result).</summary>
+    private bool _balloonIsPlain;
+    private Hotkey? _hotkey;
+
+    /// <summary>Send clipboard's shortcut, for Settings to show. Null until FastShare has started.</summary>
+    public Hotkey? ClipboardHotkey => _hotkey;
     private EventWaitHandle? _showSignal;
     private RegisteredWaitHandle? _showWait;
     private Forms.NotifyIcon? _tray;
@@ -109,11 +117,18 @@ public partial class App : Application
                 History.Add(new HistoryEntry(DateTime.Now, true, summary.SenderName, paths, summary.TotalBytes,
                     receiveStarted is { } started ? (DateTime.Now - started).TotalSeconds : null));
             Dispatcher.InvokeAsync(() => ReceiveCard.Finish(summary));
-            // Text or a link sent from a phone lands on the clipboard, ready to paste.
-            if (paths.Count == 1 && FastShare.Windows.Storage.TextShare.Read(paths[0]) is { } text)
-                Dispatcher.InvokeAsync(() => CopyToClipboard(text, summary.SenderName));
+            // Text or a link sent from a phone lands on the clipboard, ready to paste (unless turned off in Settings).
+            if (paths.Count == 1 && host.Settings.CopyReceivedText && FastShare.Windows.Storage.TextShare.Read(paths[0]) is { } text)
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (!CopyToClipboard(text, summary.SenderName)) return;
+                    var notice = FastShare.Windows.Storage.TextShare.Notice(text, summary.SenderName);
+                    ShowNotice(notice.Title, notice.Body, notice.Link);
+                });
         };
         CreateTray();
+        // Ctrl+Alt+C anywhere: send what you copied to your phone.
+        _hotkey = new Hotkey(() => _ = SendClipboardAsync());
         try { host.Settings.ApplyStartAtLogin(); }
         catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException) { }
         ShellMenu.Apply(host.Settings.ShowInExplorerMenu);
@@ -132,7 +147,7 @@ public partial class App : Application
     }
 
     /// <summary>Puts received text on the clipboard. The clipboard can be busy for a moment, so it tries a few times.</summary>
-    private static void CopyToClipboard(string text, string sender)
+    private static bool CopyToClipboard(string text, string sender)
     {
         for (var attempt = 1; attempt <= 5; attempt++)
         {
@@ -140,11 +155,41 @@ public partial class App : Application
             {
                 System.Windows.Clipboard.SetText(text);
                 AppLog.Info($"Copied text from {sender} to the clipboard ({text.Length} characters)");
-                return;
+                return true;
             }
             catch (System.Runtime.InteropServices.COMException) when (attempt < 5) { System.Threading.Thread.Sleep(100); }
             catch (System.Runtime.InteropServices.COMException error) { AppLog.Warn("Couldn't copy received text to the clipboard", error); }
         }
+        return false;
+    }
+
+    /// <summary>The text on the clipboard, or null. The clipboard can be busy for a moment, so it tries a few times.</summary>
+    private static string? ReadClipboard()
+    {
+        for (var attempt = 1; attempt <= 5; attempt++)
+        {
+            try { return System.Windows.Clipboard.ContainsText() ? System.Windows.Clipboard.GetText() : null; }
+            catch (System.Runtime.InteropServices.COMException) when (attempt < 5) { System.Threading.Thread.Sleep(100); }
+            catch (System.Runtime.InteropServices.COMException error) { AppLog.Warn("Couldn't read the clipboard", error); }
+        }
+        return null;
+    }
+
+    /// <summary>The shortcut was pressed: send the copied text to the paired phone last sent to, then say how it went.</summary>
+    private async Task SendClipboardAsync()
+    {
+        if (Host is not { } host) return;
+        var message = await host.SendClipboardAsync(ReadClipboard());
+        ShowNotice("FastShare", message, null, plain: true);
+    }
+
+    /// <summary>A short tray notice. Clicking it opens <paramref name="link"/>, or, for a plain notice, does nothing.</summary>
+    private void ShowNotice(string title, string body, Uri? link, bool plain = false)
+    {
+        _balloonIsUpdate = false;
+        _balloonLink = link;
+        _balloonIsPlain = plain;
+        _tray?.ShowBalloonTip(4000, title, body, Forms.ToolTipIcon.None);
     }
 
     public void ShowMainWindow()
@@ -229,9 +274,12 @@ public partial class App : Application
         {
             // The update notice restarts into the new version; any other notice opens the received files.
             if (_balloonIsUpdate) { _balloonIsUpdate = false; Updates.Shared.RestartIntoUpdate(); }
+            // Only http and https links get here (TextShare.Notice): never another kind of address from another device.
+            else if (_balloonLink is { } link) { _balloonLink = null; Process.Start(new ProcessStartInfo(link.AbsoluteUri) { UseShellExecute = true }); }
+            else if (_balloonIsPlain) _balloonIsPlain = false;
             else Process.Start(new ProcessStartInfo(Host?.LastSavedFolder ?? BackgroundHost.Downloads) { UseShellExecute = true });
         };
-        _tray.BalloonTipClosed += (_, _) => _balloonIsUpdate = false;
+        _tray.BalloonTipClosed += (_, _) => { _balloonIsUpdate = false; _balloonLink = null; _balloonIsPlain = false; };
     }
 
     /// <summary>The app icon at tray size, falling back to a drawn one.</summary>
@@ -271,6 +319,8 @@ public partial class App : Application
         _window?.Close();
         if (_tray is not null) _tray.Visible = false;
         _showWait?.Unregister(null);
+        _hotkey?.Dispose();
+        _hotkey = null;
         if (Host is not null) await Host.DisposeAsync();
         Shutdown();
     }

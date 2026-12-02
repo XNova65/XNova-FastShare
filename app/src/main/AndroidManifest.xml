@@ -68,6 +68,15 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <!-- Send clipboard from the notification. Android only lets an app read the clipboard while one of its windows
+             has focus, so this invisible screen opens for a moment, reads it, hands it over and closes. -->
+        <activity
+            android:name=".ClipboardSendActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service
             android:name=".TransferService"
             android:exported="false"

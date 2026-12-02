@@ -37,6 +37,8 @@ public sealed class AppSettings
     /// rename, delete (to the Recycle Bin), make folders, edit text and save edited pictures.
     /// </summary>
     public List<string> ReadOnlyFolders { get; set; } = [];
+    /// <summary>Text or a link from a phone goes on the clipboard (true, the default), or is only saved as a file.</summary>
+    public bool CopyReceivedText { get; set; } = true;
 
     public static AppSettings Load(string path)
     {
@@ -192,16 +194,48 @@ public sealed class BackgroundHost : IAsyncDisposable
     public PullShare Pull { get; }
 
     /// <summary>A paired phone asked for files from a shared folder: send them like any other transfer.</summary>
-    private Task SendPulledAsync(TrustedDevice device, IReadOnlyList<string> files, IReadOnlyDictionary<string, string> folders)
-    {
-        var peer = _peers.Values.Select(entry => entry.Peer).FirstOrDefault(item => item.CertificateFingerprint == device.Fingerprint)
+    private Task SendPulledAsync(TrustedDevice device, IReadOnlyList<string> files, IReadOnlyDictionary<string, string> folders) =>
+        TurboCoordinator.SendToPhoneAsync(PeerFor(device), Name, files, files.Select(_ => Guid.NewGuid().ToString("N")).ToArray(),
+            Progress, status => AppLog.Info($"Pull: {status}"), CancellationToken.None, folders, Identity, device,
+            Settings.UseBluetooth, Settings.LinkMode);
+
+    /// <summary>A paired device as seen nearby, or else at the address it was last seen at.</summary>
+    private NearbyPeer PeerFor(TrustedDevice device) =>
+        _peers.Values.Select(entry => entry.Peer).FirstOrDefault(item => item.CertificateFingerprint == device.Fingerprint)
             ?? (device.Address is { } address
                 ? new NearbyPeer(device.DeviceId, device.Name, address, device.Port, device.DeviceId, device.Fingerprint, "android")
                 : null)
             ?? throw new IOException($"{device.Name} isn't reachable right now");
-        return TurboCoordinator.SendToPhoneAsync(peer, Name, files, files.Select(_ => Guid.NewGuid().ToString("N")).ToArray(),
-            Progress, status => AppLog.Info($"Pull: {status}"), CancellationToken.None, folders, Identity, device,
-            Settings.UseBluetooth, Settings.LinkMode);
+
+    private int _sendingClipboard;
+
+    /// <summary>
+    /// Send clipboard (the shortcut): sends copied text to the paired device last sent to, as a small text file the phone
+    /// copies to its clipboard. Recorded in History like any send. Returns the short message to show. Never throws.
+    /// </summary>
+    public async Task<string> SendClipboardAsync(string? text)
+    {
+        var plan = ClipboardSend.Plan(text, Trust.All, History.All);
+        if (plan is not ClipboardPlan.Send send) return plan.Message;
+        // A second press while the first is still on its way would only send the same text twice.
+        if (Interlocked.Exchange(ref _sendingClipboard, 1) == 1) return "Still sending what you copied";
+        try
+        {
+            var path = Storage.TextShare.CreateFile(send.Text, Path.Combine(Path.GetTempPath(), "FastShare"));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            AppLog.Info($"Send clipboard to {send.Device.Name} ({send.Text.Length} characters)");
+            var result = await TurboCoordinator.SendToPhoneAsync(PeerFor(send.Device), Name, [path], [Guid.NewGuid().ToString("N")],
+                null, status => AppLog.Info($"Clipboard: {status}"), CancellationToken.None, null, Identity, send.Device,
+                Settings.UseBluetooth, Settings.LinkMode).ConfigureAwait(false);
+            History.Add(new HistoryEntry(DateTime.Now, false, send.Device.Name, [path], result.TotalBytes, clock.Elapsed.TotalSeconds));
+            return plan.Message;
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("Send clipboard failed", error);
+            return $"Couldn't send to {send.Device.Name}. Check that it's nearby, then try again.";
+        }
+        finally { Interlocked.Exchange(ref _sendingClipboard, 0); }
     }
     public bool IsReachable => _session is not null;
 

@@ -455,6 +455,19 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
                 Text("Send a whole folder instead", color = MaterialTheme.colorScheme.primary)
             }
         }
+        AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy && state.trustedDevices.isNotEmpty()) {
+            // The app has focus here, so it may read the clipboard; the text goes to the paired device last sent to.
+            val context = LocalContext.current
+            androidx.compose.material3.TextButton(
+                onClick = {
+                    val text = runCatching { ClipboardSendActivity.copiedText(context) }.getOrNull()
+                    android.widget.Toast.makeText(context, controller.sendClipboard(text), android.widget.Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Send clipboard", color = MaterialTheme.colorScheme.primary)
+            }
+        }
         if (rememberSlowWifi()) SlowWifiCard()
         DevicesCard(state, controller)
         val active = state.activeDeviceId != null
