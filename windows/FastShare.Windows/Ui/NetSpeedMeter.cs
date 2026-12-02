@@ -78,21 +78,20 @@ public sealed class NetSpeedMeter : Window
         try
         {
             var elapsed = _clock.Elapsed;
-            var now = Counters();
             var seconds = (elapsed - _lastAt).TotalSeconds;
-            double up = 0, down = 0;
-            foreach (var (id, current) in now)
+            // A rate needs a (nearly) full second between readings: the call right after Begin() just shows "0 B/s".
+            if (seconds >= 0.9)
             {
-                if (!_last.TryGetValue(id, out var before)) continue;
-                up += NetSpeed.Rate(before.Sent, current.Sent, seconds);
-                down += NetSpeed.Rate(before.Received, current.Received, seconds);
+                var now = Counters();
+                var (up, down) = NetSpeed.Speeds(_last, now, seconds);
+                _last = now;
+                _lastAt = elapsed;
+                var upText = $"↑ {NetSpeed.Format(up)}";
+                var downText = $"↓ {NetSpeed.Format(down)}";
+                if (_up.Text != upText) _up.Text = upText;
+                if (_down.Text != downText) _down.Text = downText;
             }
-            _last = now;
-            _lastAt = elapsed;
-            var upText = $"↑ {NetSpeed.Format(up)}";
-            var downText = $"↓ {NetSpeed.Format(down)}";
-            if (_up.Text != upText) _up.Text = upText;
-            if (_down.Text != downText) _down.Text = downText;
+            ApplyTheme();
             Reposition();
         }
         catch (Exception error) when (error is NetworkInformationException or System.ComponentModel.Win32Exception or InvalidOperationException)
@@ -104,20 +103,52 @@ public sealed class NetSpeedMeter : Window
     /// <summary>Up and down byte counters of every network interface that is up, except loopback and tunnels.</summary>
     private static Dictionary<string, (long Sent, long Received)> Counters()
     {
-        var counters = new Dictionary<string, (long, long)>();
+        var readings = new List<AdapterReading>();
         foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
         {
-            if (adapter.OperationalStatus != OperationalStatus.Up) continue;
-            if (adapter.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+            if (!NetSpeed.IsCounted(adapter.OperationalStatus, adapter.NetworkInterfaceType)) continue;
             try
             {
                 // The IP statistics use 64-bit counters (the IPv4 ones wrap every 4 GB).
                 var statistics = adapter.GetIPStatistics();
-                counters[adapter.Id] = (statistics.BytesSent, statistics.BytesReceived);
+                readings.Add(new AdapterReading(adapter.Id, adapter.OperationalStatus, adapter.NetworkInterfaceType, statistics.BytesSent, statistics.BytesReceived));
             }
             catch (NetworkInformationException) { }
         }
-        return counters;
+        return NetSpeed.Counted(readings);
+    }
+
+    // ---- Text colour: dark on a light taskbar, white on a dark one, followed live ----
+
+    private static readonly Brush DarkText = Frozen(0x1A, 0x1A, 0x1A);
+    private bool? _lightTaskbar;
+
+    private static Brush Frozen(byte red, byte green, byte blue)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(red, green, blue));
+        brush.Freeze();
+        return brush;
+    }
+
+    /// <summary>Windows' "Choose your default Windows mode" (the taskbar follows it): 1 is light.</summary>
+    private static bool TaskbarIsLight()
+    {
+        try
+        {
+            return Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "SystemUsesLightTheme", 0) is 1;
+        }
+        catch (Exception error) when (error is System.Security.SecurityException or System.IO.IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private void ApplyTheme()
+    {
+        var light = TaskbarIsLight();
+        if (light == _lightTaskbar) return;
+        _lightTaskbar = light;
+        var brush = light ? DarkText : Brushes.White;
+        _up.Foreground = brush;
+        _down.Foreground = brush;
     }
 
     // ---- Position: over the taskbar, just left of the notification area ----

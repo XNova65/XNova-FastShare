@@ -1,4 +1,9 @@
+using System.Net.NetworkInformation;
+
 namespace FastShare.Windows.Background;
+
+/// <summary>One network adapter's byte counters at one moment.</summary>
+public readonly record struct AdapterReading(string Id, OperationalStatus Status, NetworkInterfaceType Type, long Sent, long Received);
 
 /// <summary>Pure helpers for the network speed meter on the taskbar.</summary>
 public static class NetSpeed
@@ -10,6 +15,36 @@ public static class NetSpeed
     {
         if (seconds <= 0 || currentBytes < previousBytes) return 0;
         return (currentBytes - previousBytes) / seconds;
+    }
+
+    /// <summary>The counters of the adapters that count: up, and not loopback or a tunnel. Keyed by adapter id.</summary>
+    public static Dictionary<string, (long Sent, long Received)> Counted(IEnumerable<AdapterReading> readings)
+    {
+        var counted = new Dictionary<string, (long Sent, long Received)>();
+        foreach (var reading in readings)
+            if (IsCounted(reading.Status, reading.Type)) counted[reading.Id] = (reading.Sent, reading.Received);
+        return counted;
+    }
+
+    public static bool IsCounted(OperationalStatus status, NetworkInterfaceType type) =>
+        status == OperationalStatus.Up && type is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel);
+
+    /// <summary>
+    /// Total upload and download in bytes per second. Each adapter is compared with itself, so one that appeared or went
+    /// away between the two readings adds nothing, and one whose counter reset only zeroes its own share.
+    /// </summary>
+    public static (double Up, double Down) Speeds(
+        IReadOnlyDictionary<string, (long Sent, long Received)> previous,
+        IReadOnlyDictionary<string, (long Sent, long Received)> current, double seconds)
+    {
+        double up = 0, down = 0;
+        foreach (var (id, now) in current)
+        {
+            if (!previous.TryGetValue(id, out var before)) continue;
+            up += Rate(before.Sent, now.Sent, seconds);
+            down += Rate(before.Received, now.Received, seconds);
+        }
+        return (up, down);
     }
 
     /// <summary>"0 B/s", "512 B/s", "9.72 KB/s", "19.2 KB/s", "1.25 MB/s": decimal units, three significant digits.</summary>

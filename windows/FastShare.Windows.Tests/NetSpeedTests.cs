@@ -1,3 +1,4 @@
+using System.Net.NetworkInformation;
 using FastShare.Windows.Background;
 using Xunit;
 
@@ -38,6 +39,42 @@ public class NetSpeedTests
 
     [Fact]
     public void ACounterThatWentBackwardsIsZero() => Assert.Equal(0, NetSpeed.Rate(5_000, 100, 1));
+
+    private static AdapterReading Reading(string id, long sent, long received,
+        OperationalStatus status = OperationalStatus.Up, NetworkInterfaceType type = NetworkInterfaceType.Ethernet) =>
+        new(id, status, type, sent, received);
+
+    [Fact]
+    public void OnlyAdaptersThatAreUpAndNotLoopbackOrTunnelAreCounted()
+    {
+        var counted = NetSpeed.Counted([
+            Reading("wifi", 10, 20, type: NetworkInterfaceType.Wireless80211),
+            Reading("cable", 30, 40),
+            Reading("down", 50, 60, OperationalStatus.Down),
+            Reading("lowerlayer", 70, 80, OperationalStatus.LowerLayerDown),
+            Reading("loop", 90, 100, type: NetworkInterfaceType.Loopback),
+            Reading("tunnel", 110, 120, type: NetworkInterfaceType.Tunnel),
+        ]);
+        Assert.Equal(["cable", "wifi"], counted.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal((30L, 40L), counted["cable"]);
+    }
+
+    [Fact]
+    public void SpeedsAddUpEveryAdapterThatWasThereBothTimes()
+    {
+        var before = NetSpeed.Counted([Reading("a", 1_000, 5_000), Reading("b", 0, 0), Reading("gone", 9, 9)]);
+        var after = NetSpeed.Counted([Reading("a", 3_000, 9_000), Reading("b", 500, 1_000), Reading("new", 99_000_000, 99_000_000)]);
+        // "new" appeared and "gone" vanished: neither looks like traffic.
+        Assert.Equal((2_500.0, 5_000.0), NetSpeed.Speeds(before, after, 1));
+    }
+
+    [Fact]
+    public void ACounterThatResetOnOneAdapterOnlyZeroesThatAdapter()
+    {
+        var before = NetSpeed.Counted([Reading("a", 8_000, 8_000), Reading("b", 0, 0)]);
+        var after = NetSpeed.Counted([Reading("a", 100, 100), Reading("b", 400, 600)]);
+        Assert.Equal((400.0, 600.0), NetSpeed.Speeds(before, after, 1));
+    }
 
     [Fact]
     public void NoTimePassedIsZero()
