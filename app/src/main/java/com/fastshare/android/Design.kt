@@ -5,10 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
@@ -25,13 +23,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fastshare.android.network.ReceiveChoice
 
 /**
  * The shared shapes of the app's glass screens, so a new card is built from the same few sizes as the old ones: big cards, rows inside
@@ -92,12 +93,28 @@ fun ChevronGlyph(modifier: Modifier = Modifier, color: Color = Color.White, size
     }
 }
 
+/** The small picture on a status chip: who can send to this phone right now, or what needs doing. */
+enum class ChipIcon { Anyone, MyDevices, Timer, Warning }
+
+/** The amber of "something needs doing". */
+val ChipAmber = Color(0xFFF5A524)
+
+/** Which picture the receive chip wears: the stopwatch while a window is open, else waves for always open, else the lock. */
+fun chipIconFor(windowOpen: Boolean, choice: ReceiveChoice): ChipIcon = when {
+    windowOpen -> ChipIcon.Timer
+    choice == ReceiveChoice.Always -> ChipIcon.Anyone
+    else -> ChipIcon.MyDevices
+}
+
+/** White icons are drawn a little soft (90%); a colour such as the amber is drawn as given. */
+fun chipGlyphColor(tint: Color): Color = if (tint == Color.White) tint.copy(alpha = 0.9f) else tint
+
 /**
- * A status chip from the style guide: a coloured dot and a short label in a soft pill. Green means all is well, amber means something
+ * A status chip from the style guide: a small line icon and a short label in a soft pill. White means all is well, amber means something
  * needs doing. Tapping it (when [onClick] is given) opens the details under the card it sits in.
  */
 @Composable
-fun FsChip(label: String, dot: Color, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+fun FsChip(label: String, icon: ChipIcon, modifier: Modifier = Modifier, tint: Color = Color.White, onClick: (() -> Unit)? = null) {
     val shape = RoundedCornerShape(14.dp)
     val tap = if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = onClick) else Modifier
     Row(
@@ -105,8 +122,57 @@ fun FsChip(label: String, dot: Color, modifier: Modifier = Modifier, onClick: ((
             .padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
+        ChipGlyph(icon, chipGlyphColor(tint))
         Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** One of the four chip icons, drawn as thin round-capped lines like the other glyphs. */
+@Composable
+private fun ChipGlyph(icon: ChipIcon, color: Color, size: Dp = 14.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val line = w * 0.11f
+        val stroke = Stroke(line, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        fun at(x: Float, y: Float) = Offset(w * x, w * y)
+        when (icon) {
+            ChipIcon.Anyone -> {
+                // A dot with two waves going out each side.
+                drawCircle(color, line * 0.9f, at(0.5f, 0.5f))
+                for (r in listOf(0.26f, 0.44f)) {
+                    val box = Size(w * r * 2, w * r * 2)
+                    val topLeft = at(0.5f - r, 0.5f - r)
+                    drawArc(color, -45f, 90f, false, topLeft, box, style = stroke)
+                    drawArc(color, 135f, 90f, false, topLeft, box, style = stroke)
+                }
+            }
+            ChipIcon.MyDevices -> {
+                // A padlock: an open ring on top of an outlined body.
+                drawArc(color, 180f, 180f, false, at(0.3f, 0.1f), Size(w * 0.4f, w * 0.4f), style = stroke)
+                drawLine(color, at(0.3f, 0.3f), at(0.3f, 0.45f), line, StrokeCap.Round)
+                drawLine(color, at(0.7f, 0.3f), at(0.7f, 0.45f), line, StrokeCap.Round)
+                drawRoundRect(color, at(0.17f, 0.44f), Size(w * 0.66f, w * 0.46f), CornerRadius(w * 0.1f), style = stroke)
+            }
+            ChipIcon.Timer -> {
+                // A stopwatch: a ring, a button on top and one hand.
+                drawCircle(color, w * 0.33f, at(0.5f, 0.58f), style = stroke)
+                drawLine(color, at(0.5f, 0.08f), at(0.5f, 0.25f), line, StrokeCap.Round)
+                drawLine(color, at(0.38f, 0.08f), at(0.62f, 0.08f), line, StrokeCap.Round)
+                drawLine(color, at(0.5f, 0.58f), at(0.64f, 0.45f), line, StrokeCap.Round)
+            }
+            ChipIcon.Warning -> {
+                // A rounded triangle with an exclamation mark.
+                val tri = Path().apply {
+                    moveTo(w * 0.5f, w * 0.12f)
+                    lineTo(w * 0.92f, w * 0.84f)
+                    lineTo(w * 0.08f, w * 0.84f)
+                    close()
+                }
+                drawPath(tri, color, style = stroke)
+                drawLine(color, at(0.5f, 0.4f), at(0.5f, 0.6f), line, StrokeCap.Round)
+                drawCircle(color, line * 0.6f, at(0.5f, 0.72f))
+            }
+        }
     }
 }
 

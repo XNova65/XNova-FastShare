@@ -864,15 +864,15 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
                 }
                 Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
                 if (transfer == null && !done && !connecting) {
-                    // Status chips like the style guide: green when all is well, amber when something needs doing.
+                    // Status chips like the style guide: a small icon, white when all is well, amber when something needs doing.
                     val showSetup = setup.needsAttention
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (windowLeft > 0L) FsChip("Open to anyone · ${countdownText(windowLeft)}", successTone()) {
+                        if (windowLeft > 0L) FsChip("Open to anyone · ${countdownText(windowLeft)}", chipIconFor(windowOpen = true, choice = receiveChoice)) {
                             panel = if (panel == ReceivePanel.Open) ReceivePanel.None else ReceivePanel.Open
-                        } else FsChip(if (receiveChoice == ReceiveChoice.Always) "Open to anyone · always" else "Only your devices", successTone()) {
+                        } else FsChip(if (receiveChoice == ReceiveChoice.Always) "Open to anyone · always" else "Only your devices", chipIconFor(windowOpen = false, choice = receiveChoice)) {
                             panel = if (panel == ReceivePanel.Pick) ReceivePanel.None else ReceivePanel.Pick
                         }
-                        if (showSetup) FsChip("${setup.missing} ${if (setup.missing == 1) "setting" else "settings"} left", Color(0xFFFFB547)) {
+                        if (showSetup) FsChip("${setup.missing} ${if (setup.missing == 1) "setting" else "settings"} left", ChipIcon.Warning, tint = ChipAmber) {
                             panel = if (panel == ReceivePanel.Setup) ReceivePanel.None else ReceivePanel.Setup
                         }
                     }
