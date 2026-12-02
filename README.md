@@ -40,9 +40,9 @@ left off if the connection drops. MIT licensed.
 **Tap, accept, done. That's the whole flow.**
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="A real recording: a Windows PC sends a 1 GB file to a Galaxy M35 over the direct link at about 79 MB/s" width="100%">
+  <img src="docs/assets/demo.gif" alt="A real recording: a Windows PC sends a 1.05 GB file to a Galaxy M35 over the direct link at about 74 MB/s" width="100%">
   <br/>
-  <sub>Real recording, not sped up: 1 GB from a Windows 11 PC to a Galaxy M35 over the direct link in 13 s (about 79 MB/s).</sub>
+  <sub>Real recording, not sped up: a 1.05 GB file from a Windows 11 PC to a Galaxy M35 over the direct link in 14 s (about 74 MB/s).</sub>
 </p>
 
 <br/>
@@ -80,7 +80,7 @@ left off if the connection drops. MIT licensed.
 ### Android
 
 <p align="center">
-  <img src="docs/assets/screens-android.png" alt="Android: send screen, receiving at 80 MB/s, received and verified, updates and about" width="100%">
+  <img src="docs/assets/screens-android.png" alt="Android: send screen, receiving at full speed, received and verified, updates and about" width="100%">
 </p>
 
 <sub>Pick files and a nearby device · receiving at full speed · every file verified · updates and about</sub>
