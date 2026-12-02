@@ -583,6 +583,18 @@ public sealed class TurboReceiveHost
         !requestHolds && active && holding && !receiving &&
         !string.Equals(holdingFingerprint, requesterFingerprint, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The same phone asks again for the link this PC already holds for it, and that link is still up: give it back.
+    /// Tearing a live link down to build a new one once cost a whole send (Windows then failed to reconnect 3 times).
+    /// </summary>
+    public static bool ReusesHeldLink(bool requestHolds, bool active, bool holding, bool linkAlive,
+        string? holdingFingerprint, string? requesterFingerprint) =>
+        requestHolds && active && holding && linkAlive && holdingFingerprint is not null &&
+        string.Equals(holdingFingerprint, requesterFingerprint, StringComparison.OrdinalIgnoreCase);
+
+    // The offer handed to the phone for the link held now, to give back when the same phone asks again.
+    private string? _heldOffer;
+
     public TurboReceiveHost(string privateRoot, string destination,
         Func<IncomingOffer, CancellationToken, Task<bool>> approve,
         IProgress<TransferProgress>? progress = null, Action<string>? status = null,
@@ -611,13 +623,19 @@ public sealed class TurboReceiveHost
         var temporary = request?.AcceptedStranger is not null;
         peerFingerprint ??= request?.AcceptedStranger;
         var hold = request?.Hold == true && peerFingerprint is not null;
+        if (ReusesHeldLink(hold, Volatile.Read(ref _active) != 0, _holding, _finished?.Task.IsCompleted == false,
+                _holdingFingerprint, peerFingerprint) && _heldOffer is { } held)
+        {
+            Background.AppLog.Info("Phase: the held link is still up: giving it back");
+            return held;
+        }
         // The phone asks to hold a fresh link, so whatever this PC still holds is stale (the app restarted or
         // the old link died unnoticed): end it first instead of turning the phone away.
         // Only the same phone's request means its old link is stale; another phone must not end it.
         if (hold && Volatile.Read(ref _active) != 0 && _holding &&
             string.Equals(_holdingFingerprint, peerFingerprint, StringComparison.OrdinalIgnoreCase))
         {
-            Background.AppLog.Info("Phase: replacing a stale held link");
+            Background.AppLog.Info("Phase: replacing a held link that went down");
             _finished?.TrySetResult();
             await Task.WhenAny(Completion, Task.Delay(TimeSpan.FromSeconds(5), cancellationToken)).ConfigureAwait(false);
         }
@@ -682,8 +700,10 @@ public sealed class TurboReceiveHost
             _current = server;
             started = true;
             Completion = ShutDownWhenDoneAsync(hotspot, server, finished.Task);
-            return TurboOffer.BuildUri(TurboOffer.ModeReceive, link, session.Port, session.SessionId,
+            var offer = TurboOffer.BuildUri(TurboOffer.ModeReceive, link, session.Port, session.SessionId,
                 session.CertificateFingerprint, pcName);
+            _heldOffer = hold ? offer : null;
+            return offer;
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or SocketException or OperationCanceledException
             or System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
