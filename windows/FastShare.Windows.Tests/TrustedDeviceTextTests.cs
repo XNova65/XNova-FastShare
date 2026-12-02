@@ -17,3 +17,14 @@ public class TrustedDeviceTextTests
         Assert.DoesNotContain("336b4767", $"{device}");
     }
 }
+
+public class NearbyPeerTextTests
+{
+    [Fact]
+    public void ItsTextIsJustTheName()
+    {
+        // The nearby list is read aloud by screen readers: the device's name, not its address and certificate.
+        var peer = new NearbyPeer("bcdc0b4a", "Redmi 9 Power", "192.168.0.105", 39771, "bcdc0b4a", new string('b', 64));
+        Assert.Equal("Redmi 9 Power", peer.ToString());
+    }
+}

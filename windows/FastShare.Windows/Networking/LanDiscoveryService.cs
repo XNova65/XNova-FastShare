@@ -10,6 +10,9 @@ public sealed record NearbyPeer(string DeviceId, string DisplayName, string Addr
 {
     /// <summary>A phone (Android says so in its announcement); anything else is shown as a computer.</summary>
     public bool IsPhone => Platform is null or "android";
+
+    /// <summary>Just the name: lists and screen readers turn a device into text, and a record lists every field.</summary>
+    public override string ToString() => DisplayName;
 }
 
 /// <summary>
