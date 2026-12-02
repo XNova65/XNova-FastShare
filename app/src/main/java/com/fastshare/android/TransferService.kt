@@ -239,7 +239,9 @@ class TransferService : Service() {
             Intent(this, TransferService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val several = state.multiSend?.takeIf { it.running }
         val title = when {
+            several != null -> "Sending to ${several.deviceIds.size} devices"
             transfer == null -> "Connecting…"
             transfer.receiving -> "Receiving ${items(state.incomingFiles.size.coerceAtLeast(1))} from ${state.lastSender ?: "a nearby device"}"
             else -> "Sending ${items(state.selectedFiles.size.coerceAtLeast(1))}" +

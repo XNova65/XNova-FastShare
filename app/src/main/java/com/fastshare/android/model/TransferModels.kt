@@ -132,7 +132,9 @@ data class UiState(
     val doneStats: DoneStats? = null,
     /** Finished transfers, newest first. */
     val history: List<HistoryEntry> = emptyList(),
+    /** Sending to several devices at once; stays a moment after they all finish so each result can be read. */
+    val multiSend: MultiSendState? = null,
 ) {
     /** True while files are moving or a link is being set up. */
-    val busy: Boolean get() = sending || turboActive || transfer != null || receivingSoon
+    val busy: Boolean get() = sending || turboActive || transfer != null || receivingSoon || multiSend?.running == true
 }

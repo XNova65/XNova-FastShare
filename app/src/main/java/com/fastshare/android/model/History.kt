@@ -36,6 +36,8 @@ object HistoryStore {
         (0 until array.length()).mapNotNull { i -> runCatching { array.getJSONObject(i).toEntry() }.getOrNull() }
     }.getOrDefault(emptyList())
 
+    // Several sends can finish together: each load-and-save waits its turn, so none overwrites another's entry.
+    @Synchronized
     fun add(context: Context, entry: HistoryEntry): List<HistoryEntry> {
         val list = (listOf(entry) + load(context)).take(LIMIT)
         val array = JSONArray()

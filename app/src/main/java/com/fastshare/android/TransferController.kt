@@ -1782,6 +1782,121 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
 
     fun cancelSend() {
         client?.cancel()
+        multiSend?.stop()
+    }
+
+    /** Sending to several devices at once, so Stop reaches every one of them. */
+    @Volatile private var multiSend: com.fastshare.android.transfer.MultiSend<String>? = null
+
+    /**
+     * Sends the chosen files to several devices at the same time, up to three at once. Each goes over the shared Wi-Fi,
+     * through the same send as a single device (Accept, checks): the phone has one Wi-Fi radio, so it can't hold a
+     * direct link with each of them, and a direct link held for single sends is left as it is.
+     */
+    fun sendToSeveral(receivers: List<NearbyReceiver>) {
+        val context = appContext ?: return
+        val targets = receivers.distinctBy { it.deviceId }
+        if (targets.size == 1) return tapDevice(targets.single())
+        val state = _state.value
+        if (targets.isEmpty() || state.busy || multiSend != null) return
+        if (state.selectedFiles.isEmpty()) {
+            _state.update { it.copy(error = "Choose files first, then pick the devices.") }
+            return
+        }
+        if (state.selectedFiles.any { !it.sizeKnown }) {
+            _state.update { it.copy(error = "FastShare can't read one of these files. Choose it again with Choose files.") }
+            return
+        }
+        val run = com.fastshare.android.transfer.MultiSend<String>()
+        multiSend = run
+        sentShown = null
+        _state.update {
+            it.copy(multiSend = com.fastshare.android.model.MultiSendState(targets.map { t -> t.deviceId }, eachBytes = it.selectedFiles.sumOf { f -> f.size }),
+                doneTitle = null, turboSummary = null, transfer = null, error = null, activeDeviceId = null)
+        }
+        Thread({
+            var allDone = false
+            try {
+                // A file that can't be opened any more would fail every send part way through.
+                if (dropUnreadable() && _state.value.selectedFiles.isEmpty()) return@Thread
+                val files = _state.value.selectedFiles
+                val ids = idsFor(files)
+                _state.update { it.copy(multiSend = it.multiSend?.copy(eachBytes = files.sumOf { f -> f.size })) }
+                val byId = targets.associateBy { it.deviceId }
+                val shownPercent = java.util.concurrent.ConcurrentHashMap<String, Int>()
+                AppLog.i("Phase: sending to ${targets.size} devices at once")
+                val results = run.run(targets.map { it.deviceId }, onChange = { id, progress ->
+                    // Only whole-percent changes reach the screen, so three sends don't redraw it hundreds of times a second.
+                    val percent = (progress as? com.fastshare.android.transfer.DeviceProgress.Sending)?.let { (it.fraction * 100).toInt() }
+                    if (percent == null || shownPercent.put(id, percent) != percent) {
+                        _state.update { s -> s.copy(multiSend = s.multiSend?.let { m -> m.copy(progress = m.progress + (id to progress)) }) }
+                    }
+                }) { id, job -> sendOneOfSeveral(context, byId.getValue(id), files, ids, job) }
+                results.forEach { (id, result) -> AppLog.i("Phase: send to ${byId[id]?.displayName}: $result") }
+                allDone = results.values.all { it == com.fastshare.android.transfer.DeviceResult.Done }
+            } catch (error: Throwable) {
+                // A failed send shows a message; it must never take down background receiving with it.
+                AppLog.w("Sending to several devices failed", error)
+            } finally {
+                multiSend = null
+                _state.update { it.copy(multiSend = it.multiSend?.copy(running = false)) }
+                // Each device's result stays a moment. When every one has the files, the screen starts fresh;
+                // otherwise the files stay chosen, to try the others again.
+                val shown = Any()
+                sentShown = shown
+                freshStart.postDelayed({
+                    if (sentShown !== shown || _state.value.multiSend?.running != false) return@postDelayed
+                    _state.update { it.copy(multiSend = null, selectedFiles = if (allDone) emptyList() else it.selectedFiles) }
+                }, SENT_RESULT_MILLIS)
+            }
+        }, "FastShare-SendToSeveral").start()
+    }
+
+    /** One device of several: the shared Wi-Fi send, with its own progress, its own Stop and its own History entry. */
+    private fun sendOneOfSeveral(context: Context, receiver: NearbyReceiver, files: List<SelectedFile>, ids: List<String>,
+                                 job: com.fastshare.android.transfer.MultiSend.Job) {
+        if (receiver.address.isBlank() || receiver.port !in 1..65_535 || receiver.sessionId.isBlank() || receiver.certificateFingerprint.isBlank()) {
+            throw java.io.IOException("${receiver.displayName} isn't available right now")
+        }
+        var firstNanos = 0L
+        var firstBytes = 0L
+        var lastNanos = 0L
+        var lastBytes = 0L
+        lateinit var transferClient: LanTransferClient
+        transferClient = LanTransferClient(context, object : LanClientCallbacks {
+            // A send resets its own stop at the start: a Stop pressed just before that still reaches it here.
+            override fun onStatus(message: String) { if (job.stopped) transferClient.cancel() }
+            override fun onProgress(progress: TransferProgress) {
+                if (job.stopped) transferClient.cancel()
+                if (progress.receiving) return
+                val now = System.nanoTime()
+                if (firstNanos == 0L) { firstNanos = now; firstBytes = progress.completedBytes }
+                lastNanos = now
+                lastBytes = progress.completedBytes
+                job.report(progress.fraction)
+            }
+            override fun confirmPairingCode(code: String) = true
+        })
+        job.onStop { transferClient.cancel() }
+        if (job.stopped) throw java.io.IOException("Stopped")
+        val outcome = transferClient.send(receiver.address.trim(), receiver.port, receiver.sessionId, receiver.certificateFingerprint,
+            DeviceName.value, files, ids, null, receiver.displayName)
+        if (outcome != SendOutcome.SENT) {
+            throw java.io.IOException(friendlySendError(transferClient.lastError ?: java.io.IOException(), receiver.displayName))
+        }
+        val total = files.sumOf { it.size }
+        val seconds = (lastNanos - firstNanos) / 1e9
+        val speed = if (seconds > 0 && lastBytes > firstBytes) {
+            (com.fastshare.android.model.Sizes.averageMegabytesPerSecond(total, lastBytes - firstBytes, seconds) * 1e6).toLong()
+        } else null
+        val history = runCatching {
+            com.fastshare.android.model.HistoryStore.add(context, com.fastshare.android.model.HistoryEntry(
+                time = System.currentTimeMillis(), received = false, peer = receiver.displayName,
+                firstName = files.first().name, firstMime = files.first().mimeType, count = files.size, bytes = total,
+                speed = speed, folder = files.first().folder?.substringBefore('/'), firstUri = files.first().uri.toString(),
+            ))
+        }.getOrNull()
+        if (history != null) _state.update { it.copy(history = history) }
     }
 
     private fun askFirst(receiver: NearbyReceiver, phase: (String) -> Unit): com.fastshare.android.network.LinkAnswer {

@@ -31,6 +31,39 @@ public sealed record DeviceRow(NearbyPeer Peer, string Title, string Subtitle, B
     public ImageSource? Photo { get; } = FastShare.Windows.Networking.DeviceProfile.PeerImage(Peer.CertificateFingerprint);
     public Visibility PhotoVisibility => Photo is null ? Visibility.Collapsed : Visibility.Visible;
     public Visibility GlyphVisibility => Photo is null ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>Picked to send to several at once: a violet ring and a check.</summary>
+    public bool Picked { get; init; }
+    /// <summary>Some device is picked, so every tile shows its tick.</summary>
+    public bool Picking { get; init; }
+    /// <summary>Sending to several: how full this device's green ring is, or null when it isn't one of them.</summary>
+    public double? Ring { get; init; }
+    /// <summary>Sending to several and this device wasn't chosen: it fades back.</summary>
+    public bool Dimmed { get; init; }
+
+    public Visibility PickedVisibility => Picked ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility RingVisibility => Ring is null ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility TickVisibility => Ring is null && !Dimmed ? Visibility.Visible : Visibility.Collapsed;
+    public double TileOpacity => Dimmed ? 0.35 : 1;
+    private static readonly Brush PickedFill = Freeze(new SolidColorBrush(Color.FromRgb(0xB9, 0xA7, 0xFF)));
+    private static readonly Brush TickEmpty = Freeze(new SolidColorBrush(Color.FromArgb(0xA6, 0x0B, 0x0D, 0x14)));
+    public Brush TickFill => Picked ? PickedFill : TickEmpty;
+    public Geometry RingArc => Arc(Ring ?? 0);
+
+    private static Brush Freeze(Brush brush) { brush.Freeze(); return brush; }
+
+    /// <summary>A clockwise arc from the top of the 72 px disc, inside its 4 px stroke.</summary>
+    internal static Geometry Arc(double fraction)
+    {
+        const double centre = 36, radius = 34;
+        if (fraction <= 0) return Geometry.Empty;
+        if (fraction >= 0.999) return Freeze(new EllipseGeometry(new Point(centre, centre), radius, radius));
+        var angle = fraction * 2 * Math.PI;
+        var end = new Point(centre + radius * Math.Sin(angle), centre - radius * Math.Cos(angle));
+        var figure = new PathFigure { StartPoint = new Point(centre, centre - radius), IsClosed = false };
+        figure.Segments.Add(new ArcSegment(end, new Size(radius, radius), 0, fraction > 0.5, SweepDirection.Clockwise, true));
+        return Freeze(new PathGeometry([figure]));
+    }
 }
 
 public partial class MainWindow : Window
@@ -159,7 +192,8 @@ public partial class MainWindow : Window
         tile.RenderTransform = shift;
         var delay = TimeSpan.FromMilliseconds(Math.Min(index, 6) * 60);
         var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
-        tile.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240)) { BeginTime = delay });
+        // The fade lets go when it ends, so a tile faded back while sending to several (its own Opacity) shows as such.
+        tile.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240)) { BeginTime = delay, FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop });
         shift.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(320)) { BeginTime = delay, EasingFunction = ease });
     }
 
@@ -258,10 +292,12 @@ public partial class MainWindow : Window
             var viaBluetooth = new NearbyPeer(device.DeviceId, device.Name, "0.0.0.0", device.Port, device.DeviceId, device.Fingerprint);
             rows.Add(new DeviceRow(viaBluetooth, device.Name, "My device", muted));
         }
-        SyncRows(rows);
-        DiscoveryStatus.Text = rows.Count == 0
-            ? "Open FastShare on your phone, on the same Wi-Fi as this PC."
+        _picked.IntersectWith(rows.Select(row => row.Peer.CertificateFingerprint));
+        SyncRows(rows.Select(Decorate).ToList());
+        DiscoveryStatus.Text = _severalShown.Count > 0 ? Ui.MultiSendCopy.Status(_severalShown.Values.ToList(), _severalEachBytes)
+            : rows.Count == 0 ? "Open FastShare on your phone, on the same Wi-Fi as this PC."
             : _selectedFiles.Count == 0 ? "Choose files, or choose a device first." : "Choose a device to send to.";
+        UpdateSeveralHeader(rows.Count);
         TrustedList.ItemsSource = trusted;
         NoDevicesText.Visibility = trusted.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         PairableList.ItemsSource = nearby.Where(peer => !host.Trust.IsTrusted(peer.CertificateFingerprint)).ToArray();
@@ -502,6 +538,12 @@ public partial class MainWindow : Window
     private async void Device_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: DeviceRow device } || _transferStop is not null) return;
+        // Ctrl+click, or any click once something is picked, picks or unpicks instead of sending.
+        if (_picked.Count > 0 || System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Control))
+        {
+            TogglePicked(device.Peer.CertificateFingerprint);
+            return;
+        }
         if (_selectedFiles.Count == 0)
         {
             _waitingForFiles = device;
@@ -567,6 +609,158 @@ public partial class MainWindow : Window
             // The window was closed during the transfer, which kept going. Finish closing now.
             if (!IsVisible) Close();
         }
+    }
+
+    // Send to several devices: the tiles picked (by fingerprint), and while sending, where each one is.
+    private readonly HashSet<string> _picked = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DeviceProgress> _severalShown = new(StringComparer.Ordinal);
+    private long _severalEachBytes;
+    private MultiSend<string>? _several;
+
+    private void TogglePicked(string fingerprint)
+    {
+        if (!_picked.Remove(fingerprint)) _picked.Add(fingerprint);
+        RefreshDevices();
+    }
+
+    /// <summary>The tick on a tile picks or unpicks it; it never sends.</summary>
+    private void Tick_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (_transferStop is not null || (sender as FrameworkElement)?.DataContext is not DeviceRow device) return;
+        TogglePicked(device.Peer.CertificateFingerprint);
+    }
+
+    /// <summary>A tile as it looks with what's picked, or with its own progress while sending to several.</summary>
+    private DeviceRow Decorate(DeviceRow row)
+    {
+        var fingerprint = row.Peer.CertificateFingerprint;
+        if (_severalShown.Count > 0)
+        {
+            if (!_severalShown.TryGetValue(fingerprint, out var progress)) return row with { Dimmed = true };
+            var brush = progress.Result?.Kind switch
+            {
+                DeviceResultKind.Done => (Brush)FindResource("Mint"),
+                null => (Brush)FindResource("Ink"),
+                _ => (Brush)FindResource("MutedOnScene"),
+            };
+            return row with { Subtitle = Ui.MultiSendCopy.DeviceLabel(progress), SubtitleBrush = brush, Ring = progress.Fraction };
+        }
+        return row with { Picked = _picked.Contains(fingerprint), Picking = _picked.Count > 0 };
+    }
+
+    /// <summary>"Send to N devices" while picking, Stop while sending to several, otherwise how to pick.</summary>
+    private void UpdateSeveralHeader(int deviceCount)
+    {
+        var sending = _several is not null;
+        SendSeveralButton.Visibility = sending || _picked.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SendSeveralButton.Content = sending ? "Stop" : Ui.MultiSendCopy.SendButton(_picked.Count);
+        SendSeveralButton.Style = (Style)FindResource(sending ? "QuietButton" : "PrimaryButton");
+        PickHint.Text = Ui.MultiSendCopy.Hint;
+        PickHint.Visibility = !sending && _picked.Count == 0 && _severalShown.Count == 0 && deviceCount >= 2 && _transferStop is null
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void SendSeveral_Click(object sender, RoutedEventArgs e)
+    {
+        if (_several is not null)
+        {
+            SendSeveralButton.IsEnabled = false;
+            _several.Stop();
+            return;
+        }
+        var devices = _rows.Where(row => _picked.Contains(row.Peer.CertificateFingerprint)).ToList();
+        if (devices.Count == 0 || _transferStop is not null) return;
+        if (_selectedFiles.Count == 0)
+        {
+            DiscoveryStatus.Text = "Choose files first, then send them to the devices you picked.";
+            ChooseFiles_Click(sender, e);
+            if (_selectedFiles.Count == 0) return;
+        }
+        _picked.Clear();
+        if (devices.Count == 1) await SendToAsync(devices[0]);
+        else await SendToSeveralAsync(devices);
+    }
+
+    /// <summary>
+    /// Sends the chosen files to several devices at the same time, up to three at once, each through the same send as a
+    /// single device (Accept, direct link, checks). Only one of them may use a direct link (this PC has one Wi-Fi radio):
+    /// a device already holding one with this PC, otherwise the first of your own. The rest go over the shared Wi-Fi.
+    /// </summary>
+    private async Task SendToSeveralAsync(IReadOnlyList<DeviceRow> devices)
+    {
+        if (_host is not { } host || _transferStop is not null) return;
+        var multi = new MultiSend<string>();
+        _several = multi;
+        _transferStop = new CancellationTokenSource();
+        using var stopAll = _transferStop.Token.Register(multi.Stop);
+        ChooseFilesButton.IsEnabled = false;
+        ChooseFolderButton.IsEnabled = false;
+        SendSeveralButton.IsEnabled = true;
+        var files = _selectedFiles.ToList();
+        var ids = files.Select(path => _fileIds[path]).ToArray();
+        var folders = new Dictionary<string, string>(_folders, StringComparer.OrdinalIgnoreCase);
+        _severalEachBytes = files.Sum(path => new FileInfo(path).Length);
+        var byFingerprint = devices.ToDictionary(device => device.Peer.CertificateFingerprint);
+        var linkMode = host.Settings.LinkMode;
+        var linkHolder = linkMode == "wifi" ? null
+            : (devices.FirstOrDefault(device => HeldLinks.Get(device.Peer.CertificateFingerprint) is not null)
+               ?? devices.FirstOrDefault(device => host.Trust.Get(device.Peer.CertificateFingerprint) is not null))?.Peer.CertificateFingerprint;
+        var shownPercent = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+        _severalShown.Clear();
+        AppLog.Info($"Phase: sending to {devices.Count} devices at once");
+        IReadOnlyDictionary<string, DeviceResult> results = new Dictionary<string, DeviceResult>();
+        try
+        {
+            results = await multi.RunAsync(byFingerprint.Keys.ToList(), (fingerprint, progress) =>
+            {
+                // Only whole-percent changes reach the tiles, so three sends don't redraw them hundreds of times a second.
+                if (progress.Kind == DeviceProgressKind.Sending && shownPercent.TryGetValue(fingerprint, out var last) &&
+                    last == (int)(progress.Fraction * 100)) return;
+                if (progress.Kind == DeviceProgressKind.Sending) shownPercent[fingerprint] = (int)(progress.Fraction * 100);
+                Dispatcher.InvokeAsync(() => { _severalShown[fingerprint] = progress; RefreshDevices(); });
+            }, async (fingerprint, report, token) =>
+            {
+                var device = byFingerprint[fingerprint];
+                var mayLink = fingerprint == linkHolder;
+                var clock = Stopwatch.StartNew();
+                var result = await TurboCoordinator.SendToPhoneAsync(device.Peer, host.Name, files, ids,
+                    new InlineProgress(progress => { if (progress.Direction == "Sending" && progress.TotalBytes > 0) report((double)progress.CompletedBytes / progress.TotalBytes); }),
+                    null, token, folders, host.Identity, host.Trust.Get(fingerprint),
+                    useBluetooth: mayLink && host.Settings.UseBluetooth, linkMode: mayLink ? linkMode : "wifi").ConfigureAwait(false);
+                var seconds = clock.Elapsed.TotalSeconds;
+                await Dispatcher.InvokeAsync(() => History.Add(new HistoryEntry(DateTime.Now, false, device.Title, files, result.TotalBytes, seconds)));
+            });
+        }
+        finally
+        {
+            foreach (var (fingerprint, result) in results)
+                AppLog.Info($"Phase: send to {byFingerprint[fingerprint].Title}: {result.Kind} {result.Reason}");
+            _several = null;
+            _transferStop?.Dispose();
+            _transferStop = null;
+            SendSeveralButton.IsEnabled = true;
+            SetTransferEnabled(true);
+            // Every device has them: the next send starts fresh. Otherwise they stay chosen, to try the others again.
+            var allDone = results.Count > 0 && results.Values.All(result => result.Kind == DeviceResultKind.Done);
+            if (allDone) ClearSelection_Click(this, new RoutedEventArgs());
+            RefreshDevices();
+            // Each device's result stays a moment, then the tiles go back to normal.
+            var shown = new Dictionary<string, DeviceProgress>(_severalShown);
+            _ = Task.Delay(TimeSpan.FromSeconds(6)).ContinueWith(_ => Dispatcher.InvokeAsync(() =>
+            {
+                if (_several is not null || !_severalShown.SequenceEqual(shown)) return;
+                _severalShown.Clear();
+                RefreshDevices();
+            }), TaskScheduler.Default);
+            if (!IsVisible) Close();
+        }
+    }
+
+    /// <summary>Reports straight away on the sending thread (Progress&lt;T&gt; would queue every report on the window).</summary>
+    private sealed class InlineProgress(Action<TransferProgress> report) : IProgress<TransferProgress>
+    {
+        public void Report(TransferProgress value) => report(value);
     }
 
     private async void CancelButton_Click(object sender, RoutedEventArgs e)

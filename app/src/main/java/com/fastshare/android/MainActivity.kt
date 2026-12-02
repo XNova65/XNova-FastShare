@@ -47,6 +47,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -182,6 +184,7 @@ private object Glyphs {
     val Clock = build("clock", "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M12 7v5l3 2")
     val File = build("file", "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z", "M14 3v5h5")
     val Close = build("close", "M6 6l12 12", "M18 6L6 18")
+    val Check = build("check", "M5 12.5l4.5 4.5L19 7")
     val Settings = build(
         "settings", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
         "M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z",
@@ -612,25 +615,60 @@ private fun Thumbnail(file: SelectedFile) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DevicesCard(state: UiState, controller: TransferController) {
+    // Send to several devices: a long press (or "Pick several") starts picking, and a tap then picks or unpicks.
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var picked by rememberSaveable { mutableStateOf(listOf<String>()) }
+    val several = state.multiSend
+    val present = picked.filter { id -> state.nearbyReceivers.any { it.deviceId == id } }
+    LaunchedEffect(several != null) { if (several != null) { picking = false; picked = emptyList() } }
+    if (picking) BackHandler { picking = false; picked = emptyList() }
+    val pickable = several == null && !state.busy && state.activeDeviceId == null
     Card {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Nearby devices", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                Text(
-                    when {
-                        state.nearbyReceivers.isEmpty() -> "Looking for devices. Open FastShare on your PC."
-                        state.trustedDevices.isNotEmpty() -> "Tap one to send. Your own devices accept automatically."
-                        else -> "Tap one to send. They choose whether to accept."
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
-                )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        if (several != null) com.fastshare.android.model.MultiSendCopy.title(several.deviceIds.map(several::of)) else "Nearby devices",
+                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                    )
+                    Text(
+                        when {
+                            several != null -> com.fastshare.android.model.MultiSendCopy.subtitle(several.deviceIds.size, several.eachBytes)
+                            picking -> "Tap several devices"
+                            state.nearbyReceivers.isEmpty() -> "Looking for devices. Open FastShare on your PC."
+                            state.trustedDevices.isNotEmpty() -> "Tap one to send. Your own devices accept automatically."
+                            else -> "Tap one to send. They choose whether to accept."
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
+                    )
+                }
+                when {
+                    several?.running == true -> PillButton("Stop", filled = false, onClick = controller::stopTransfer)
+                    picking && present.isNotEmpty() -> PillButton("Send to ${present.size}", filled = true) {
+                        controller.sendToSeveral(present.mapNotNull { id -> state.nearbyReceivers.firstOrNull { it.deviceId == id } })
+                        if (present.size == 1) { picking = false; picked = emptyList() }
+                    }
+                    picking -> androidx.compose.material3.TextButton(onClick = { picking = false; picked = emptyList() }) {
+                        Text("Cancel", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    }
+                    pickable && state.nearbyReceivers.size >= 2 -> androidx.compose.material3.TextButton(onClick = { picking = true }) {
+                        Text("Pick several", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                    }
+                }
             }
             if (state.nearbyReceivers.isEmpty()) {
                 SearchingPlaceholders()
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     state.nearbyReceivers.forEachIndexed { index, receiver ->
-                        key(receiver.deviceId) { DeviceTile(receiver, state, controller, index) }
+                        key(receiver.deviceId) {
+                            DeviceTile(
+                                receiver, state, controller, index,
+                                picking = picking, picked = receiver.deviceId in present,
+                                onPick = { picked = if (receiver.deviceId in picked) picked - receiver.deviceId else picked + receiver.deviceId },
+                                onStartPicking = if (pickable) ({ picking = true; picked = listOf(receiver.deviceId) }) else null,
+                            )
+                        }
                     }
                 }
             }
@@ -669,8 +707,16 @@ private fun SearchingPlaceholders() {
 
 private enum class TileState { Idle, Connecting, Sending, Sent }
 
+/** Violet ring of a device picked for sending to several at once, and green of its own progress while they send. */
+private val PickedRing = Color(0xFFB9A7FF)
+private val SeveralRing = Color(0xFF7EE2A8)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun DeviceTile(receiver: NearbyReceiver, state: UiState, controller: TransferController, order: Int = 0) {
+internal fun DeviceTile(receiver: NearbyReceiver, state: UiState, controller: TransferController, order: Int = 0,
+                        picking: Boolean = false, picked: Boolean = false, onPick: () -> Unit = {}, onStartPicking: (() -> Unit)? = null) {
+    val several = state.multiSend
+    if (several != null) return SeveralTile(receiver, several, order)
     val isTarget = state.activeDeviceId == receiver.deviceId
     val tileState = when {
         !isTarget -> TileState.Idle
@@ -690,9 +736,17 @@ internal fun DeviceTile(receiver: NearbyReceiver, state: UiState, controller: Tr
     val tappable = state.activeDeviceId == null && !state.busy
     Column(
         Modifier.width(96.dp).alpha(appear.value * dimmed).scale((0.9f + 0.1f * appear.value) * pressScale(source))
-            .clickable(source, null, enabled = tappable) {
+            .combinedClickable(
+                source, null, enabled = tappable,
+                onLongClick = when {
+                    picking -> ({ haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onPick() })
+                    onStartPicking != null -> ({ haptics.performHapticFeedback(HapticFeedbackType.LongPress); onStartPicking() })
+                    else -> null
+                },
+            ) {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                controller.tapDevice(receiver)
+                // Picking several: a tap picks or unpicks. Otherwise a tap sends to this device at once, as always.
+                if (picking) onPick() else controller.tapDevice(receiver)
             },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -702,17 +756,19 @@ internal fun DeviceTile(receiver: NearbyReceiver, state: UiState, controller: Tr
         val photo = remember(receiver.certificateFingerprint, receiver.avatarTag, photoVersion) {
             DeviceProfile.peerBitmap(tileContext, receiver.certificateFingerprint)?.asImageBitmap()
         }
-        DeviceAvatar(
-            photo = photo,
-            glyph = if (receiver.isPhone) Glyphs.Phone else Glyphs.Laptop,
-            size = 72,
-            progress = when (tileState) {
-                TileState.Sending -> state.transfer?.fraction ?: 0f
-                else -> null
-            },
-            spinning = tileState == TileState.Connecting,
-            done = tileState == TileState.Sent,
-        )
+        PickedMark(picked) {
+            DeviceAvatar(
+                photo = photo,
+                glyph = if (receiver.isPhone) Glyphs.Phone else Glyphs.Laptop,
+                size = 72,
+                progress = when (tileState) {
+                    TileState.Sending -> state.transfer?.fraction ?: 0f
+                    else -> null
+                },
+                spinning = tileState == TileState.Connecting,
+                done = tileState == TileState.Sent,
+            )
+        }
         Text(receiver.displayName, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         val label = when (tileState) {
             TileState.Idle -> if (state.trustedDevices.any { it.fingerprint == receiver.certificateFingerprint } && state.linkMode != com.fastshare.android.model.LinkMode.WIFI) (if (state.linkReady) "Link ready" else "Direct link") else "Same Wi-Fi"
@@ -734,6 +790,93 @@ internal fun DeviceTile(receiver: NearbyReceiver, state: UiState, controller: Tr
             modifier = Modifier.clip(FsShape.Round).background(Color(0xA60B0D14))
                 .border(1.dp, Color(0x40FFFFFF), FsShape.Round).padding(horizontal = 10.dp, vertical = 3.dp),
         )
+    }
+}
+
+/** A device while sending to several at once: a chosen one fills its green ring with its own progress, the rest fade back. */
+@Composable
+private fun SeveralTile(receiver: NearbyReceiver, several: com.fastshare.android.model.MultiSendState, order: Int) {
+    val chosen = receiver.deviceId in several.deviceIds
+    val progress = several.of(receiver.deviceId)
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(order.coerceAtMost(6) * 60L)
+        appear.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
+    }
+    val dimmed by animateFloatAsState(if (chosen) 1f else 0.35f, tween(240), label = "dim")
+    val ring by animateFloatAsState(com.fastshare.android.model.MultiSendCopy.ring(progress), tween(360, easing = LinearEasing), label = "ring")
+    val tileContext = LocalContext.current
+    val photoVersion by DeviceProfile.version.collectAsState()
+    val photo = remember(receiver.certificateFingerprint, receiver.avatarTag, photoVersion) {
+        DeviceProfile.peerBitmap(tileContext, receiver.certificateFingerprint)?.asImageBitmap()
+    }
+    Column(
+        Modifier.width(96.dp).alpha(appear.value * dimmed).scale(0.9f + 0.1f * appear.value),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+            val track = MaterialTheme.colorScheme.surfaceContainerHigh
+            if (chosen) Canvas(Modifier.fillMaxSize()) {
+                val stroke = 4.dp.toPx()
+                val inset = stroke / 2
+                val arcSize = CanvasSize(size.width - stroke, size.height - stroke)
+                drawArc(track, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(stroke))
+                drawArc(SeveralRing, -90f, 360f * ring, false, Offset(inset, inset), arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+            }
+            Box(
+                Modifier.size(if (chosen) 58.dp else 72.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (photo != null) Image(photo, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else Icon(if (receiver.isPhone) Glyphs.Phone else Glyphs.Laptop, null, Modifier.size(30.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
+        Text(receiver.displayName, fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        if (chosen) {
+            val finished = progress as? com.fastshare.android.transfer.DeviceProgress.Finished
+            val tint = when (finished?.result) {
+                com.fastshare.android.transfer.DeviceResult.Done -> SeveralRing
+                null -> Color.White
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Text(
+                com.fastshare.android.model.MultiSendCopy.deviceLabel(progress), color = tint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clip(FsShape.Round).background(Color(0xA60B0D14))
+                    .border(1.dp, Color(0x40FFFFFF), FsShape.Round).padding(horizontal = 10.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
+/** A device picked for sending to several: a violet ring around it and a small check on its corner. */
+@Composable
+private fun PickedMark(picked: Boolean, content: @Composable () -> Unit) {
+    val shown by animateFloatAsState(if (picked) 1f else 0f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium), label = "picked")
+    Box {
+        content()
+        if (shown > 0f) {
+            Box(Modifier.matchParentSize().alpha(shown).border(2.5.dp, PickedRing, CircleShape))
+            Box(
+                Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp).size(22.dp).scale(shown).clip(CircleShape)
+                    .background(PickedRing).border(2.dp, Color(0xFF0B0D14), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Glyphs.Check, "Picked", Modifier.size(13.dp), tint = Color(0xFF1B1446)) }
+        }
+    }
+}
+
+/** A small rounded button for the top-right of the device card: white when it sends, glass when it stops. */
+@Composable
+private fun PillButton(label: String, filled: Boolean, onClick: () -> Unit) {
+    val shape = FsShape.Round
+    androidx.compose.material3.TextButton(
+        onClick = onClick, shape = shape,
+        modifier = Modifier.height(36.dp).then(if (filled) Modifier.clip(shape).background(Color.White) else Modifier.glass(shape)),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+    ) {
+        Text(label, color = if (filled) Color(0xFF0B0D14) else Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
     }
 }
 

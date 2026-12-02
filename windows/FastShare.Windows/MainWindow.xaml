@@ -91,13 +91,18 @@
                     </ItemsControl>
                 </Border>
 
-                <TextBlock Style="{StaticResource OnScene}" Text="Nearby" FontSize="17" FontWeight="SemiBold" Margin="12,22,0,2" />
+                <DockPanel Margin="12,22,10,2" LastChildFill="True">
+                    <!-- Send to several devices: the picked count, then Stop while they send; otherwise how to pick. -->
+                    <Button x:Name="SendSeveralButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Padding="16,6" Visibility="Collapsed" Click="SendSeveral_Click" VerticalAlignment="Center" />
+                    <TextBlock x:Name="PickHint" DockPanel.Dock="Right" Style="{StaticResource OnSceneMuted}" FontSize="12" VerticalAlignment="Center" Visibility="Collapsed" />
+                    <TextBlock Style="{StaticResource OnScene}" Text="Nearby" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </DockPanel>
                 <TextBlock Style="{StaticResource OnSceneMuted}" x:Name="DiscoveryStatus" Text="Looking for your devices…" FontSize="13" TextWrapping="Wrap" Margin="12,0,0,12" />
                 <ItemsControl x:Name="PeerDevices" Margin="4,0,0,0">
                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Button Tag="{Binding}" Click="Device_Click" Loaded="DeviceTile_Loaded" Cursor="Hand" Width="128" Margin="0,0,6,8" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Ink}">
+                            <Button x:Name="Tile" Tag="{Binding}" Click="Device_Click" Loaded="DeviceTile_Loaded" Cursor="Hand" Width="128" Margin="0,0,6,8" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Ink}" Opacity="{Binding TileOpacity}">
                                 <Button.Template>
                                     <ControlTemplate TargetType="Button">
                                         <Border x:Name="Face" Background="Transparent" CornerRadius="16" Padding="6,10" RenderTransformOrigin="0.5,0.5">
@@ -120,6 +125,26 @@
                                         <Ellipse Visibility="{Binding PhotoVisibility}">
                                             <Ellipse.Fill><ImageBrush ImageSource="{Binding Photo}" Stretch="UniformToFill" /></Ellipse.Fill>
                                         </Ellipse>
+                                        <!-- Sending to several: this device's own progress fills a green ring. -->
+                                        <Ellipse Visibility="{Binding RingVisibility}" Stroke="#33FFFFFF" StrokeThickness="4" />
+                                        <Path Visibility="{Binding RingVisibility}" Data="{Binding RingArc}" Stroke="#7EE2A8" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        <!-- Picked to send to several: a violet ring. -->
+                                        <Ellipse Visibility="{Binding PickedVisibility}" Stroke="#B9A7FF" StrokeThickness="2.5" Margin="-4" />
+                                        <!-- The tick: a click here picks or unpicks without sending. Shows on hover, and on every tile while picking. -->
+                                        <Border x:Name="Tick" Width="22" Height="22" CornerRadius="11" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,-6,0"
+                                                Background="{Binding TickFill}" BorderBrush="#E60B0D14" BorderThickness="2" Visibility="{Binding TickVisibility}"
+                                                PreviewMouseLeftButtonDown="Tick_MouseLeftButtonDown" ToolTip="Pick several" Cursor="Hand">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Opacity" Value="0" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsMouseOver, ElementName=Tile}" Value="True"><Setter Property="Opacity" Value="1" /></DataTrigger>
+                                                        <DataTrigger Binding="{Binding Picking}" Value="True"><Setter Property="Opacity" Value="1" /></DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <Path Data="M 0,4 L 3.5,7.5 L 10,0.5" Visibility="{Binding PickedVisibility}" Stroke="#1B1446" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
                                     </Grid>
                                     <TextBlock Style="{StaticResource OnScene}" Text="{Binding Title}" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="150" />
                                     <!-- The status sits in a dark glass pill, so green (and grey) stay readable on any wallpaper, light or dark. -->
