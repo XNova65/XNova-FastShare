@@ -31,12 +31,22 @@ object ShareTargets {
         if (id?.length != ID_LENGTH) null else paired.firstOrNull { idOf(key, it.fingerprint) == id }
 
     /**
-     * Whether files shared while a send runs may go next in it: with no device [chosen], or when it is the only one being
-     * sent to (by device id). Files meant for one device never go to another.
+     * Whether files shared while a send runs may go next in it: with no device [chosen], or when that device is the only one
+     * being sent to. Both are certificate fingerprints (null when not known): the id a device announces proves nothing.
+     * Files meant for one device never go to another.
      */
-    fun joins(chosen: TrustedDevice?, sendingTo: List<String>): Boolean = chosen == null || sendingTo.all { it == chosen.deviceId }
+    fun joins(chosen: String?, sendingTo: List<String?>): Boolean = chosen == null || sendingTo.all { it != null && it == chosen }
+
+    fun waitingFor(names: List<String>): String =
+        names.singleOrNull()?.let { "Waiting for the send to $it to finish" } ?: "Waiting for the current send to finish"
+
+    /**
+     * A share is acted on once: not again when the screen is rebuilt (turning the phone, dark mode) or reopened from
+     * Recents, when Android hands the same share over again.
+     */
+    fun isNewShare(restored: Boolean, fromRecents: Boolean, handled: Boolean): Boolean = !restored && !fromRecents && !handled
 
     fun notFound(name: String) = "$name isn't nearby right now. Your files are still chosen."
 
-    fun waitFor(name: String) = "Wait for the current transfer to finish, then share to $name again."
+    fun notSentYet(name: String) = "Not sent to $name. Your files are still chosen."
 }

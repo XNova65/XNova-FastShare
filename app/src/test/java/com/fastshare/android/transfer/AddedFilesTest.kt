@@ -120,4 +120,16 @@ class AddedFilesTest {
         assertEquals("1 just added · it goes next", AddedFilesCopy.subtitle(1))
         assertEquals("2 just added · they go next", AddedFilesCopy.subtitle(2))
     }
+
+    @Test
+    fun filesMeantForAnotherDeviceDoNotJoinAndTheDecisionSeesTheRunningDevices() {
+        assertEquals(AddedFiles.Join.NoSend, added.addIf(listOf("x")) { true })
+        added.begin(listOf("a"), listOf("pc"))
+        var seen: List<String>? = null
+        assertEquals(AddedFiles.Join.Refused, added.addIf(listOf("b")) { seen = it; false })
+        assertEquals(listOf("pc"), seen)
+        assertEquals(0, added.waiting)
+        assertEquals(AddedFiles.Join.Joined, added.addIf(listOf("c")) { true })
+        assertEquals(1, added.waiting)
+    }
 }

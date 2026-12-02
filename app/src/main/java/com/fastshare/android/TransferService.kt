@@ -67,11 +67,9 @@ class TransferService : Service() {
             runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION) }
                 .onFailure {
                     AppLog.w("Foreground service without the location type (Android refused it)", it)
-                    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+                    if (!becomeForeground(notification, type)) return
                 }
-        } else {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
-        }
+        } else if (!becomeForeground(notification, type)) return
         runCatching { controller.attach(this) }.onFailure { AppLog.e("Couldn't start receiving", it) }
         listenForTestStalls()
         scope.launch {
@@ -117,6 +115,11 @@ class TransferService : Service() {
             }
         }
     }
+
+    /** False when Android refused (it can, for a start from the background such as the Quick Settings tile): then it stops. */
+    private fun becomeForeground(notification: Notification, type: Int): Boolean =
+        runCatching { ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type) }
+            .onFailure { AppLog.e("Android refused the background service", it); stopSelf() }.isSuccess
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {

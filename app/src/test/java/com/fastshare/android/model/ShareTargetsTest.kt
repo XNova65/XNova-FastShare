@@ -80,11 +80,26 @@ class ShareTargetsTest {
         assertTrue(ShareTargets.match(key, ShareTargets.idOf(key, twin.fingerprint), listOf(desk, twin)) === twin)
     }
 
-    @Test fun sharingWhileSendingJoinsOnlyWhenItGoesToTheSameDevice() {
-        val ids = listOf(desk.deviceId)
-        assertTrue(ShareTargets.joins(null, ids))
-        assertTrue(ShareTargets.joins(desk, ids))
-        assertFalse(ShareTargets.joins(laptop, ids))
-        assertFalse("the other one would get it too", ShareTargets.joins(desk, listOf(desk.deviceId, laptop.deviceId)))
+    @Test fun sharingWhileSendingJoinsOnlyWhenItGoesToTheSameCertificate() {
+        assertTrue("a plain share", ShareTargets.joins(null, listOf(desk.fingerprint)))
+        assertTrue("no send running", ShareTargets.joins(desk.fingerprint, emptyList()))
+        assertTrue(ShareTargets.joins(desk.fingerprint, listOf(desk.fingerprint)))
+        assertFalse(ShareTargets.joins(desk.fingerprint, listOf(laptop.fingerprint)))
+        assertFalse("the other one would get it too", ShareTargets.joins(desk.fingerprint, listOf(desk.fingerprint, laptop.fingerprint)))
+        assertFalse("a device whose certificate is not known", ShareTargets.joins(desk.fingerprint, listOf(null)))
+        assertFalse("the announced id is not the certificate", ShareTargets.joins(desk.fingerprint, listOf(desk.deviceId)))
+    }
+
+    @Test fun theWaitingMessageNamesTheDeviceBeingSentTo() {
+        assertEquals("Waiting for the send to Laptop to finish", ShareTargets.waitingFor(listOf("Laptop")))
+        assertEquals("Waiting for the current send to finish", ShareTargets.waitingFor(listOf("Laptop", "Desk PC")))
+        assertEquals("Waiting for the current send to finish", ShareTargets.waitingFor(emptyList()))
+    }
+
+    @Test fun aShareIsHandledOnlyWhenItIsNew() {
+        assertTrue(ShareTargets.isNewShare(restored = false, fromRecents = false, handled = false))
+        assertFalse("the screen was rebuilt", ShareTargets.isNewShare(restored = true, fromRecents = false, handled = false))
+        assertFalse("reopened from Recents", ShareTargets.isNewShare(restored = false, fromRecents = true, handled = false))
+        assertFalse("already handled", ShareTargets.isNewShare(restored = false, fromRecents = false, handled = true))
     }
 }

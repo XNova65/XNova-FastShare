@@ -34,6 +34,17 @@ class AddedFiles<F, D>(private val key: (F) -> Any) {
         owed = emptyList()
     }
 
+    enum class Join { NoSend, Joined, Refused }
+
+    /** Like [add], but only when [accept] agrees, given the devices of the running send. Decided and done in one step. */
+    @Synchronized
+    fun addIf(files: List<F>, accept: (List<D>) -> Boolean): Join {
+        val to = devices ?: return Join.NoSend
+        if (!accept(to)) return Join.Refused
+        add(files)
+        return Join.Joined
+    }
+
     /** Queues [files], leaving out those already in the send or the queue. False when no send is running: a normal selection. */
     @Synchronized
     fun add(files: List<F>): Boolean {
