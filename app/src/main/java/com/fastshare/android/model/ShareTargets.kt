@@ -1,7 +1,8 @@
 package com.fastshare.android.model
 
 import com.fastshare.android.network.TrustedDevice
-import java.security.MessageDigest
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 /** Paired devices in Android's share sheet: which ones, in what order, and which one was chosen. Pure, so it is easy to test. */
 object ShareTargets {
@@ -9,9 +10,12 @@ object ShareTargets {
     const val LIMIT = 4
     private const val ID_LENGTH = 16
 
-    /** What Android and other apps get to see of a device: a short hash, which tells them nothing about it. */
-    fun idOf(fingerprint: String): String = MessageDigest.getInstance("SHA-256").digest("FastShare share target $fingerprint".toByteArray())
-        .joinToString("") { "%02x".format(it) }.take(ID_LENGTH)
+    /**
+     * What Android and other apps get to see of a device: a short hash, which tells them nothing about it. Devices announce
+     * their fingerprint on the network, so it is mixed with this phone's own [key]: no other app can work an id out.
+     */
+    fun idOf(key: ByteArray, fingerprint: String): String = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }
+        .doFinal(fingerprint.toByteArray()).joinToString("") { "%02x".format(it) }.take(ID_LENGTH)
 
     /** The devices to offer: the one sent to most recently first (History keeps its name), then the newest pairings. */
     fun rank(paired: List<TrustedDevice>, history: List<HistoryEntry>, limit: Int = LIMIT): List<TrustedDevice> {
@@ -23,8 +27,8 @@ object ShareTargets {
     }
 
     /** The paired device with this [id], or null. The id comes from another app, so anything else matches nothing. */
-    fun match(id: String?, paired: List<TrustedDevice>): TrustedDevice? =
-        if (id?.length != ID_LENGTH) null else paired.firstOrNull { idOf(it.fingerprint) == id }
+    fun match(key: ByteArray, id: String?, paired: List<TrustedDevice>): TrustedDevice? =
+        if (id?.length != ID_LENGTH) null else paired.firstOrNull { idOf(key, it.fingerprint) == id }
 
     /**
      * Whether files shared while a send runs may go next in it: with no device [chosen], or when it is the only one being

@@ -15,6 +15,8 @@ class ShareTargetsTest {
     private fun sent(peer: String, time: Long, received: Boolean = false) =
         HistoryEntry(time, received, peer, "a.txt", "text/plain", 1, 10, null, null)
 
+    private val key = "one".toByteArray()
+
     private val desk = device('a', "Desk PC", pairedAt = 10)
     private val laptop = device('b', "Laptop", pairedAt = 20)
     private val phone = device('c', "Galaxy M35", pairedAt = 30)
@@ -43,33 +45,39 @@ class ShareTargetsTest {
     }
 
     @Test fun theIdStaysTheSameAndGivesNothingAway() {
-        val id = ShareTargets.idOf(desk.fingerprint)
-        assertEquals(id, ShareTargets.idOf(desk.fingerprint))
-        assertEquals(id, ShareTargets.idOf(desk.copy(name = "New name", address = "10.0.0.2").fingerprint))
-        assertNotEquals(id, ShareTargets.idOf(laptop.fingerprint))
+        val id = ShareTargets.idOf(key, desk.fingerprint)
+        assertEquals(id, ShareTargets.idOf(key, desk.fingerprint))
+        assertEquals(id, ShareTargets.idOf(key, desk.copy(name = "New name", address = "10.0.0.2").fingerprint))
+        assertNotEquals(id, ShareTargets.idOf(key, laptop.fingerprint))
         assertEquals(16, id.length)
         assertFalse(desk.fingerprint.contains(id))
         assertFalse(id.contains(desk.address!!))
         assertFalse(desk.linkSecret!!.contains(id))
     }
 
+    @Test fun anotherAppCannotWorkOutAnIdWithoutThisPhonesKey() {
+        val forged = ShareTargets.idOf("another".toByteArray(), desk.fingerprint)
+        assertNotEquals(ShareTargets.idOf(key, desk.fingerprint), forged)
+        assertNull(ShareTargets.match(key, forged, listOf(desk)))
+    }
+
     @Test fun theChosenDeviceIsFoundByItsId() {
         val paired = listOf(desk, laptop, phone)
-        paired.forEach { assertEquals(it, ShareTargets.match(ShareTargets.idOf(it.fingerprint), paired)) }
+        paired.forEach { assertEquals(it, ShareTargets.match(key, ShareTargets.idOf(key, it.fingerprint), paired)) }
     }
 
     @Test fun unknownAndStaleIdsMatchNothing() {
         val paired = listOf(desk, laptop)
-        assertNull("no longer paired", ShareTargets.match(ShareTargets.idOf(phone.fingerprint), paired))
-        assertNull("the fingerprint is not an id", ShareTargets.match(desk.fingerprint, paired))
-        listOf(null, "", " ", "x".repeat(100_000), ShareTargets.idOf(desk.fingerprint).uppercase() + "0", ShareTargets.idOf(desk.fingerprint).dropLast(1))
-            .forEach { assertNull(ShareTargets.match(it, paired)) }
-        assertNull(ShareTargets.match(ShareTargets.idOf(desk.fingerprint), emptyList()))
+        assertNull("no longer paired", ShareTargets.match(key, ShareTargets.idOf(key, phone.fingerprint), paired))
+        assertNull("the fingerprint is not an id", ShareTargets.match(key, desk.fingerprint, paired))
+        listOf(null, "", " ", "x".repeat(100_000), ShareTargets.idOf(key, desk.fingerprint).uppercase() + "0", ShareTargets.idOf(key, desk.fingerprint).dropLast(1))
+            .forEach { assertNull(ShareTargets.match(key, it, paired)) }
+        assertNull(ShareTargets.match(key, ShareTargets.idOf(key, desk.fingerprint), emptyList()))
     }
 
     @Test fun oneOfSeveralNamesakesIsStillTheOneChosen() {
         val twin = device('b', "Desk PC")
-        assertTrue(ShareTargets.match(ShareTargets.idOf(twin.fingerprint), listOf(desk, twin)) === twin)
+        assertTrue(ShareTargets.match(key, ShareTargets.idOf(key, twin.fingerprint), listOf(desk, twin)) === twin)
     }
 
     @Test fun sharingWhileSendingJoinsOnlyWhenItGoesToTheSameDevice() {

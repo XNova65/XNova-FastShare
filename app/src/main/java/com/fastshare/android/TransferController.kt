@@ -1031,7 +1031,9 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     @Volatile private var latestShare: Any? = null
 
     /** The paired device a share sheet id stands for, or null when it is not (or no longer) paired. */
-    fun shareTarget(id: String?): TrustedDevice? = com.fastshare.android.model.ShareTargets.match(id, trust?.all.orEmpty())
+    fun shareTarget(id: String?): TrustedDevice? = appContext?.let {
+        com.fastshare.android.model.ShareTargets.match(ShareShortcuts.key(it), id, trust?.all.orEmpty())
+    }
 
     /** Sends [files] to [device] if it can be reached; otherwise they stay chosen and a message says so. */
     private fun sendWhenFound(context: Context, device: TrustedDevice, files: List<SelectedFile>, share: Any) {
@@ -1062,6 +1064,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         if (noWifi) return (listed ?: known)?.takeIf { !it.isPhone && device.linkSecret != null && _state.value.useBluetooth }
         return runCatching { LanDiscoveryService().discover(_state.value.receiverSession?.deviceId.orEmpty(), 2_500) { } }.getOrElse { emptyList() }
             .firstOrNull { it.certificateFingerprint == device.fingerprint }
+            // Or the screen's own search, running at the same time, heard it.
+            ?: _state.value.nearbyReceivers.firstOrNull { it.certificateFingerprint == device.fingerprint }?.takeIf(::reachable)
     }
 
     /**

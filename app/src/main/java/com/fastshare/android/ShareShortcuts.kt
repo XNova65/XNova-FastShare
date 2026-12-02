@@ -26,11 +26,21 @@ object ShareShortcuts {
         data class Device(val id: String, val fingerprint: String, val name: String, val phone: Boolean, val photoTag: String?)
     }
 
+    /** This phone's own random key behind the ids. */
+    @Synchronized
+    fun key(context: Context): ByteArray {
+        val prefs = context.getSharedPreferences("share-targets", Context.MODE_PRIVATE)
+        val saved = prefs.getString("key", null)
+            ?: ByteArray(32).also(java.security.SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
+                .also { prefs.edit().putString("key", it).apply() }
+        return saved.toByteArray()
+    }
+
     fun shown(context: Context, paired: List<TrustedDevice>, history: List<HistoryEntry>): Shown = Shown(
         ShareTargets.rank(paired, history, ShortcutManagerCompat.getMaxShortcutCountPerActivity(context)).map {
-            Shown.Device(ShareTargets.idOf(it.fingerprint), it.fingerprint, it.name, it.platform == "android", DeviceProfile.peerTag(context, it.fingerprint))
+            Shown.Device(ShareTargets.idOf(key(context), it.fingerprint), it.fingerprint, it.name, it.platform == "android", DeviceProfile.peerTag(context, it.fingerprint))
         },
-        paired.mapTo(HashSet()) { ShareTargets.idOf(it.fingerprint) },
+        paired.mapTo(HashSet()) { ShareTargets.idOf(key(context), it.fingerprint) },
     )
 
     /** False when Android put it off. */
