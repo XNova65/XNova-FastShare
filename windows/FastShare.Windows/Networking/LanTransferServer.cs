@@ -135,7 +135,9 @@ public sealed class LanTransferServer : IAsyncDisposable
         _deviceId = _identity.DeviceId;
         // Stable, so a paired device can reach this one without waiting to hear a beacon.
         _sessionId = _identity.DeviceId;
-        _listener = new TcpListener(address, _port);
+        // Listen on every interface (unless a test pins one): beacons go out on each Wi-Fi and cable network,
+        // so a phone on any of them must be able to connect, not just one on the preferred interface.
+        _listener = new TcpListener(_bindAddressOverride ?? IPAddress.Any, _port);
         _listener.Start(8);
         if (_port == 0) _port = ((IPEndPoint)_listener.LocalEndpoint).Port; // any free port (tests)
         _acceptTask = AcceptLoopAsync(_stop.Token);

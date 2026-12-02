@@ -36,12 +36,12 @@ public class LanTransferServerNetworkTests
     }
 
     [Fact]
-    public void WindowsDiscoveryUsesWifiBroadcastAndSkipsVirtualEthernetWhenWifiIsConnected()
+    public void WindowsDiscoveryKeepsOnlyWifiWhenWifiAndEthernetShareASubnet()
     {
         var candidates = new[]
         {
             new LanDiscoveryService.LanInterfaceCandidate(NetworkInterfaceType.Ethernet,
-                IPAddress.Parse("192.168.21.1"), IPAddress.Parse("255.255.255.0"), true),
+                IPAddress.Parse("192.168.0.20"), IPAddress.Parse("255.255.255.0"), true),
             new LanDiscoveryService.LanInterfaceCandidate(NetworkInterfaceType.Wireless80211,
                 IPAddress.Parse("192.168.0.105"), IPAddress.Parse("255.255.255.0"), true),
         };
@@ -68,5 +68,41 @@ public class LanTransferServerNetworkTests
 
         Assert.Equal(IPAddress.Parse("192.168.21.1"), endpoint.LocalAddress);
         Assert.Equal(IPAddress.Parse("192.168.21.255"), endpoint.BroadcastAddress);
+    }
+
+    [Fact]
+    public void WindowsDiscoveryAnnouncesOnWifiAndEthernetWhenTheyAreDifferentNetworks()
+    {
+        var candidates = new[]
+        {
+            new LanDiscoveryService.LanInterfaceCandidate(NetworkInterfaceType.Wireless80211,
+                IPAddress.Parse("192.168.0.105"), IPAddress.Parse("255.255.255.0"), true),
+            new LanDiscoveryService.LanInterfaceCandidate(NetworkInterfaceType.Ethernet,
+                IPAddress.Parse("10.0.0.7"), IPAddress.Parse("255.255.255.0"), true),
+        };
+
+        var endpoints = LanDiscoveryService.SelectBroadcastEndpoints(candidates);
+
+        Assert.Equal(2, endpoints.Count);
+        var wifi = Assert.Single(endpoints, item => item.LocalAddress.Equals(IPAddress.Parse("192.168.0.105")));
+        Assert.Equal(IPAddress.Parse("192.168.0.255"), wifi.BroadcastAddress);
+        var cable = Assert.Single(endpoints, item => item.LocalAddress.Equals(IPAddress.Parse("10.0.0.7")));
+        Assert.Equal(IPAddress.Parse("10.0.0.255"), cable.BroadcastAddress);
+    }
+
+    [Fact]
+    public void WindowsDiscoveryIgnoresEthernetWithoutGatewayEvenNextToWifiOnAnotherNetwork()
+    {
+        var candidates = new[]
+        {
+            new LanDiscoveryService.LanInterfaceCandidate(NetworkInterfaceType.Wireless80211,
+                IPAddress.Parse("192.168.0.105"), IPAddress.Parse("255.255.255.0"), true),
+            new LanDiscoveryService.LanInterfaceCandidate(NetworkInterfaceType.Ethernet,
+                IPAddress.Parse("192.168.21.1"), IPAddress.Parse("255.255.255.0"), false),
+        };
+
+        var endpoint = Assert.Single(LanDiscoveryService.SelectBroadcastEndpoints(candidates));
+
+        Assert.Equal(IPAddress.Parse("192.168.0.105"), endpoint.LocalAddress);
     }
 }

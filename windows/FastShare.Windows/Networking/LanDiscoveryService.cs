@@ -246,15 +246,18 @@ public sealed class LanDiscoveryService : IAsyncDisposable
                            !IPAddress.IsLoopback(item.LocalAddress) &&
                            !item.LocalAddress.ToString().StartsWith("169.254.", StringComparison.Ordinal))
             .ToArray();
-        var wifi = eligible.Where(item => item.Type == NetworkInterfaceType.Wireless80211).ToArray();
-        var selected = wifi.Length > 0 ? wifi : eligible.Where(item => item.Type == NetworkInterfaceType.Ethernet).ToArray();
-        return selected.Select(item =>
+        // Every Wi-Fi and cable network gets its own beacon, so phones on either one find this PC. Two
+        // interfaces on the same subnet would show phones this PC at two addresses; keep the Wi-Fi one.
+        var endpoints = new List<BroadcastEndpoint>();
+        foreach (var item in eligible.OrderBy(item => item.Type == NetworkInterfaceType.Wireless80211 ? 0 : 1))
         {
             var address = item.LocalAddress.GetAddressBytes();
             var mask = item.Ipv4Mask.GetAddressBytes();
-            var broadcast = address.Zip(mask, (ip, subnet) => (byte)(ip | ~subnet)).ToArray();
-            return new BroadcastEndpoint(new IPAddress(broadcast), item.LocalAddress);
-        }).ToArray();
+            var broadcast = new IPAddress(address.Zip(mask, (ip, subnet) => (byte)(ip | ~subnet)).ToArray());
+            if (endpoints.Any(existing => existing.BroadcastAddress.Equals(broadcast))) continue;
+            endpoints.Add(new BroadcastEndpoint(broadcast, item.LocalAddress));
+        }
+        return endpoints;
     }
 
     private static IReadOnlyList<BroadcastEndpoint> BroadcastEndpoints() => SelectBroadcastEndpoints(
