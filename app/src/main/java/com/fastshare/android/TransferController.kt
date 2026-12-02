@@ -1177,7 +1177,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         sentShown = null
         firstProgressNanos = 0L
         stopFlag = java.util.concurrent.atomic.AtomicBoolean(false)
-        _state.update { it.copy(turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…") }
+        // The results of an earlier send to several give way, so this device's own progress shows.
+        _state.update { it.copy(turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…", multiSend = null) }
         Thread({
             try {
                 // A file that can't be opened any more would fail mid-send (and leave the other side waiting).
@@ -1816,10 +1817,14 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         }
         Thread({
             var allDone = false
+            var files = emptyList<SelectedFile>()
             try {
                 // A file that can't be opened any more would fail every send part way through.
-                if (dropUnreadable() && _state.value.selectedFiles.isEmpty()) return@Thread
-                val files = _state.value.selectedFiles
+                if (dropUnreadable() && _state.value.selectedFiles.isEmpty()) {
+                    _state.update { it.copy(multiSend = null) }
+                    return@Thread
+                }
+                files = _state.value.selectedFiles
                 val ids = idsFor(files)
                 _state.update { it.copy(multiSend = it.multiSend?.copy(eachBytes = files.sumOf { f -> f.size })) }
                 val byId = targets.associateBy { it.deviceId }
@@ -1840,13 +1845,15 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             } finally {
                 multiSend = null
                 _state.update { it.copy(multiSend = it.multiSend?.copy(running = false)) }
+                val sent = files
                 // Each device's result stays a moment. When every one has the files, the screen starts fresh;
                 // otherwise the files stay chosen, to try the others again.
                 val shown = Any()
                 sentShown = shown
                 freshStart.postDelayed({
                     if (sentShown !== shown || _state.value.multiSend?.running != false) return@postDelayed
-                    _state.update { it.copy(multiSend = null, selectedFiles = if (allDone) emptyList() else it.selectedFiles) }
+                    // Files chosen again since (the list is usable while the results show) are left alone.
+                    _state.update { it.copy(multiSend = null, selectedFiles = if (allDone && it.selectedFiles == sent) emptyList() else it.selectedFiles) }
                 }, SENT_RESULT_MILLIS)
             }
         }, "FastShare-SendToSeveral").start()

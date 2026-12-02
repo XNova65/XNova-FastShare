@@ -558,6 +558,8 @@ public partial class MainWindow : Window
     {
         if (_host is not { } host || _transferStop is not null) return;
         _transferStop = new CancellationTokenSource();
+        // The results of an earlier send to several give way, so this device's own progress shows.
+        _severalShown.Clear();
         SetTransferEnabled(false);
         _transferClock = null;
         _lastMoved = null;
@@ -619,6 +621,8 @@ public partial class MainWindow : Window
 
     private void TogglePicked(string fingerprint)
     {
+        // Picking again: the results of the last send to several give way.
+        _severalShown.Clear();
         if (!_picked.Remove(fingerprint)) _picked.Add(fingerprint);
         RefreshDevices();
     }
