@@ -81,7 +81,6 @@ public partial class MainWindow : Window
             BluetoothCheck.IsChecked = host.Settings.UseBluetooth;
             (host.Settings.LinkMode switch { "direct" => SpeedDirect, "wifi" => SpeedWifi, _ => SpeedAuto }).IsChecked = true;
             ShowSpeedDetail(host.Settings.LinkMode);
-            OnlyMineCheck.IsChecked = host.Settings.OnlyMyDevices;
             _openWindowTimer.Tick += (_, _) => ShowOpenWindow();
             ShowOpenWindow();
             ShowSharedFolders();
@@ -874,46 +873,38 @@ public partial class MainWindow : Window
         host.ApplyBluetooth();
     }
 
-    private async void OnlyMine_Click(object sender, RoutedEventArgs e)
+    private void ReceiveChoice_Click(object sender, RoutedEventArgs e)
     {
-        if (_host is null) return;
-        try { await _host.SetOnlyMyDevicesAsync(OnlyMineCheck.IsChecked == true); }
-        catch (IOException error) { AppLog.Warn("Couldn't save settings", error); }
+        if (_host is not { } host || sender is not RadioButton { Tag: string name } || !Enum.TryParse<ReceiveChoice>(name, out var choice)) return;
+        host.ApplyReceiveChoice(choice);
         ShowOpenWindow();
     }
 
     private readonly DispatcherTimer _openWindowTimer = new() { Interval = TimeSpan.FromSeconds(1) };
 
-    /// <summary>"Receive from anyone for a while": shown only while "Only my devices" is on, with a countdown while it is open.</summary>
+    /// <summary>Who can send to this PC: ticks the choice in force, with a countdown while a timed one is open and a note while it is always on.</summary>
     private void ShowOpenWindow()
     {
-        var host = _host;
-        var only = host?.Policy.OnlyMyDevices == true;
-        OpenWindowRow.Visibility = only ? Visibility.Visible : Visibility.Collapsed;
-        var open = only && host!.Policy.Window.IsOpen;
-        OpenWindowButton.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
-        CloseWindowButton.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        if (open)
+        if (_host is not { } host) return;
+        var choice = ReceiveChoices.Current(host.Policy.OnlyMyDevices, host.Policy.Window);
+        (choice switch
         {
-            var left = host!.Policy.Window.Remaining;
+            ReceiveChoice.TwoMinutes => ReceiveTwo,
+            ReceiveChoice.TenMinutes => ReceiveTen,
+            ReceiveChoice.ThirtyMinutes => ReceiveThirty,
+            ReceiveChoice.Always => ReceiveAlways,
+            _ => ReceiveOnlyMine,
+        }).IsChecked = true;
+        var timed = ReceiveChoices.Minutes(choice) is not null;
+        if (timed)
+        {
+            var left = host.Policy.Window.Remaining;
             OpenWindowStatus.Text = $"Open to anyone · closes in {(int)left.TotalMinutes}:{left.Seconds:00}";
-            OpenWindowStatus.Visibility = Visibility.Visible;
         }
-        else OpenWindowStatus.Visibility = Visibility.Collapsed;
-        if (only && open && !_openWindowTimer.IsEnabled) _openWindowTimer.Start();
-        else if (!open) _openWindowTimer.Stop();
-    }
-
-    private void OpenWindow_Click(object sender, RoutedEventArgs e)
-    {
-        _host?.Policy.Window.Open(FastShare.Windows.Networking.ReceiveWindow.DefaultMinutes);
-        ShowOpenWindow();
-    }
-
-    private void CloseWindow_Click(object sender, RoutedEventArgs e)
-    {
-        _host?.Policy.Window.Close();
-        ShowOpenWindow();
+        else OpenWindowStatus.Text = choice == ReceiveChoice.Always ? "Open to anyone · always on, until you switch it off" : "";
+        OpenWindowStatus.Visibility = OpenWindowStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (timed && !_openWindowTimer.IsEnabled) _openWindowTimer.Start();
+        else if (!timed) _openWindowTimer.Stop();
     }
 
     private void OpenDownloads_Click(object sender, RoutedEventArgs e)

@@ -14,14 +14,21 @@ class ReceiveWindow(private val now: () -> Long = System::currentTimeMillis) {
 
     val remainingMillis: Long get() = (openUntil - now()).coerceAtLeast(0L)
 
+    /** The minutes it was last opened for, so the picker can show which choice is running; 0 after it is closed. */
+    @Volatile
+    var openedMinutes: Int = 0
+        private set
+
     /** Opens it for [minutes]; only 2, 10 and 30 are offered, anything else becomes 10. Opening again restarts the countdown. */
     fun open(minutes: Int) {
         val allowed = if (minutes in OFFERED_MINUTES) minutes else DEFAULT_MINUTES
+        openedMinutes = allowed
         openUntil = now() + allowed * 60_000L
     }
 
     fun close() {
         openUntil = 0L
+        openedMinutes = 0
     }
 
     /** True when a sender that is not paired should be turned away. */

@@ -199,20 +199,27 @@ public partial class App : Application
     {
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("Open FastShare", null, (_, _) => ShowMainWindow());
-        // "Receive from anyone for a while": only shown while "Only my devices" is on, because only then are strangers turned away.
-        var openForAnyone = new Forms.ToolStripMenuItem($"Receive from anyone · {Networking.ReceiveWindow.DefaultMinutes} min", null,
-            (_, _) => Host?.Policy.Window.Open(Networking.ReceiveWindow.DefaultMinutes)) { Visible = false };
-        var closeWindow = new Forms.ToolStripMenuItem("Close the open window", null, (_, _) => Host?.Policy.Window.Close()) { Visible = false };
-        menu.Items.Add(openForAnyone);
-        menu.Items.Add(closeWindow);
+        // Who can send without being paired: one radio-style group, the choice in force is ticked.
+        var receiveItems = new (Networking.ReceiveChoice Choice, string Text)[]
+        {
+            (Networking.ReceiveChoice.OnlyMyDevices, "Only my devices"),
+            (Networking.ReceiveChoice.TwoMinutes, "Anyone · 2 minutes"),
+            (Networking.ReceiveChoice.TenMinutes, "Anyone · 10 minutes"),
+            (Networking.ReceiveChoice.ThirtyMinutes, "Anyone · 30 minutes"),
+            (Networking.ReceiveChoice.Always, "Anyone · always on"),
+        }.Select(entry => (entry.Choice, entry.Text, Item: new Forms.ToolStripMenuItem(entry.Text, null, (_, _) => Host?.ApplyReceiveChoice(entry.Choice)))).ToArray();
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        foreach (var entry in receiveItems) menu.Items.Add(entry.Item);
+        menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Opening += (_, _) =>
         {
-            var only = Host?.Policy.OnlyMyDevices == true;
-            var window = Host?.Policy.Window;
-            openForAnyone.Visible = only && window?.IsOpen != true;
-            closeWindow.Visible = only && window?.IsOpen == true;
-            if (window?.IsOpen == true)
-                closeWindow.Text = $"Close the open window ({(int)window.Remaining.TotalMinutes}:{window.Remaining.Seconds:00} left)";
+            var current = Host is { } host ? Networking.ReceiveChoices.Current(host.Policy.OnlyMyDevices, host.Policy.Window) : Networking.ReceiveChoice.Always;
+            foreach (var (choice, text, item) in receiveItems)
+            {
+                item.Checked = choice == current;
+                var left = Host?.Policy.Window.Remaining ?? TimeSpan.Zero;
+                item.Text = item.Checked && Networking.ReceiveChoices.Minutes(choice) is not null ? $"{text} ({(int)left.TotalMinutes}:{left.Seconds:00} left)" : text;
+            }
         };
         menu.Items.Add("Quit", null, async (_, _) => await QuitAsync());
         _tray = new Forms.NotifyIcon { Icon = AppIcon(), Text = "FastShare", Visible = true, ContextMenuStrip = menu };

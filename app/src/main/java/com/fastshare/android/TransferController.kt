@@ -690,8 +690,9 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     /** "Receive from anyone for a while": lets strangers send, with "Only my devices" still on, until it closes by itself. */
     val receiveWindow = com.fastshare.android.network.ReceiveWindow()
 
-    fun openReceiveWindow(minutes: Int) {
-        receiveWindow.open(minutes)
+    /** Applies one of the five receive choices: only my devices, anyone for 2, 10 or 30 minutes, or anyone until switched off. */
+    fun chooseReceive(choice: com.fastshare.android.network.ReceiveChoice) {
+        choice.apply(receiveWindow, ::setOnlyMyDevices)
         _state.update { it.copy(receiveOpenUntil = receiveWindow.openUntil) }
     }
 

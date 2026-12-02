@@ -341,13 +341,20 @@ public sealed class BackgroundHost : IAsyncDisposable
         await EnsureReceiverAsync().ConfigureAwait(false);
     }
 
-    public async Task SetOnlyMyDevicesAsync(bool value)
+    private void SetOnlyMyDevices(bool value)
     {
         Settings.OnlyMyDevices = value;
         Policy.OnlyMyDevices = value;
         Settings.Save();
-        await Task.CompletedTask.ConfigureAwait(false);
     }
+
+    /// <summary>One of the five receive choices: only my devices, anyone for 2, 10 or 30 minutes, or anyone until switched off.</summary>
+    public void ApplyReceiveChoice(ReceiveChoice choice) => choice.Apply(Policy.Window, value =>
+    {
+        // A settings file that won't save must not stop the door from opening or closing.
+        try { SetOnlyMyDevices(value); }
+        catch (IOException error) { AppLog.Warn("Couldn't save settings", error); }
+    });
 
     public LanTransferServer CreateCodeReceiver(Action<string> status) => new(PrivateRoot, Downloads, (offer, token) => ApproveOffer(offer, token),
         Progress, status, System.Net.IPAddress.Any, identity: Identity, trust: Trust, policy: Policy,

@@ -349,21 +349,20 @@
                             </StackPanel>
                         </CheckBox>
                         <Border Height="1" Background="#1AFFFFFF" />
-                        <CheckBox x:Name="OnlyMineCheck" Style="{StaticResource GlassSwitch}" Margin="0,12" Click="OnlyMine_Click">
-                            <StackPanel>
-                                <TextBlock Text="Only my devices" FontSize="15" FontWeight="SemiBold" />
-                                <TextBlock Text="Refuse files from anything that isn't paired, without showing a prompt." Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,0" />
-                            </StackPanel>
-                        </CheckBox>
-                        <!-- Only while "Only my devices" is on: a door the person can open for a few minutes. -->
-                        <StackPanel x:Name="OpenWindowRow" Visibility="Collapsed" Margin="0,0,0,12">
-                            <TextBlock x:Name="OpenWindowStatus" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Mint}" Margin="0,0,0,8" />
-                            <StackPanel Orientation="Horizontal">
-                                <Button x:Name="OpenWindowButton" Style="{StaticResource QuietButton}" Content="Receive from anyone · 10 min" Click="OpenWindow_Click"
-                                        AutomationProperties.Name="Receive from anyone for 10 minutes" />
-                                <Button x:Name="CloseWindowButton" Style="{StaticResource QuietButton}" Content="Close now" Click="CloseWindow_Click" Margin="8,0,0,0"
-                                        AutomationProperties.Name="Close the open window now" />
-                            </StackPanel>
+                        <!-- Who can send without being paired: only my devices, anyone for a while, or anyone until switched off. -->
+                        <StackPanel Margin="0,12,0,12">
+                            <TextBlock Text="Who can send to this PC" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock Text="Only my devices refuses anything that isn't paired, without a prompt. Anyone nearby can ask to send, and you still choose Accept or Decline." Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,10" />
+                            <Border Background="{StaticResource Glass}" CornerRadius="20" Padding="4" HorizontalAlignment="Left">
+                                <WrapPanel>
+                                    <RadioButton x:Name="ReceiveOnlyMine" Tag="OnlyMyDevices" GroupName="ReceiveChoice" Content="Only my devices" Style="{StaticResource SegmentButton}" Click="ReceiveChoice_Click" />
+                                    <RadioButton x:Name="ReceiveTwo" Tag="TwoMinutes" GroupName="ReceiveChoice" Content="Anyone · 2 min" Style="{StaticResource SegmentButton}" Click="ReceiveChoice_Click" />
+                                    <RadioButton x:Name="ReceiveTen" Tag="TenMinutes" GroupName="ReceiveChoice" Content="Anyone · 10 min" Style="{StaticResource SegmentButton}" Click="ReceiveChoice_Click" />
+                                    <RadioButton x:Name="ReceiveThirty" Tag="ThirtyMinutes" GroupName="ReceiveChoice" Content="Anyone · 30 min" Style="{StaticResource SegmentButton}" Click="ReceiveChoice_Click" />
+                                    <RadioButton x:Name="ReceiveAlways" Tag="Always" GroupName="ReceiveChoice" Content="Anyone · always on" Style="{StaticResource SegmentButton}" Click="ReceiveChoice_Click" />
+                                </WrapPanel>
+                            </Border>
+                            <TextBlock x:Name="OpenWindowStatus" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Mint}" Margin="0,8,0,0" />
                         </StackPanel>
                     </StackPanel>
                 </Border>

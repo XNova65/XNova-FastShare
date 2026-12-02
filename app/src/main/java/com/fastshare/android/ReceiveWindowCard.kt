@@ -31,7 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fastshare.android.model.UiState
-import com.fastshare.android.network.ReceiveWindow
+import com.fastshare.android.network.ReceiveChoice
 import kotlinx.coroutines.delay
 
 private val Ink = Color(0xFF0E1014)
@@ -52,27 +52,43 @@ fun countdownText(remainingMillis: Long): String {
     return "%d:%02d".format(seconds / 60, seconds % 60)
 }
 
-/** Opens under the hero card from the "Only your devices" chip: how long strangers may send. */
+/** The pick panel's note about "Always", plain words. */
+const val ALWAYS_ON_NOTE = "Always on: anyone nearby can ask to send until you switch it off. You still choose Accept or Decline."
+
+/** Opens under the hero card from the receive chip: how long strangers may send, or "Always" until switched off. */
 @Composable
-fun WindowPickPanel(controller: TransferController, onDone: () -> Unit) {
+fun WindowPickPanel(current: ReceiveChoice, controller: TransferController, onDone: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    // The chosen one is the white pill; with a timed or "only my devices" state the usual 10 minutes stays the suggestion.
+    val highlighted = if (current == ReceiveChoice.Always) ReceiveChoice.Always else ReceiveChoice.TenMinutes
+    val options = listOf(
+        ReceiveChoice.TwoMinutes to "2 min", ReceiveChoice.TenMinutes to "10 min", ReceiveChoice.ThirtyMinutes to "30 min",
+        ReceiveChoice.Always to "Always",
+    )
     Column(Modifier.fillMaxWidth().fsPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Receive from anyone for", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-        Text("Then it closes by itself. You still choose Accept or Decline for every file.", color = FsSoftText, fontSize = 12.5.sp, lineHeight = 17.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ReceiveWindow.OFFERED_MINUTES.forEach { minutes ->
-                val suggested = minutes == ReceiveWindow.DEFAULT_MINUTES
+        Text("Receive from anyone", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text("Pick how long. You still choose Accept or Decline.", color = FsSoftText, fontSize = 12.5.sp, lineHeight = 17.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (choice, label) ->
+                val chosen = choice == highlighted
                 Box(
                     Modifier.weight(1f).heightIn(min = 48.dp).clip(FsShape.Pill)
-                        .background(if (suggested) Color.White else Color.Transparent)
-                        .border(1.dp, if (suggested) Color.White else Color(0x66FFFFFF), FsShape.Pill)
-                        .clickable(role = Role.Button, onClickLabel = "Receive from anyone for $minutes minutes") {
-                            controller.openReceiveWindow(minutes); onDone()
-                        },
+                        .background(if (chosen) Color.White else Color.Transparent)
+                        .border(1.dp, if (chosen) Color.White else Color(0x66FFFFFF), FsShape.Pill)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (choice == ReceiveChoice.Always) "Receive from anyone, always on" else "Receive from anyone for ${choice.minutes} minutes",
+                        ) { controller.chooseReceive(choice); onDone() },
                     contentAlignment = Alignment.Center,
-                ) { Text("$minutes min", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (suggested) Ink else colors.onSurface) }
+                ) { Text(label, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, color = if (chosen) Ink else colors.onSurface) }
             }
         }
+        Text(ALWAYS_ON_NOTE, color = FsSoftText, fontSize = 12.5.sp, lineHeight = 17.sp)
+        if (current == ReceiveChoice.Always) TextButton(
+            onClick = { controller.chooseReceive(ReceiveChoice.OnlyMyDevices); onDone() },
+            colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+            modifier = Modifier.fillMaxWidth().border(1.dp, Color(0x66FFFFFF), FsShape.Pill),
+        ) { Text("Only my devices", fontWeight = FontWeight.SemiBold) }
         TextButton(
             onClick = onDone, colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
             modifier = Modifier.fillMaxWidth().border(1.dp, Color(0x4DFFFFFF), FsShape.Pill),

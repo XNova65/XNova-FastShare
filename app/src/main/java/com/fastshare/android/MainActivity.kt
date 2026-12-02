@@ -128,6 +128,7 @@ import com.fastshare.android.model.NearbyReceiver
 import com.fastshare.android.model.SelectedFile
 import com.fastshare.android.model.TransferProgress
 import com.fastshare.android.model.UiState
+import com.fastshare.android.network.ReceiveChoice
 import com.fastshare.android.turbo.TurboOffer
 import com.fastshare.android.turbo.TurboScanner
 import kotlinx.coroutines.Dispatchers
@@ -832,6 +833,7 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
     // The hero card's status chips and the panel each one opens below it.
     val setup = rememberSetupStatus(state, controller)
     val windowLeft = rememberWindowRemaining(state)
+    val receiveChoice = ReceiveChoice.current(state.onlyMyDevices, controller.receiveWindow)
     val windowTotal = remember(state.receiveOpenUntil) { (state.receiveOpenUntil - System.currentTimeMillis()).coerceAtLeast(1L) }
     var panel by remember { mutableStateOf(ReceivePanel.None) }
     Column(
@@ -860,15 +862,12 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
                 Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
                 if (transfer == null && !done && !connecting) {
                     // Status chips like the style guide: green when all is well, amber when something needs doing.
-                    val showWindow = state.onlyMyDevices
                     val showSetup = setup.needsAttention
-                    if (showWindow || showSetup) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (showWindow) {
-                            if (windowLeft > 0L) FsChip("Open to anyone · ${countdownText(windowLeft)}", successTone()) {
-                                panel = if (panel == ReceivePanel.Open) ReceivePanel.None else ReceivePanel.Open
-                            } else FsChip("Only your devices", successTone()) {
-                                panel = if (panel == ReceivePanel.Pick) ReceivePanel.None else ReceivePanel.Pick
-                            }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (windowLeft > 0L) FsChip("Open to anyone · ${countdownText(windowLeft)}", successTone()) {
+                            panel = if (panel == ReceivePanel.Open) ReceivePanel.None else ReceivePanel.Open
+                        } else FsChip(if (receiveChoice == ReceiveChoice.Always) "Open to anyone · always" else "Only your devices", successTone()) {
+                            panel = if (panel == ReceivePanel.Pick) ReceivePanel.None else ReceivePanel.Pick
                         }
                         if (showSetup) FsChip("${setup.missing} ${if (setup.missing == 1) "setting" else "settings"} left", Color(0xFFFFB547)) {
                             panel = if (panel == ReceivePanel.Setup) ReceivePanel.None else ReceivePanel.Setup
@@ -880,7 +879,7 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
         DetailsCard(transfer, state.viaDirectLink)
         // What a chip in the hero card opens, right under it.
         AnimatedVisibility(panel == ReceivePanel.Setup && setup.needsAttention) { SetupPanel(setup) { panel = ReceivePanel.None } }
-        AnimatedVisibility(panel == ReceivePanel.Pick && state.onlyMyDevices && windowLeft == 0L) { WindowPickPanel(controller) { panel = ReceivePanel.None } }
+        AnimatedVisibility(panel == ReceivePanel.Pick && windowLeft == 0L) { WindowPickPanel(receiveChoice, controller) { panel = ReceivePanel.None } }
         AnimatedVisibility(panel == ReceivePanel.Open && windowLeft > 0L) { WindowOpenPanel(windowLeft, windowTotal, controller) { panel = ReceivePanel.None } }
         if (!done && transfer == null && !connecting) RecentlyReceived(state, onSeeAll)
         ErrorLine(state.error.takeIf { state.activeDeviceId == null })
