@@ -83,18 +83,27 @@ public static class ToastCopy
     /// <summary>"1.2 of 1.8 GB": both in the unit of the total, as in <see cref="Ui.Sizes"/> (1 GB = 1,000,000,000 bytes).</summary>
     public static string SizeOfTotal(long done, long total)
     {
-        var (divisor, unit) = total switch
-        {
-            < 1_000 => (1d, "B"),
-            < 999_950 => (1e3, "KB"),
-            < 999_950_000 => (1e6, "MB"),
-            < 999_950_000_000 => (1e9, "GB"),
-            _ => (1e12, "TB"),
-        };
+        var (divisor, unit) = UnitOf(total);
         done = Math.Clamp(done, 0, Math.Max(0, total));
         var format = unit == "B" ? "{0:0} of {1:0} {2}" : "{0:0.0} of {1:0.0} {2}";
         return string.Format(CultureInfo.InvariantCulture, format, done / divisor, Math.Max(0, total) / divisor, unit);
     }
+
+    /// <summary>"1.8 GB": the total as the receiving toast showed it, so the done toast that replaces it says the same.</summary>
+    public static string Size(long bytes)
+    {
+        var (divisor, unit) = UnitOf(bytes);
+        return string.Format(CultureInfo.InvariantCulture, unit == "B" ? "{0:0} {1}" : "{0:0.0} {1}", Math.Max(0, bytes) / divisor, unit);
+    }
+
+    private static (double Divisor, string Unit) UnitOf(long bytes) => bytes switch
+    {
+        < 1_000 => (1d, "B"),
+        < 999_950 => (1e3, "KB"),
+        < 999_950_000 => (1e6, "MB"),
+        < 999_950_000_000 => (1e9, "GB"),
+        _ => (1e12, "TB"),
+    };
 
     /// <summary>"72 MB/s · 9 s left". Empty until there is a speed.</summary>
     public static string SpeedAndTimeLeft(long bytesPerSecond, long remainingBytes)
@@ -130,7 +139,7 @@ public static class ToastCopy
     {
         var name = Path.GetFileName(folder.TrimEnd('\\', '/'));
         if (string.IsNullOrEmpty(name)) name = folder;
-        return $"Saved to {name} · {Ui.Sizes.Format(totalBytes)} · {(fileCount == 1 ? "checked" : "every file checked")}";
+        return $"Saved to {name} · {Size(totalBytes)} · {(fileCount == 1 ? "checked" : "every file checked")}";
     }
 }
 
@@ -165,7 +174,10 @@ public static class ToastXml
         };
     }
 
-    /// <summary>The received files: up to three pictures side by side, then Open and Show in folder.</summary>
+    /// <summary>
+    /// The received files: up to three pictures side by side, then Open and Show in folder. Clicking the toast itself shows
+    /// the folder, never runs the file: people click a toast just to dismiss it, and the file may be a program.
+    /// </summary>
     public static string Done(string title, string detail, IReadOnlyList<string> pictureFiles, ToastAction open, ToastAction showInFolder)
     {
         var content = new List<XElement> { new("text", title), new("text", detail) };
@@ -173,7 +185,7 @@ public static class ToastXml
         if (pictures.Length > 0)
             content.Add(new XElement("group", pictures.Select(picture => new XElement("subgroup",
                 new XElement("image", new XAttribute("src", new Uri(picture).AbsoluteUri), new XAttribute("hint-removeMargin", "true"))))));
-        return Toast(ToastClick.For(open), content,
+        return Toast(ToastClick.For(showInFolder), content,
             [Button("Open", ToastClick.For(open)), Button("Show in folder", ToastClick.For(showInFolder))]);
     }
 

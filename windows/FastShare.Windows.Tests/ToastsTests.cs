@@ -42,7 +42,8 @@ public sealed class ToastsTests
         Assert.Equal("2 photos from Pixel 8", ToastCopy.DoneTitle(["a.jpg", "b.png"], 2, "Pixel 8"));
         Assert.Equal("Venice trip.mp4 from Pixel 8", ToastCopy.DoneTitle(["Venice trip.mp4"], 1, "Pixel 8"));
         Assert.Equal("1 file from Pixel 8", ToastCopy.DoneTitle([], 1, "Pixel 8"));
-        Assert.Equal("Saved to Downloads · 1.80 GB · every file checked", ToastCopy.DoneDetail(@"C:\Users\someone\Downloads", 1_800_000_000, 3));
+        Assert.Equal("Saved to Downloads · 1.8 GB · every file checked", ToastCopy.DoneDetail(@"C:\Users\someone\Downloads", 1_800_000_000, 3));
+        Assert.Equal("Saved to Downloads · 512 B · checked", ToastCopy.DoneDetail(@"C:\Users\someone\Downloads", 512, 1));
         Assert.Equal("Saved to Pictures · 2.5 MB · checked", ToastCopy.DoneDetail(@"D:\Pictures\", 2_500_000, 1));
         Assert.Equal(@"Saved to D:\ · 2.5 MB · checked", ToastCopy.DoneDetail(@"D:\", 2_500_000, 1));
     }
@@ -110,7 +111,8 @@ public sealed class ToastsTests
         Assert.Equal(["Open", "Show in folder"], buttons.Select(button => button.Attribute("content")?.Value));
         Assert.Equal(new ToastAction(ToastActionKind.Open, @"C:\Downloads"), ToastAction.Parse(buttons[0].Attribute("arguments")?.Value));
         Assert.Equal(new ToastAction(ToastActionKind.ShowInFolder, @"C:\Downloads\a.mp4"), ToastAction.Parse(buttons[1].Attribute("arguments")?.Value));
-        Assert.Equal(ToastActionKind.Open, ToastAction.Parse(toast.Root?.Attribute("launch")?.Value)?.Kind);
+        // Clicking the toast itself never runs a received file.
+        Assert.Equal(ToastActionKind.ShowInFolder, ToastAction.Parse(toast.Root?.Attribute("launch")?.Value)?.Kind);
     }
 
     [Fact]
