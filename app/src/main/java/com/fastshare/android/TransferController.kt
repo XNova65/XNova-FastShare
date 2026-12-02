@@ -55,6 +55,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         const val HELD_LINK_GRACE_MILLIS = 3 * 60_000L
         /** A device not heard from for this long is taken off the list. */
         const val PEER_GONE_MILLIS = 25_000L
+        /** How long an offer waits for Accept or Decline before it is declined. */
+        const val OFFER_TIMEOUT_MILLIS = 2 * 60_000L
         val shared = TransferController()
         private const val PREFS = "settings"
 
@@ -1850,9 +1852,10 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val latch = CountDownLatch(1)
         offerDecisionLatch = latch
         _state.update { it.copy(incomingOffer = offer, lastSender = offer.senderName, incomingFiles = offer.files, error = null, doneTitle = null, turboSummary = null, status = "Review incoming files") }
-        if (!appVisible) appContext?.let { TransferService.notifyIncoming(it, offer) }
+        val deadline = android.os.SystemClock.elapsedRealtime() + OFFER_TIMEOUT_MILLIS
+        appContext?.let { ask(it, offer, deadline) }
         return try {
-            val accepted = latch.await(2, TimeUnit.MINUTES) && offerDecision
+            val accepted = latch.await(OFFER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS) && offerDecision
             // A declined Turbo offer ends the session, so the phone leaves the link straight away.
             if (!accepted) turboDone?.countDown()
             accepted
@@ -1861,8 +1864,37 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             false
         } finally {
             offerDecisionLatch = null
-            appContext?.let(TransferService::clearPrompts)
+            // Cleared first, so a notification still being put up for the accept card sees the offer is gone.
             _state.update { it.copy(incomingOffer = null) }
+            appContext?.let(TransferService::clearPrompts)
+        }
+    }
+
+    /**
+     * Asks wherever the person is looking (Penpot board 30): over another app the card drops from the top and the
+     * notification stays quiet; on the home screen, locked, or without "Display over other apps", the notification
+     * asks as before; with FastShare on screen its own sheet does.
+     */
+    private fun ask(context: Context, offer: IncomingOffer, deadline: Long) {
+        val surface = com.fastshare.android.receive.AcceptSurface.choose(
+            overlayAllowed = android.provider.Settings.canDrawOverlays(context),
+            locked = !com.fastshare.android.receive.HomeDetector.inUse(context),
+            onHome = !appVisible && com.fastshare.android.receive.HomeDetector.onHomeScreen(context),
+            appInFront = appVisible,
+        )
+        AppLog.i("Asking to accept: $surface")
+        when (surface) {
+            com.fastshare.android.receive.AcceptSurface.IN_APP_SHEET -> Unit
+            com.fastshare.android.receive.AcceptSurface.DROP_CARD -> {
+                val answers = com.fastshare.android.receive.AcceptDropCard.Answers(::acceptOffer, ::rejectOffer, ::declineAndBlock)
+                com.fastshare.android.receive.AcceptDropCard.show(context, offer, deadline, OFFER_TIMEOUT_MILLIS, answers) { up ->
+                    // Only quiet once the card is really up; if it couldn't be shown the notification pops up as before.
+                    // Not when the offer was already answered or timed out while the card was being put up.
+                    if (_state.value.incomingOffer === offer) TransferService.notifyIncoming(context, offer, quiet = up)
+                    else if (up) com.fastshare.android.receive.AcceptDropCard.dismiss()
+                }
+            }
+            else -> TransferService.notifyIncoming(context, offer)
         }
     }
 

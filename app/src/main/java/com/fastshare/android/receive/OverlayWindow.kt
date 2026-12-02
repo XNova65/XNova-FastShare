@@ -54,6 +54,13 @@ class OverlayWindow(
         return attached
     }
 
+    /** Moves the window up or down (for a window placed from the top), e.g. to slide it in. */
+    fun moveTo(y: Int) {
+        if (!attached || params.y == y) return
+        params.y = y
+        runCatching { windows.updateViewLayout(view, params) }
+    }
+
     fun close() {
         if (!attached) return
         attached = false
@@ -90,6 +97,19 @@ class OverlayWindow(
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
         ).apply { gravity = Gravity.TOP }
+
+        /**
+         * A card at the top, only as big as the card itself, so the app around and below it keeps taking
+         * touches (the status bar too). Starts at [y] from the top; it may sit above the screen to slide in.
+         */
+        fun drop(width: Int, y: Int) = base(
+            width, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            this.y = y
+        }
 
         /**
          * The edge light. It never takes touches; Android only lets touches pass through an overlay

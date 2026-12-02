@@ -307,8 +307,11 @@ class TransferService : Service() {
             context.stopService(Intent(context, TransferService::class.java))
         }
 
-        /** Someone who isn't paired wants to send, and the app isn't on screen. */
-        fun notifyIncoming(context: Context, offer: IncomingOffer) {
+        /**
+         * Someone who isn't paired wants to send, and the app isn't on screen. [quiet] while the accept card is over
+         * the app in front: the notification is then only where the question waits, so it doesn't pop up a second time.
+         */
+        fun notifyIncoming(context: Context, offer: IncomingOffer, quiet: Boolean = false) {
             if (!canNotify(context)) return
             createChannels(context)
             // Penpot "File type icons", board 29: a short title that fits the collapsed pop-up, what and how big under it,
@@ -322,8 +325,9 @@ class TransferService : Service() {
             val picture = offer.previews.firstNotNullOfOrNull(OfferPictures::decode)
             val warning = com.fastshare.android.model.RiskyFiles.note(offer.files.map { it.name })
             val details = listOfNotNull(line, warning?.let { "⚠ $it" }).joinToString("\n")
-            val builder = NotificationCompat.Builder(context, CHANNEL_INCOMING)
+            val builder = NotificationCompat.Builder(context, if (quiet) CHANNEL_TRANSFERS else CHANNEL_INCOMING)
                 .setSmallIcon(com.fastshare.android.R.drawable.ic_stat_fastshare).setColor(0xFF7C5CFF.toInt())
+                .setSilent(quiet)
                 .setContentTitle(IncomingPrompt.title(offer))
                 .setContentText(warning?.let { "⚠ $it" } ?: line)
                 .setLargeIcon(icon)
@@ -334,7 +338,7 @@ class TransferService : Service() {
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setContentIntent(openAppIntent(context))
                 .setAutoCancel(true)
-                .setTimeoutAfter(120_000)
+                .setTimeoutAfter(TransferController.OFFER_TIMEOUT_MILLIS)
                 .addAction(0, "Decline", serviceAction(context, ACTION_DECLINE, 2))
                 .addAction(0, "Accept", serviceAction(context, ACTION_ACCEPT, 3))
             // Only for a device that isn't paired: a paired one is removed from My devices instead.
@@ -419,6 +423,7 @@ class TransferService : Service() {
             val manager = context.getSystemService(NotificationManager::class.java)
             manager.cancel(INCOMING_ID)
             manager.cancel(PAIRING_ID)
+            com.fastshare.android.receive.AcceptDropCard.dismiss()
         }
 
         private fun serviceAction(context: Context, action: String, code: Int) = PendingIntent.getService(
