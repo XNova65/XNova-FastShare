@@ -44,7 +44,7 @@ public partial class ReceiveCard : Window
     }
 
     /// <summary>Hidden while the main window is in front, since it already shows the transfer.</summary>
-    private static bool MainWindowInFront() =>
+    internal static bool MainWindowInFront() =>
         Application.Current.Windows.OfType<MainWindow>().Any(window => window.IsVisible && window.IsActive);
 
     public static void Begin(IncomingOffer offer)
@@ -130,7 +130,7 @@ public partial class ReceiveCard : Window
     }
 
     /// <summary>"photos" when every file is a picture, "videos" for videos, otherwise "files".</summary>
-    private static string Noun(string[] names)
+    internal static string Noun(string[] names)
     {
         static string Ext(string name) => Path.GetExtension(name).ToLowerInvariant();
         if (names.Length > 0 && names.All(name => Ext(name) is ".jpg" or ".jpeg" or ".png" or ".heic" or ".webp" or ".gif" or ".bmp")) return "photos";

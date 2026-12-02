@@ -33,6 +33,9 @@ public sealed class Updates
     /// <summary>Raised once per version when it has been downloaded and is ready to restart into.</summary>
     public event Action<string>? ReadyToRestart;
 
+    /// <summary>Velopack's id for this app, or null when this copy isn't installed.</summary>
+    public string? AppId => Installed ? _manager!.AppId : null;
+
     public string CurrentVersion => Installed ? _manager!.CurrentVersion?.ToString() ?? "?" :
         typeof(Updates).Assembly.GetName().Version?.ToString(3) ?? "?";
 

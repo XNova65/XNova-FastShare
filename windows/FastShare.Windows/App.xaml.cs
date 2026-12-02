@@ -20,6 +20,7 @@ public partial class App : Application
     /// <summary>Set while a notice that has nothing to open is showing (Send clipboard's result).</summary>
     private bool _balloonIsPlain;
     private Hotkey? _hotkey;
+    private Toasts? _toasts;
     private Ui.NetSpeedMeter? _netMeter;
 
     /// <summary>Send clipboard's shortcut, for Settings to show. Null until FastShare has started.</summary>
@@ -45,8 +46,7 @@ public partial class App : Application
         {
             AppLog.Error("Unexpected error", args.Exception);
             args.Handled = true;
-            _balloonLink = null; _balloonIsPlain = false;
-            _tray?.ShowBalloonTip(4000, "FastShare hit a problem", "It kept running. Details are in the FastShare log.", Forms.ToolTipIcon.None);
+            ShowNotice("FastShare hit a problem", "It kept running. Details are in the FastShare log.", null, plain: true);
         };
         TaskScheduler.UnobservedTaskException += (_, args) =>
         {
@@ -97,19 +97,28 @@ public partial class App : Application
             "Link", token);
         FastShare.Windows.Networking.WifiDirectLink.ShowPin = (phone, pin) => Dispatcher.InvokeAsync(() =>
             _ = PromptWindow.AskAsync($"Link with {phone}", $"Type this PIN on {phone}. Only needed the first time.", pin, "Done", "Close", CancellationToken.None));
+        // Real Windows notifications when this copy is installed (Velopack's Start-menu shortcut names it); otherwise the
+        // corner card and the tray balloon, as before.
+        _toasts = Toasts.TryCreate(Updates.Shared.AppId);
+        if (_toasts is not null) _toasts.Clicked += action => Dispatcher.InvokeAsync(() => OnToastClicked(action));
         DateTime? receiveStarted = null;
-        host.ReceiveStarted += offer => { receiveStarted = DateTime.Now; Dispatcher.InvokeAsync(() => ReceiveCard.Begin(offer)); };
+        host.ReceiveStarted += offer => { receiveStarted = DateTime.Now; Dispatcher.InvokeAsync(() => BeginReceive(offer)); };
         // A receive that ends without its files ends the corner card too (it used to stay on "starting").
         host.StatusChanged += status =>
         {
-            if (status == "Transfer cancelled") Dispatcher.InvokeAsync(() => ReceiveCard.Stopped("cancelled"));
+            if (status == "Transfer cancelled") Dispatcher.InvokeAsync(() => StopReceive(cancelled: true));
             else if (status.StartsWith("Transfer stopped", StringComparison.Ordinal))
-                Dispatcher.InvokeAsync(() => ReceiveCard.Stopped("stopped, nothing was saved"));
+                Dispatcher.InvokeAsync(() => StopReceive(cancelled: false));
         };
         host.ProgressChanged += progress =>
         {
             UpdateTooltip(progress);
-            if (progress.Direction == "Receiving") Dispatcher.InvokeAsync(() => ReceiveCard.Progress(progress));
+            if (progress.Direction != "Receiving") return;
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (_toasts?.IsReceiving == true) _toasts.ReceivingProgress(_receivingNames, progress);
+                else ReceiveCard.Progress(progress);
+            });
         };
         host.Received += summary =>
         {
@@ -118,15 +127,9 @@ public partial class App : Application
             if (paths.Count > 0)
                 History.Add(new HistoryEntry(DateTime.Now, true, summary.SenderName, paths, summary.TotalBytes,
                     receiveStarted is { } started ? (DateTime.Now - started).TotalSeconds : null));
-            Dispatcher.InvokeAsync(() => ReceiveCard.Finish(summary));
             // Text or a link sent from a phone lands on the clipboard, ready to paste (unless turned off in Settings).
-            if (paths.Count == 1 && host.Settings.CopyReceivedText && FastShare.Windows.Storage.TextShare.Read(paths[0]) is { } text)
-                Dispatcher.InvokeAsync(() =>
-                {
-                    if (!CopyToClipboard(text, summary.SenderName)) return;
-                    var notice = FastShare.Windows.Storage.TextShare.Notice(text, summary.SenderName);
-                    ShowNotice(notice.Title, notice.Body, notice.Link);
-                });
+            var text = paths.Count == 1 && host.Settings.CopyReceivedText ? FastShare.Windows.Storage.TextShare.Read(paths[0]) : null;
+            Dispatcher.InvokeAsync(() => FinishReceiveAsync(summary, paths, text));
         };
         CreateTray();
         // Ctrl+Alt+C anywhere: send what you copied to your phone.
@@ -143,6 +146,8 @@ public partial class App : Application
         if (background) PowerProfile.EnterIdle();
         Updates.Shared.ReadyToRestart += version => Dispatcher.InvokeAsync(() =>
         {
+            if (_toasts?.Notice($"FastShare {version} is ready", "Restart to update. It takes a second.",
+                    ToastClick.For(new ToastAction(ToastActionKind.RestartToUpdate)), "Restart") == true) return;
             _balloonIsUpdate = true; _balloonLink = null; _balloonIsPlain = false;
             _tray?.ShowBalloonTip(8000, $"FastShare {version} is ready", "Click to restart and update. It takes a second.", Forms.ToolTipIcon.None);
         });
@@ -210,13 +215,112 @@ public partial class App : Application
         ShowNotice("FastShare", message, null, plain: true);
     }
 
-    /// <summary>A short tray notice. Clicking it opens <paramref name="link"/>, or, for a plain notice, does nothing.</summary>
+    /// <summary>
+    /// A short notice: a Windows notification, or the tray balloon when those are off. Clicking it opens
+    /// <paramref name="link"/>, or, for a plain notice, does nothing.
+    /// </summary>
     private void ShowNotice(string title, string body, Uri? link, bool plain = false)
     {
+        var click = link is null ? null : ToastClick.Link(link);
+        if (_toasts?.Notice(title, body, click, click is null ? null : "Open link") == true) return;
         _balloonIsUpdate = false;
         _balloonLink = link;
         _balloonIsPlain = plain;
         _tray?.ShowBalloonTip(4000, title, body, Forms.ToolTipIcon.None);
+    }
+
+    /// <summary>The names in the receive under way, for the receiving notification's file line.</summary>
+    private string[] _receivingNames = [];
+    private string _receivingFrom = "";
+    /// <summary>True when this receive is shown on the corner card instead of a notification.</summary>
+    private bool _receiveOnCard;
+
+    /// <summary>
+    /// Files start arriving: a notification with a progress bar (Penpot 26 · 3), or the corner card when notifications are
+    /// off. Like the card, nothing shows while the main window is in front, since it already shows the transfer.
+    /// </summary>
+    private void BeginReceive(IncomingOffer offer)
+    {
+        _receivingNames = offer.Files.Select(file => file.DisplayName).ToArray();
+        _receivingFrom = offer.SenderName;
+        _receiveOnCard = ReceiveCard.MainWindowInFront() || _toasts?.BeginReceiving(offer.SenderName, _receivingNames) != true;
+        if (_receiveOnCard) ReceiveCard.Begin(offer);
+    }
+
+    /// <summary>The receive ended without its files.</summary>
+    private void StopReceive(bool cancelled)
+    {
+        if (_toasts?.IsReceiving != true)
+        {
+            ReceiveCard.Stopped(cancelled ? "cancelled" : "stopped, nothing was saved");
+            return;
+        }
+        _toasts.EndReceiving();
+        _toasts.Notice($"Stopped receiving from {_receivingFrom}", cancelled ? "Incomplete files were removed" : "Nothing was saved");
+    }
+
+    /// <summary>
+    /// The files are saved: the done notification with Open and Show in folder, or the corner card. Text copied to the
+    /// clipboard gets its own notice ("Link from ...") instead.
+    /// </summary>
+    private async Task FinishReceiveAsync(ReceivedSummary summary, IReadOnlyList<string> paths, string? text)
+    {
+        var copied = text is not null && CopyToClipboard(text, summary.SenderName);
+        var notice = copied ? FastShare.Windows.Storage.TextShare.Notice(text!, summary.SenderName) : default;
+        if (copied && _toasts is { } toasts)
+        {
+            var click = notice.Link is { } link ? ToastClick.Link(link) : null;
+            if (toasts.Notice(notice.Title, "Copied — paste it anywhere", click, click is null ? null : "Open link"))
+            {
+                toasts.EndReceiving();
+                if (_receiveOnCard) ReceiveCard.Finish(summary);
+                return;
+            }
+        }
+        if (!await ShowReceivedToastAsync(summary, paths)) ReceiveCard.Finish(summary);
+        if (copied) ShowNotice(notice.Title, notice.Body, notice.Link);
+    }
+
+    private async Task<bool> ShowReceivedToastAsync(ReceivedSummary summary, IReadOnlyList<string> paths)
+    {
+        if (_toasts is not { } toasts || (!toasts.IsReceiving && (_receiveOnCard || ReceiveCard.MainWindowInFront()))) return false;
+        var folder = SaveFolder.FolderOf(summary.FirstSavedPath) ?? BackgroundHost.Downloads;
+        var open = new ToastAction(ToastActionKind.Open, summary.FileCount == 1 && summary.FirstSavedPath is { } only ? only : folder);
+        var showInFolder = new ToastAction(ToastActionKind.ShowInFolder, summary.FirstSavedPath ?? folder);
+        var pictures = await Toasts.PicturesAsync(paths);
+        var names = paths.Select(Path.GetFileName).OfType<string>().ToArray();
+        return toasts.Received(ToastCopy.DoneTitle(names, summary.FileCount, summary.SenderName),
+            ToastCopy.DoneDetail(folder, summary.TotalBytes, summary.FileCount), pictures, open, showInFolder);
+    }
+
+    /// <summary>A notification or one of its buttons was clicked.</summary>
+    private void OnToastClicked(ToastAction action)
+    {
+        try
+        {
+            switch (action.Kind)
+            {
+                case ToastActionKind.ShowWindow:
+                    ShowMainWindow();
+                    break;
+                case ToastActionKind.Open when File.Exists(action.Path) || Directory.Exists(action.Path):
+                    Process.Start(new ProcessStartInfo(action.Path!) { UseShellExecute = true });
+                    break;
+                case ToastActionKind.ShowInFolder when File.Exists(action.Path):
+                    Process.Start("explorer.exe", $"/select,\"{action.Path}\"");
+                    break;
+                case ToastActionKind.ShowInFolder when Directory.Exists(action.Path):
+                    Process.Start(new ProcessStartInfo(action.Path!) { UseShellExecute = true });
+                    break;
+                case ToastActionKind.CancelReceive:
+                    Host?.CancelIncoming();
+                    break;
+                case ToastActionKind.RestartToUpdate:
+                    Updates.Shared.RestartIntoUpdate();
+                    break;
+            }
+        }
+        catch (System.ComponentModel.Win32Exception error) { AppLog.Warn("Couldn't open what the notification pointed to", error); }
     }
 
     public void ShowMainWindow()
@@ -365,6 +469,7 @@ public partial class App : Application
         if (_window is not null) await _window.StopEverythingAsync();
         _window?.Close();
         if (_tray is not null) _tray.Visible = false;
+        _toasts?.Close();
         _showWait?.Unregister(null);
         _hotkey?.Dispose();
         _hotkey = null;
