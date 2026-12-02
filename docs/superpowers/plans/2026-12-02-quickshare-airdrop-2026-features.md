@@ -146,3 +146,10 @@ Seen on the emulator (build dbab25c) at 320x568 dp, 320x568 dp with 1.3x text, 3
 - [ ] Done view: no "0.0 MB/s · 0.0 s" for tiny transfers ("Under 1 s", speed hidden), and "Open in Gallery" when everything went to the gallery.
 - [ ] Settings: when Android blocks Usage access for an app installed outside a store, say how to allow it ("Android is blocking this. Open App info, tap the three dots, then Allow restricted settings").
 - [ ] Check again on the emulator at the same five sizes plus 1.3x text on the done/transfer view, the Accept sheet and Settings. Liquid bar unchanged. Penpot board first.
+
+### Task 17: The PC window resizes freely, like a web browser (user request 2026-12-03)
+Today: minimum 980x600 with a fixed 256 px sidebar, so it cannot be made narrow or snapped to a third of a small screen. Penpot boards first; build after the user has seen them.
+**Files:** `windows/FastShare.Windows/MainWindow.xaml(.cs)`, new pure `Ui/WindowLayout.cs` + tests.
+- [ ] Choose by the window's own width (device-independent units): wide (1000 and up) = today's layout exactly; medium (640 to 999) = sidebar becomes a 72-wide icon rail, preview panel moves below or hides; narrow (under 640) = bottom bar with four icons, one column. Minimum 380x420.
+- [ ] Changes live while dragging the edge, with Windows Snap and at 100-300% display scaling; every page scrolls; nothing unreachable; buttons wrap rather than cut.
+- [ ] Opens inside the visible screen area on small displays. Liquid bar (TransferStage, LiquidPill), ReceiveCard and the wide layout unchanged.
