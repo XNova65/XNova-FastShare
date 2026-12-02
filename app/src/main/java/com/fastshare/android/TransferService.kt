@@ -298,11 +298,12 @@ class TransferService : Service() {
         @Volatile var running = false
             private set
 
-        fun start(context: Context) {
-            if (running) return
+        /** False when Android refused it. */
+        fun start(context: Context): Boolean {
+            if (running) return true
             // Android can refuse this while the app is in the background; the transfer still runs.
-            runCatching { ContextCompat.startForegroundService(context, Intent(context, TransferService::class.java)) }
-                .onFailure { AppLog.e("Background service could not start", it) }
+            return runCatching { ContextCompat.startForegroundService(context, Intent(context, TransferService::class.java)) }
+                .onFailure { AppLog.e("Background service could not start", it) }.isSuccess
         }
 
         fun stop(context: Context) {

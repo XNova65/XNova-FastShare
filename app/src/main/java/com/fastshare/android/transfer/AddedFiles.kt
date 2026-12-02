@@ -22,6 +22,10 @@ class AddedFiles<F, D>(private val key: (F) -> Any) {
     @get:Synchronized
     val waiting: Int? get() = if (devices == null) null else queue.size
 
+    /** The devices the running send goes to; none when no send is running. */
+    @get:Synchronized
+    val sendingTo: List<D> get() = devices.orEmpty()
+
     @Synchronized
     fun begin(files: List<F>, to: List<D>) {
         devices = to

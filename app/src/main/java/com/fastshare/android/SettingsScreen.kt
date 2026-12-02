@@ -178,6 +178,7 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
             }
             SwitchRow("Only my devices", "Refuse files from anything that isn't paired, without asking.",
                 state.onlyMyDevices, controller::setOnlyMyDevices)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) AddTileRow()
             if (state.backgroundEnabled && !unrestricted) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
@@ -209,6 +210,32 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
             confirmButton = { TextButton(onClick = { controller.unpair(device); removing = null }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Keep") } },
         )
+    }
+}
+
+/** Asks Android to put the FastShare tile in Quick Settings; the person confirms it there. */
+@androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.TIRAMISU)
+@Composable
+private fun AddTileRow() {
+    val context = LocalContext.current
+    var added by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text("Add the FastShare tile", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            Text("Choose who can send to this phone from Quick Settings.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        }
+        if (added) Text("Added", color = successTone(), fontWeight = FontWeight.SemiBold)
+        else FilledTonalButton(onClick = {
+            runCatching {
+                context.getSystemService(android.app.StatusBarManager::class.java).requestAddTileService(
+                    ReceiveTileService.component(context), "FastShare",
+                    android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_stat_fastshare), context.mainExecutor,
+                ) { result ->
+                    added = result == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ||
+                        result == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED
+                }
+            }.onFailure { AppLog.w("Couldn't ask to add the tile", it) }
+        }) { Text("Add") }
     }
 }
 

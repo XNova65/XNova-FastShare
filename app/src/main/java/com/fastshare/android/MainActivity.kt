@@ -12,6 +12,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.service.quicksettings.TileService
 import android.util.Size
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -88,10 +89,12 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -194,15 +197,20 @@ private object Glyphs {
 // FragmentActivity (a ComponentActivity) so Double Snap can show the phone's own lock to confirm the owner.
 class MainActivity : androidx.fragment.app.FragmentActivity() {
     private val controller = TransferController.shared
+    /** Goes up each time the Quick Settings tile asks for the Receive tab with its time picker. */
+    private val receivePickAsked = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         AppLog.init(this)
         controller.attach(this)
-        handleShareIntent(intent)
+        // Only a new share goes to its device by itself: the same one comes again when the screen is rebuilt or reopened from Recents.
+        val fresh = savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+        handleShareIntent(intent, toChosenDevice = fresh)
+        if (fresh) handleTileIntent(intent)
         handleDebugTurboIntent(intent)
-        setContent { FastShareApp(controller) }
+        setContent { FastShareApp(controller, receivePickAsked.intValue) }
         // Every screen paints its own full-screen backdrop, so the window's plain background under it is
         // wasted drawing on each frame (noticeable on slower phones).
         window.setBackgroundDrawable(null)
@@ -221,26 +229,34 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleShareIntent(intent)
+        handleShareIntent(intent, toChosenDevice = true)
+        handleTileIntent(intent)
         handleDebugTurboIntent(intent)
     }
 
-    /** Files shared from Gallery, Files and other apps through the system Share menu. */
-    private fun handleShareIntent(intent: Intent?) {
+    /** A long press on the Quick Settings tile. */
+    private fun handleTileIntent(intent: Intent?) {
+        if (intent?.action == TileService.ACTION_QS_TILE_PREFERENCES) receivePickAsked.intValue++
+    }
+
+    /** Files shared from Gallery, Files and other apps through the system Share menu, or to a paired device listed there. */
+    private fun handleShareIntent(intent: Intent?, toChosenDevice: Boolean) {
+        // Other apps can put anything here: only the id of a device that is paired now counts.
+        val device = if (toChosenDevice) controller.shareTarget(intent?.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)) else null
         val uris: List<Uri> = when (intent?.action) {
             Intent.ACTION_SEND -> listOfNotNull(streamExtra(intent))
             Intent.ACTION_SEND_MULTIPLE -> streamListExtra(intent)
             else -> emptyList()
         }
         if (uris.isNotEmpty()) {
-            controller.selectUris(uris)
+            controller.selectUris(uris, target = device)
             return
         }
         // Text or a link shared from a browser or notes app has no file: send it as a small text file.
         if (intent?.action == Intent.ACTION_SEND) {
             val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
             val file = text?.let { com.fastshare.android.model.TextShare.createFile(this, it) }
-            if (file != null) controller.selectUris(listOf(Uri.fromFile(file)))
+            if (file != null) controller.selectUris(listOf(Uri.fromFile(file)), target = device)
         }
     }
 
@@ -276,7 +292,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
 private fun fastShareColors(): ColorScheme = GlassColors
 
 @Composable
-private fun FastShareApp(controller: TransferController) {
+private fun FastShareApp(controller: TransferController, receivePickAsked: Int) {
     val state by controller.state.collectAsStateWithLifecycle()
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         if (tree != null) controller.selectFolder(tree)
@@ -306,6 +322,9 @@ private fun FastShareApp(controller: TransferController) {
     // Files just chosen (from the picker or another app's Share menu): show them, wherever you were.
     val hasFiles = state.selectedFiles.isNotEmpty()
     LaunchedEffect(hasFiles) { if (hasFiles) { tab = 0; showSettings = false } }
+    // Asked for from the Quick Settings tile; kept until the Receive tab has opened its picker.
+    var receivePick by remember { mutableStateOf(false) }
+    LaunchedEffect(receivePickAsked) { if (receivePickAsked > 0) { receivePick = true; tab = 1; showSettings = false } }
     // Keep looking for devices while the app is on screen and nothing is moving. Never in the background.
     val idle = !state.busy && state.doneTitle == null && !state.turboScanning && !showSettings
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -338,7 +357,7 @@ private fun FastShareApp(controller: TransferController) {
                 ) { current ->
                     when (current) {
                         0 -> SendTab(state, controller, onPick = { picker.launch(arrayOf("*/*")) }, onPickFolder = { folderPicker.launch(null) })
-                        1 -> ReceiveTab(state, controller, onSeeAll = { tab = 2 })
+                        1 -> ReceiveTab(state, controller, onSeeAll = { tab = 2 }, pickAsked = receivePick, onPickShown = { receivePick = false })
                         else -> HistoryTab(state)
                     }
                 }
@@ -991,7 +1010,7 @@ private fun ErrorLine(error: String?) {
 private enum class ReceivePanel { None, Setup, Pick, Open }
 
 @Composable
-private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll: () -> Unit) {
+private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll: () -> Unit, pickAsked: Boolean, onPickShown: () -> Unit) {
     val context = LocalContext.current
     val transfer = state.transfer?.takeIf { it.receiving }
     val done = state.doneTitle?.startsWith("Received") == true
@@ -1002,6 +1021,12 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
     val receiveChoice = ReceiveChoice.current(state.onlyMyDevices, controller.receiveWindow)
     val windowTotal = remember(state.receiveOpenUntil) { (state.receiveOpenUntil - System.currentTimeMillis()).coerceAtLeast(1L) }
     var panel by remember { mutableStateOf(ReceivePanel.None) }
+    LaunchedEffect(pickAsked) {
+        if (pickAsked) {
+            panel = if (windowLeft > 0L) ReceivePanel.Open else ReceivePanel.Pick
+            onPickShown()
+        }
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

@@ -67,6 +67,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
+            <!-- A long press on the Quick Settings tile. -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- Paired devices in the system Share menu. -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
         <!-- Send clipboard from the notification. Android only lets an app read the clipboard while one of its windows
              has focus, so this invisible screen opens for a moment, reads it, hands it over and closes. -->
@@ -85,6 +92,18 @@
         <service
             android:name=".SharedFilesService"
             android:exported="false" />
+        <!-- Quick Settings tile: who may send to this phone. -->
+        <service
+            android:name=".ReceiveTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_fastshare"
+            android:label="FastShare"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
         <receiver
             android:name=".update.InstallResultReceiver"
             android:exported="false" />

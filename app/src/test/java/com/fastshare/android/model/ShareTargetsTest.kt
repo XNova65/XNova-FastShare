@@ -1,0 +1,82 @@
+package com.fastshare.android.model
+
+import com.fastshare.android.network.TrustedDevice
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ShareTargetsTest {
+    private fun device(letter: Char, name: String, pairedAt: Long = 0L) =
+        TrustedDevice(letter.toString().repeat(64), name, pairedAt, "192.168.0.10", 39771, linkSecret = "e".repeat(64))
+
+    private fun sent(peer: String, time: Long, received: Boolean = false) =
+        HistoryEntry(time, received, peer, "a.txt", "text/plain", 1, 10, null, null)
+
+    private val desk = device('a', "Desk PC", pairedAt = 10)
+    private val laptop = device('b', "Laptop", pairedAt = 20)
+    private val phone = device('c', "Galaxy M35", pairedAt = 30)
+    private val tablet = device('d', "Tablet", pairedAt = 40)
+    private val old = device('f', "Old PC", pairedAt = 5)
+
+    @Test fun theDeviceSentToMostRecentlyComesFirst() {
+        val history = listOf(sent("Desk PC", 300), sent("Laptop", 500), sent("Desk PC", 400))
+        assertEquals(listOf(laptop, desk), ShareTargets.rank(listOf(desk, laptop), history))
+    }
+
+    @Test fun devicesNeverSentToFollowNewestPairingFirst() {
+        assertEquals(listOf(old, tablet, phone, laptop), ShareTargets.rank(listOf(old, laptop, phone, tablet), listOf(sent("Old PC", 1))))
+    }
+
+    @Test fun receivedFilesAndUnpairedNamesDoNotCount() {
+        val history = listOf(sent("Desk PC", 900, received = true), sent("Someone else", 800), sent("laptop", 100))
+        assertEquals(listOf(laptop, desk), ShareTargets.rank(listOf(desk, laptop), history))
+    }
+
+    @Test fun atMostFourAndFewerWhenAndroidAllowsFewer() {
+        val all = listOf(desk, laptop, phone, tablet, old)
+        assertEquals(listOf(tablet, phone, laptop, desk), ShareTargets.rank(all, emptyList()))
+        assertEquals(listOf(tablet, phone), ShareTargets.rank(all, emptyList(), limit = 2))
+        assertEquals(emptyList<TrustedDevice>(), ShareTargets.rank(emptyList(), emptyList()))
+    }
+
+    @Test fun theIdStaysTheSameAndGivesNothingAway() {
+        val id = ShareTargets.idOf(desk.fingerprint)
+        assertEquals(id, ShareTargets.idOf(desk.fingerprint))
+        assertEquals(id, ShareTargets.idOf(desk.copy(name = "New name", address = "10.0.0.2").fingerprint))
+        assertNotEquals(id, ShareTargets.idOf(laptop.fingerprint))
+        assertEquals(16, id.length)
+        assertFalse(desk.fingerprint.contains(id))
+        assertFalse(id.contains(desk.address!!))
+        assertFalse(desk.linkSecret!!.contains(id))
+    }
+
+    @Test fun theChosenDeviceIsFoundByItsId() {
+        val paired = listOf(desk, laptop, phone)
+        paired.forEach { assertEquals(it, ShareTargets.match(ShareTargets.idOf(it.fingerprint), paired)) }
+    }
+
+    @Test fun unknownAndStaleIdsMatchNothing() {
+        val paired = listOf(desk, laptop)
+        assertNull("no longer paired", ShareTargets.match(ShareTargets.idOf(phone.fingerprint), paired))
+        assertNull("the fingerprint is not an id", ShareTargets.match(desk.fingerprint, paired))
+        listOf(null, "", " ", "x".repeat(100_000), ShareTargets.idOf(desk.fingerprint).uppercase() + "0", ShareTargets.idOf(desk.fingerprint).dropLast(1))
+            .forEach { assertNull(ShareTargets.match(it, paired)) }
+        assertNull(ShareTargets.match(ShareTargets.idOf(desk.fingerprint), emptyList()))
+    }
+
+    @Test fun oneOfSeveralNamesakesIsStillTheOneChosen() {
+        val twin = device('b', "Desk PC")
+        assertTrue(ShareTargets.match(ShareTargets.idOf(twin.fingerprint), listOf(desk, twin)) === twin)
+    }
+
+    @Test fun sharingWhileSendingJoinsOnlyWhenItGoesToTheSameDevice() {
+        val ids = listOf(desk.deviceId)
+        assertTrue(ShareTargets.joins(null, ids))
+        assertTrue(ShareTargets.joins(desk, ids))
+        assertFalse(ShareTargets.joins(laptop, ids))
+        assertFalse("the other one would get it too", ShareTargets.joins(desk, listOf(desk.deviceId, laptop.deviceId)))
+    }
+}
