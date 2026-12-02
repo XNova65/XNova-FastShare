@@ -59,6 +59,8 @@ public sealed class LanTransferServer : IAsyncDisposable
     private readonly PullShare? _pull;
     private readonly Func<byte[]?>? _ownAvatar;
     private readonly Func<bool>? _photoPublic;
+    // Lock the PC from a paired phone. Null (tests, code receivers): every request is refused and Windows is never asked.
+    private readonly PcLockGate? _pcLock;
     private static readonly TimeSpan IdleLimit = TimeSpan.FromSeconds(60);
     // Connections run side by side, so a waiting prompt or a slow device never blocks the rest.
     private readonly OfferGate _gate;
@@ -99,8 +101,10 @@ public sealed class LanTransferServer : IAsyncDisposable
         Func<byte[]?>? ownAvatar = null,
         Func<bool>? photoPublic = null,
         OfferGate? offerGate = null,
-        Func<bool>? mediaToLibraries = null)
+        Func<bool>? mediaToLibraries = null,
+        PcLockGate? pcLock = null)
     {
+        _pcLock = pcLock;
         _mediaToLibraries = mediaToLibraries;
         _gate = offerGate ?? new OfferGate();
         _photoPublic = photoPublic;
@@ -315,6 +319,18 @@ public sealed class LanTransferServer : IAsyncDisposable
                 ? new AvatarResponseMessage("avatarDeclined", _sessionId, Name: trusted ? _displayName : null)
                 : new AvatarResponseMessage("avatarResponse", _sessionId, DeviceProfile.TagOf(photo), Convert.ToBase64String(photo), trusted ? _displayName : null),
                 cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        if (firstType == "lockPc")
+        {
+            ProtocolMessageCodec.Deserialize<LockPcRequestMessage>(firstPayload);
+            var device = trusted ? _trust.Get(peerFingerprint) : null;
+            var answer = _pcLock?.Request(device) ?? new LockPcResultMessage("lockPcResult", false, device is null ? LockPcReason.NotPaired : LockPcReason.Off);
+            // The device's name and the outcome only: never a fingerprint or anything else about a stranger.
+            Background.AppLog.Info(answer.Locked
+                ? $"{device!.Name} locked this PC{(answer.Reason == LockPcReason.AlreadyLocked ? " (it was already locked)" : "")}"
+                : $"Refused a request to lock this PC: {answer.Reason}");
+            await WriteMessageAsync(tls, answer, cancellationToken).ConfigureAwait(false);
             return;
         }
         if (firstType is "browse" or "pull" or "thumb" or "change" or "text" or "read" or "put")

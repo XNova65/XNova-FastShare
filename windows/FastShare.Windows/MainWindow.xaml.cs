@@ -146,6 +146,7 @@ public partial class MainWindow : Window
             ShowClipboardSettings();
             BluetoothCheck.IsChecked = host.Settings.UseBluetooth;
             NetSpeedCheck.IsChecked = host.Settings.ShowNetSpeed;
+            PhonesLockCheck.IsChecked = host.Settings.LetPhonesLockPc;
             (host.Settings.LinkMode switch { "direct" => SpeedDirect, "wifi" => SpeedWifi, _ => SpeedAuto }).IsChecked = true;
             ShowSpeedDetail(host.Settings.LinkMode);
             _openWindowTimer.Tick += (_, _) => ShowOpenWindow();
@@ -1263,6 +1264,15 @@ public partial class MainWindow : Window
     private void Unblock_Click(object sender, RoutedEventArgs e)
     {
         if (_host is { } host && sender is FrameworkElement { Tag: BlockedDevice device }) host.Blocked.Unblock(device.Fingerprint);
+    }
+
+    private void PhonesLock_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host) return;
+        host.Settings.LetPhonesLockPc = PhonesLockCheck.IsChecked == true;
+        AppLog.Info($"Let my phones lock this PC: {(host.Settings.LetPhonesLockPc ? "on" : "off")}");
+        try { host.Settings.Save(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AppLog.Warn("Couldn't save settings", error); }
     }
 
     private void CopyReceivedText_Click(object sender, RoutedEventArgs e)

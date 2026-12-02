@@ -43,6 +43,15 @@ JSON property names are camelCase. `type` is required on every object. `protocol
 - `ack`: `type`, `fileId`, `verifiedBytes`.
 - `cancel`: `type`, `sessionId`, `reason`.
 - `complete`: `type`, `sessionId`, `completedFileCount`.
+
+### Lock the PC (optional)
+
+A paired phone may ask a PC to lock Windows. It is the first and only frame on a new mutually authenticated connection; the PC answers once and closes.
+
+- `lockPc`: `type`. Nothing else: the PC knows who asks from the certificate the phone proved during TLS.
+- `lockPcResult`: `type`, `locked` (true when the PC is locked now), optional `reason`: `notPaired` (the certificate isn't a paired device; checked before anything else), `off` (the person turned off "Let my phones lock this PC"), `tooSoon` (at most one lock every 5 seconds), `failed` (Windows refused), or `alreadyLocked` with `locked: true` (the PC was already locked and is not locked again).
+
+PCs that predate this message treat it as a bad `hello` and close the connection without an answer; phones then say the PC needs an update. The PC logs only the paired device's name and the outcome.
 - `error`: `type`, `code`, `message` (human-readable and safe to display).
 
 ## Resume and file safety
