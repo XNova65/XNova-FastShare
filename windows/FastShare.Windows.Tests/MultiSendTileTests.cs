@@ -52,7 +52,7 @@ public sealed class MultiSendTileTests
     [Fact]
     public void APickedTileShowsItsVioletRingAndCheck() => OnUiThread(() =>
     {
-        Tile(Row("fp1") with { Picked = true, Picking = true }, tile =>
+        Tile(Row("fp1") with { Look = new TileLook { Picked = true, Picking = true } }, tile =>
         {
         Assert.Contains(Find<Ellipse>(tile), ring => ring.IsVisible && ring.Stroke is SolidColorBrush { Color: var c } && c == Color.FromRgb(0xB9, 0xA7, 0xFF));
         var tick = Find<Border>(tile).Single(border => border.Name == "Tick");
@@ -64,7 +64,7 @@ public sealed class MultiSendTileTests
     [Fact]
     public void ASendingTileFillsItsGreenRingAndHidesTheTick() => OnUiThread(() =>
     {
-        Tile(Row("fp2") with { Ring = 0.4, Subtitle = "40%" }, tile =>
+        Tile(Row("fp2") with { Look = new TileLook { Ring = 0.4, Label = "40%" } }, tile =>
         {
         Assert.Contains(Find<Path>(tile), arc => arc.IsVisible && arc.Stroke is SolidColorBrush { Color: var c } && c == Color.FromRgb(0x7E, 0xE2, 0xA8) && !arc.Data.IsEmpty());
         Assert.False(Find<Border>(tile).Single(border => border.Name == "Tick").IsVisible);
@@ -74,11 +74,54 @@ public sealed class MultiSendTileTests
     [Fact]
     public void AnUnchosenTileFadesBackWhileSendingToSeveral() => OnUiThread(() =>
     {
-        Tile(Row("fp3") with { Dimmed = true }, tile =>
+        Tile(Row("fp3") with { Look = new TileLook { Dimmed = true } }, tile =>
         {
             var button = Find<Button>(tile).Single();
             button.BeginAnimation(UIElement.OpacityProperty, null); // the appear fade; it lets go of Opacity when it ends
             Assert.Equal(0.35, button.Opacity, 3);
         });
     });
+
+    [Fact]
+    public void ProgressUpdatesTheSameTileAndTheAppearAnimationRunsOnlyOnce() => OnUiThread(() =>
+    {
+        var main = new MainWindow();
+        var peers = (ItemsControl)main.FindName("PeerDevices");
+        main.ShowRows([Row("fp1"), Row("fp2")]);
+        var list = new ItemsControl { ItemTemplate = peers.ItemTemplate, ItemsSource = peers.ItemsSource };
+        var window = new Window { Resources = main.Resources, Content = list, Width = 300, Height = 300, Left = -10_000, Top = -10_000,
+            ShowInTaskbar = false, ShowActivated = false, WindowStyle = WindowStyle.None };
+        window.Show();
+        Pump();
+        try
+        {
+            var tiles = Find<Button>(list);
+            var rows = list.Items.Cast<DeviceRow>().ToList();
+            Assert.Equal(2, tiles.Count);
+            Assert.All(tiles, tile => Assert.IsType<TranslateTransform>(tile.RenderTransform)); // each rose in
+
+            // One of the two is sent to: its ring and label move, the other fades back, and no tile is rebuilt.
+            main.ShowSeveralProgress("fp1", DeviceProgress.Sending(0.25));
+            main.ShowSeveralProgress("fp1", DeviceProgress.Sending(0.5));
+            main.ShowRows([Row("fp1"), Row("fp2")]);
+            Pump();
+            Assert.All(rows.Zip(list.Items.Cast<DeviceRow>()), pair => Assert.Same(pair.First, pair.Second));
+            Assert.All(tiles.Zip(Find<Button>(list)), pair => Assert.Same(pair.First, pair.Second));
+            Assert.Contains(Find<TextBlock>(tiles[0]), text => text.IsVisible && text.Text == "50%");
+            Assert.DoesNotContain(Find<TextBlock>(tiles[0]), text => text.IsVisible && text.Text == "Nearby");
+            Assert.Equal(0.5, rows[0].Look.Ring);
+            Assert.True(rows[1].Look.Dimmed);
+
+            // A device that changes place in the list has its tile loaded again: it must not rise in a second time.
+            foreach (var tile in tiles) tile.RenderTransform = Transform.Identity;
+            main.ShowRows([Row("fp2"), Row("fp1")]);
+            Pump();
+            Assert.Equal(["fp2", "fp1"], list.Items.Cast<DeviceRow>().Select(row => row.Peer.CertificateFingerprint));
+            Assert.All(Find<Button>(list), tile => Assert.IsNotType<TranslateTransform>(tile.RenderTransform));
+        }
+        finally { window.Close(); }
+    });
+
+    /// <summary>Lets layout, bindings and Loaded handlers run.</summary>
+    private static void Pump() => System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 }

@@ -102,7 +102,7 @@
                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Button x:Name="Tile" Tag="{Binding}" Click="Device_Click" Loaded="DeviceTile_Loaded" Cursor="Hand" Width="128" Margin="0,0,6,8" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Ink}" Opacity="{Binding TileOpacity}">
+                            <Button x:Name="Tile" Tag="{Binding}" Click="Device_Click" Loaded="DeviceTile_Loaded" Cursor="Hand" Width="128" Margin="0,0,6,8" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Ink}" Opacity="{Binding Look.TileOpacity}">
                                 <Button.Template>
                                     <ControlTemplate TargetType="Button">
                                         <Border x:Name="Face" Background="Transparent" CornerRadius="16" Padding="6,10" RenderTransformOrigin="0.5,0.5">
@@ -126,30 +126,33 @@
                                             <Ellipse.Fill><ImageBrush ImageSource="{Binding Photo}" Stretch="UniformToFill" /></Ellipse.Fill>
                                         </Ellipse>
                                         <!-- Sending to several: this device's own progress fills a green ring. -->
-                                        <Ellipse Visibility="{Binding RingVisibility}" Stroke="#33FFFFFF" StrokeThickness="4" />
-                                        <Path Visibility="{Binding RingVisibility}" Data="{Binding RingArc}" Stroke="#7EE2A8" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        <Ellipse Visibility="{Binding Look.RingVisibility}" Stroke="#33FFFFFF" StrokeThickness="4" />
+                                        <Path Visibility="{Binding Look.RingVisibility}" Data="{Binding Look.RingArc}" Stroke="#7EE2A8" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                         <!-- Picked to send to several: a violet ring. -->
-                                        <Ellipse Visibility="{Binding PickedVisibility}" Stroke="#B9A7FF" StrokeThickness="2.5" Margin="-4" />
+                                        <Ellipse Visibility="{Binding Look.PickedVisibility}" Stroke="#B9A7FF" StrokeThickness="2.5" Margin="-4" />
                                         <!-- The tick: a click here picks or unpicks without sending. Shows on hover, and on every tile while picking. -->
                                         <Border x:Name="Tick" Width="22" Height="22" CornerRadius="11" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,-6,0"
-                                                Background="{Binding TickFill}" BorderBrush="#E60B0D14" BorderThickness="2" Visibility="{Binding TickVisibility}"
+                                                Background="{Binding Look.TickFill}" BorderBrush="#E60B0D14" BorderThickness="2" Visibility="{Binding Look.TickVisibility}"
                                                 PreviewMouseLeftButtonDown="Tick_MouseLeftButtonDown" ToolTip="Pick several" Cursor="Hand">
                                             <Border.Style>
                                                 <Style TargetType="Border">
                                                     <Setter Property="Opacity" Value="0" />
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding IsMouseOver, ElementName=Tile}" Value="True"><Setter Property="Opacity" Value="1" /></DataTrigger>
-                                                        <DataTrigger Binding="{Binding Picking}" Value="True"><Setter Property="Opacity" Value="1" /></DataTrigger>
+                                                        <DataTrigger Binding="{Binding Look.Picking}" Value="True"><Setter Property="Opacity" Value="1" /></DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </Border.Style>
-                                            <Path Data="M 0,4 L 3.5,7.5 L 10,0.5" Visibility="{Binding PickedVisibility}" Stroke="#1B1446" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            <Path Data="M 0,4 L 3.5,7.5 L 10,0.5" Visibility="{Binding Look.PickedVisibility}" Stroke="#1B1446" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Border>
                                     </Grid>
                                     <TextBlock Style="{StaticResource OnScene}" Text="{Binding Title}" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="150" />
                                     <!-- The status sits in a dark glass pill, so green (and grey) stay readable on any wallpaper, light or dark. -->
                                     <Border HorizontalAlignment="Center" Margin="0,5,0,0" Padding="11,3,11,4" CornerRadius="13" Background="#A60B0D14" BorderBrush="#40FFFFFF" BorderThickness="1">
-                                        <TextBlock Text="{Binding Subtitle}" FontSize="13" FontWeight="SemiBold" Foreground="{Binding SubtitleBrush}" TextTrimming="CharacterEllipsis" MaxWidth="150" />
+                                        <Grid>
+                                            <TextBlock Text="{Binding Subtitle}" Visibility="{Binding Look.SubtitleVisibility}" FontSize="13" FontWeight="SemiBold" Foreground="{Binding SubtitleBrush}" TextTrimming="CharacterEllipsis" MaxWidth="150" />
+                                            <TextBlock Text="{Binding Look.Label}" Visibility="{Binding Look.LabelVisibility}" Foreground="{Binding Look.LabelBrush}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="150" />
+                                        </Grid>
                                     </Border>
                                 </StackPanel>
                             </Button>

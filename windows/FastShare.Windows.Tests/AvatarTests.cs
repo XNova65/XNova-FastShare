@@ -49,6 +49,8 @@ public sealed class AvatarTests : IDisposable
         Assert.True(DeviceProfile.SavePeer(Fingerprint, DeviceProfile.TagOf(bytes), bytes));
         Assert.Equal(DeviceProfile.TagOf(bytes), DeviceProfile.PeerTag(Fingerprint));
         Assert.NotNull(DeviceProfile.PeerImage(Fingerprint));
+        // Kept once decoded, so refreshing the device tiles never decodes it again.
+        Assert.Same(DeviceProfile.PeerImage(Fingerprint), DeviceProfile.PeerImage(Fingerprint));
         Assert.Equal(12, DeviceProfile.TagOf(bytes).Length);
     }
 

@@ -161,13 +161,25 @@ public static class DeviceProfile
 
     // ---- Photos of paired devices
 
+    // Decoded photos by file, kept while the file on disk is the same one, so refreshing the device tiles never decodes again.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Written, long Length, ImageSource? Image)> PeerImages =
+        new(StringComparer.OrdinalIgnoreCase);
+
     public static ImageSource? PeerImage(string fingerprint)
     {
         if (!IsFingerprint(fingerprint)) return null;
         try
         {
-            var path = Path.Combine(PeerDirectory, fingerprint + ".jpg");
-            return File.Exists(path) ? Decode(File.ReadAllBytes(path)) : null;
+            var file = new FileInfo(Path.Combine(PeerDirectory, fingerprint + ".jpg"));
+            if (!file.Exists)
+            {
+                PeerImages.TryRemove(file.FullName, out _);
+                return null;
+            }
+            if (PeerImages.TryGetValue(file.FullName, out var kept) && kept.Written == file.LastWriteTimeUtc && kept.Length == file.Length) return kept.Image;
+            var image = Decode(File.ReadAllBytes(file.FullName));
+            PeerImages[file.FullName] = (file.LastWriteTimeUtc, file.Length, image);
+            return image;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }

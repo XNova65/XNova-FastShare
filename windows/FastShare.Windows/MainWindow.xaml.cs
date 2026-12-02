@@ -18,7 +18,7 @@ namespace FastShare.Windows;
 public sealed record DeviceRow(NearbyPeer Peer, string Title, string Subtitle, Brush SubtitleBrush)
 {
     /// <summary>What screen readers say for the tile, instead of the raw record.</summary>
-    public override string ToString() => $"{Title}, {Subtitle}";
+    public override string ToString() => $"{Title}, {Look.Label ?? Subtitle}";
 
     private static readonly Geometry Phone = Freeze(Geometry.Parse("M9.5,2.5 H14.5 A2.5,2.5 0 0 1 17,5 V19 A2.5,2.5 0 0 1 14.5,21.5 H9.5 A2.5,2.5 0 0 1 7,19 V5 A2.5,2.5 0 0 1 9.5,2.5 Z M10.5,18.5 H13.5"));
     private static readonly Geometry Computer = Freeze(Geometry.Parse("M5.8,5 H18.2 A1.8,1.8 0 0 1 20,6.8 V14.2 A1.8,1.8 0 0 1 18.2,16 H5.8 A1.8,1.8 0 0 1 4,14.2 V6.8 A1.8,1.8 0 0 1 5.8,5 Z M2,19.5 H22"));
@@ -32,25 +32,56 @@ public sealed record DeviceRow(NearbyPeer Peer, string Title, string Subtitle, B
     public Visibility PhotoVisibility => Photo is null ? Visibility.Collapsed : Visibility.Visible;
     public Visibility GlyphVisibility => Photo is null ? Visibility.Visible : Visibility.Collapsed;
 
+    /// <summary>
+    /// How the tile looks for picking and sending to several. One stable object per device, changed in place, so a
+    /// progress step redraws the ring and label without the tile being rebuilt (and its appear animation replayed).
+    /// </summary>
+    public TileLook Look { get; init; } = new();
+}
+
+/// <summary>A device tile's picked mark, and its own ring and label while sending to several. Changes notify the tile.</summary>
+public sealed class TileLook : System.ComponentModel.INotifyPropertyChanged
+{
+    private bool _picked, _picking, _dimmed;
+    private double? _ring;
+    private string? _label;
+    private Brush? _labelBrush;
+
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
     /// <summary>Picked to send to several at once: a violet ring and a check.</summary>
-    public bool Picked { get; init; }
+    public bool Picked { get => _picked; set => Set(ref _picked, value); }
     /// <summary>Some device is picked, so every tile shows its tick.</summary>
-    public bool Picking { get; init; }
+    public bool Picking { get => _picking; set => Set(ref _picking, value); }
     /// <summary>Sending to several: how full this device's green ring is, or null when it isn't one of them.</summary>
-    public double? Ring { get; init; }
+    public double? Ring { get => _ring; set => Set(ref _ring, value); }
     /// <summary>Sending to several and this device wasn't chosen: it fades back.</summary>
-    public bool Dimmed { get; init; }
+    public bool Dimmed { get => _dimmed; set => Set(ref _dimmed, value); }
+    /// <summary>Sending to several: this device's own status ("64%", "Done ✓"), shown instead of the usual one.</summary>
+    public string? Label { get => _label; set => Set(ref _label, value); }
+    public Brush? LabelBrush { get => _labelBrush; set => Set(ref _labelBrush, value); }
 
     public Visibility PickedVisibility => Picked ? Visibility.Visible : Visibility.Collapsed;
     public Visibility RingVisibility => Ring is null ? Visibility.Collapsed : Visibility.Visible;
     public Visibility TickVisibility => Ring is null && !Dimmed ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility LabelVisibility => Label is null ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility SubtitleVisibility => Label is null ? Visibility.Visible : Visibility.Collapsed;
     public double TileOpacity => Dimmed ? 0.35 : 1;
     private static readonly Brush PickedFill = Freeze(new SolidColorBrush(Color.FromRgb(0xB9, 0xA7, 0xFF)));
     private static readonly Brush TickEmpty = Freeze(new SolidColorBrush(Color.FromArgb(0xA6, 0x0B, 0x0D, 0x14)));
     public Brush TickFill => Picked ? PickedFill : TickEmpty;
     public Geometry RingArc => Arc(Ring ?? 0);
 
+    private void Set<T>(ref T field, T value)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        field = value;
+        // Every shown value is derived from these few, so the tile re-reads them all.
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(string.Empty));
+    }
+
     private static Brush Freeze(Brush brush) { brush.Freeze(); return brush; }
+    private static Geometry Freeze(Geometry geometry) { geometry.Freeze(); return geometry; }
 
     /// <summary>A clockwise arc from the top of the 72 px disc, inside its 4 px stroke.</summary>
     internal static Geometry Arc(double fraction)
@@ -187,6 +218,8 @@ public partial class MainWindow : Window
     private void DeviceTile_Loaded(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement tile || tile.Tag is not DeviceRow row) return;
+        // Only a device that has just shown up rises in; a tile rebuilt for a new status, or shown again, just appears.
+        if (!_appeared.Add(row.Peer.CertificateFingerprint)) return;
         var index = Math.Max(0, _rows.ToList().FindIndex(item => item.Peer.CertificateFingerprint == row.Peer.CertificateFingerprint));
         var shift = tile.RenderTransform as TranslateTransform ?? new TranslateTransform();
         tile.RenderTransform = shift;
@@ -241,13 +274,20 @@ public partial class MainWindow : Window
     }
 
     private readonly System.Collections.ObjectModel.ObservableCollection<DeviceRow> _rows = [];
+    // Devices whose tile has risen in already (until they leave the list).
+    private readonly HashSet<string> _appeared = new(StringComparer.Ordinal);
 
     /// <summary>Changes only the tiles that changed, so the rest don't flicker or lose a click mid-refresh.</summary>
     private void SyncRows(IReadOnlyList<DeviceRow> rows)
     {
         if (PeerDevices.ItemsSource != _rows) PeerDevices.ItemsSource = _rows;
         for (var i = _rows.Count - 1; i >= 0; i--)
-            if (rows.All(row => row.Peer.CertificateFingerprint != _rows[i].Peer.CertificateFingerprint)) _rows.RemoveAt(i);
+            if (rows.All(row => row.Peer.CertificateFingerprint != _rows[i].Peer.CertificateFingerprint))
+            {
+                _appeared.Remove(_rows[i].Peer.CertificateFingerprint);
+                _looks.Remove(_rows[i].Peer.CertificateFingerprint);
+                _rows.RemoveAt(i);
+            }
         for (var i = 0; i < rows.Count; i++)
         {
             var existing = -1;
@@ -261,6 +301,9 @@ public partial class MainWindow : Window
             }
         }
     }
+
+    /// <summary>Shows these devices, each with its kept look (picked, or its progress while sending to several).</summary>
+    internal void ShowRows(IEnumerable<DeviceRow> rows) => SyncRows(rows.Select(Decorate).ToList());
 
     private void OnDevicesChanged() => Dispatcher.InvokeAsync(RefreshDevices);
 
@@ -293,7 +336,7 @@ public partial class MainWindow : Window
             rows.Add(new DeviceRow(viaBluetooth, device.Name, "My device", muted));
         }
         _picked.IntersectWith(rows.Select(row => row.Peer.CertificateFingerprint));
-        SyncRows(rows.Select(Decorate).ToList());
+        ShowRows(rows);
         DiscoveryStatus.Text = _severalShown.Count > 0 ? Ui.MultiSendCopy.Status(_severalShown.Values.ToList(), _severalEachBytes)
             : rows.Count == 0 ? "Open FastShare on your phone, on the same Wi-Fi as this PC."
             : _selectedFiles.Count == 0 ? "Choose files, or choose a device first." : "Choose a device to send to.";
@@ -615,6 +658,8 @@ public partial class MainWindow : Window
 
     // Send to several devices: the tiles picked (by fingerprint), and while sending, where each one is.
     private readonly HashSet<string> _picked = new(StringComparer.Ordinal);
+    // One look per device, kept across refreshes so its tile is updated in place.
+    private readonly Dictionary<string, TileLook> _looks = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DeviceProgress> _severalShown = new(StringComparer.Ordinal);
     private long _severalEachBytes;
     private MultiSend<string>? _several;
@@ -635,22 +680,48 @@ public partial class MainWindow : Window
         TogglePicked(device.Peer.CertificateFingerprint);
     }
 
+    /// <summary>One device's progress while sending to several: the tiles are updated in place, nothing is rebuilt.</summary>
+    internal void ShowSeveralProgress(string fingerprint, DeviceProgress progress)
+    {
+        _severalShown[fingerprint] = progress;
+        foreach (var row in _rows) Decorate(row);
+        DiscoveryStatus.Text = Ui.MultiSendCopy.Status(_severalShown.Values.ToList(), _severalEachBytes);
+        UpdateSeveralHeader(_rows.Count);
+    }
+
     /// <summary>A tile as it looks with what's picked, or with its own progress while sending to several.</summary>
     private DeviceRow Decorate(DeviceRow row)
     {
         var fingerprint = row.Peer.CertificateFingerprint;
+        if (!_looks.TryGetValue(fingerprint, out var look)) _looks[fingerprint] = look = new TileLook();
         if (_severalShown.Count > 0)
         {
-            if (!_severalShown.TryGetValue(fingerprint, out var progress)) return row with { Dimmed = true };
-            var brush = progress.Result?.Kind switch
+            look.Picked = false;
+            look.Picking = false;
+            if (!_severalShown.TryGetValue(fingerprint, out var progress))
+            {
+                look.Dimmed = true;
+                look.Ring = null;
+                look.Label = null;
+                return row with { Look = look };
+            }
+            look.Dimmed = false;
+            look.LabelBrush = progress.Result?.Kind switch
             {
                 DeviceResultKind.Done => (Brush)FindResource("Mint"),
                 null => (Brush)FindResource("Ink"),
                 _ => (Brush)FindResource("MutedOnScene"),
             };
-            return row with { Subtitle = Ui.MultiSendCopy.DeviceLabel(progress), SubtitleBrush = brush, Ring = progress.Fraction };
+            look.Label = Ui.MultiSendCopy.DeviceLabel(progress);
+            look.Ring = progress.Fraction;
+            return row with { Look = look };
         }
-        return row with { Picked = _picked.Contains(fingerprint), Picking = _picked.Count > 0 };
+        look.Dimmed = false;
+        look.Ring = null;
+        look.Label = null;
+        look.Picked = _picked.Contains(fingerprint);
+        look.Picking = _picked.Count > 0;
+        return row with { Look = look };
     }
 
     /// <summary>"Send to N devices" while picking, Stop while sending to several, otherwise how to pick.</summary>
@@ -722,7 +793,7 @@ public partial class MainWindow : Window
                 if (progress.Kind == DeviceProgressKind.Sending && shownPercent.TryGetValue(fingerprint, out var last) &&
                     last == (int)(progress.Fraction * 100)) return;
                 if (progress.Kind == DeviceProgressKind.Sending) shownPercent[fingerprint] = (int)(progress.Fraction * 100);
-                Dispatcher.InvokeAsync(() => { _severalShown[fingerprint] = progress; RefreshDevices(); });
+                Dispatcher.InvokeAsync(() => ShowSeveralProgress(fingerprint, progress));
             }, async (fingerprint, report, token) =>
             {
                 var device = byFingerprint[fingerprint];
