@@ -1,0 +1,111 @@
+# Quick Share / AirDrop 2026 features — Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Add the 12 approved features to FastShare on Android and Windows, matching the Penpot mockups.
+
+**Architecture:** Each feature is a small slice through existing code: pure logic in a testable class (Kotlin `model/` or `network/`, C# `Networking/`, `Background/`, `Storage/`), wired into the existing UI (`GlassScreens.kt`, `ReceiveWindowCard.kt`, `SettingsScreen.kt`, `MainWindow.xaml(.cs)`, `App.xaml.cs`). Protocol additions are optional JSON fields so old versions keep working.
+
+**Tech Stack:** Android: Kotlin, Jetpack Compose, JUnit (`./gradlew testDebugUnitTest`). Windows: .NET 10 WPF, xUnit (`dotnet test windows/FastShare.sln`).
+
+**Spec:** Mockups on Penpot page **Glass**, boards named `26 · <n> · …`; feature list in `reports/Quick Share and AirDrop features 2026.md` (section "Fourteen builds in order") and the agreed list below.
+
+## Global Constraints
+
+- Commits authored only by XNova65 (`300161868+XNova65@users.noreply.github.com`), no Co-Authored-By lines.
+- Work on `xnova-main`. Do not touch `try-android-updates` (AGP 9 update, still unmerged).
+- No owner's name or `C:\Users\sampa` in code, tests, docs or screenshots. Placeholder device names: "Studio PC", "Galaxy M35".
+- Protocol stays backward compatible: new fields optional; old peers ignore them.
+- Copy is short plain English, sentence case, no exclamation marks.
+- Not in scope: sharing passwords/Wi-Fi networks, blurring sensitive images, iPhone, cloud links.
+- Phone tests only with the user's permission; never enter PINs or tap Android security prompts.
+
+## Review Focus
+
+1. "Always" open to anyone must survive app restart and reboot (it is the persisted "Only my devices = off"); the timed choices must not.
+2. Offer thumbnails come from strangers before Accept: reject anything that is not a small JPEG (≤ 48 KB each, ≤ 3, ≤ 256×256) without crashing or slowing the prompt.
+3. Sending to several devices: one device failing must not stop the others; Stop stops all.
+4. Adding files to a running send must not change files already sent or confuse an old receiver (old receiver: the add is refused and the files queue as a new send).
+5. Lock PC: only a paired device can lock; a stranger's request is ignored and logged.
+
+---
+
+## Phase 1 — small, independent
+
+### Task 1: "Always" in receive-from-anyone (Android + PC)
+Mockups 26·2 picker and 26·2 PC tray.
+**Files:** Modify `app/.../ReceiveWindowCard.kt`, `app/.../TransferController.kt` (window open), `windows/FastShare.Windows/App.xaml.cs` (tray menu), `windows/FastShare.Windows/MainWindow.xaml(.cs)` (Settings). Test: `app/src/test/.../network/ReceiveWindowTest.kt`, `windows/FastShare.Windows.Tests/ReceiveChoiceTests.cs`.
+**Interfaces:** Produces `enum class ReceiveChoice { OnlyMyDevices, TwoMinutes, TenMinutes, ThirtyMinutes, Always }` (Kotlin `network/ReceiveChoice.kt`) and C# `ReceiveChoice` in `Networking/ReceiveWindow.cs`, each with `fun apply(...)`: OnlyMyDevices → onlyMyDevices=true, window closed; N minutes → onlyMyDevices=true, window open N; Always → onlyMyDevices=false, window closed. `current(onlyMyDevices, window)` returns the choice shown.
+- [ ] Test: `Always_turnsOffOnlyMyDevices_andClosesWindow`, `Minutes_keepOnlyMyDevices_andOpenWindow`, `current_isAlways_whenOnlyMyDevicesOff` (both platforms).
+- [ ] Run, see fail; implement; run, pass.
+- [ ] UI: Android picker gets a 4th pill "Always" + the note "Always on: anyone nearby can ask to send until you switch it off. You still choose Accept or Decline."; PC tray gets radio items Only my devices / Anyone · 2, 10, 30 minutes / Anyone · always on.
+- [ ] Commit "Receive from anyone: 2, 10, 30 minutes or always".
+
+### Task 2: Photos and videos to the gallery
+Mockups 26·7 and 26·7 PC.
+**Files:** Modify `app/.../network/PartialFileStore.kt` (destination), Create `app/.../model/SaveFolder.kt`; Windows `Background/BackgroundHost.cs` or the save-path code + Settings toggle. Tests `app/src/test/.../model/SaveFolderTest.kt`, `windows/FastShare.Windows.Tests/SaveFolderTests.cs`.
+**Interfaces:** `SaveFolder.forName(name: String, mime: String?): Target` → `Pictures/FastShare` (MediaStore.Images), `Movies/FastShare` (Video), else `Download/FastShare`. C# `SaveFolder.For(string name, bool mediaToLibraries, string downloads)` → `Pictures\FastShare`, `Videos\FastShare`, or the chosen folder.
+- [ ] Tests for jpg/heic/png → pictures, mp4/mov → movies, pdf/apk → downloads, folder transfers keep their structure under Download.
+- [ ] Implement; finished card on Android shows "Gallery" button that opens the image; History open still works (Previews.kt queries both paths).
+- [ ] Commit.
+
+### Task 3: History search (Android + PC)
+Mockup 26·11 History.
+**Files:** `app/.../model/History.kt`, History screen in `GlassScreens.kt`; `windows/.../Background/History.cs`, History view in `MainWindow.Views.cs`.
+**Interfaces:** `History.filter(entries, query: String, kind: Filter)`; `enum Filter { All, Photos, Received, Sent }`. Case-insensitive match on file names and device name.
+- [ ] Tests: query matches part of a name, device name, empty query returns all, Photos filter by extension.
+- [ ] UI search field + filter chips; "3 of 200 transfers".
+- [ ] Commit.
+
+### Task 4: Clipboard both ways
+Mockups 26·4.
+**Files:** Android: notification action in `TransferService.kt` → new transparent `ClipboardSendActivity.kt` (reads clip while focused, sends text via existing TextShare path to last paired PC, finishes). PC: `Background/Hotkey.cs` (`RegisterHotKey` Ctrl+Alt+C, rebindable later), sends clipboard via existing Send clipboard path; received-text notification "Text copied — paste it anywhere" already copies.
+**Interfaces:** `TextShare` existing. `LastTarget.pick(trusted, history)` returns most recently used paired device.
+- [ ] Tests: LastTarget picks most recent paired; empty clipboard → no send, message "Nothing copied".
+- [ ] Commit.
+
+## Phase 2 — before Accept
+
+### Task 5: Preview before Accept (thumbnails, warning badge, Decline and block)
+Mockups 26·1.
+**Files:** protocol `OfferMessage` gains optional `previews: [{name, jpegBase64}]` (Kotlin `protocol/ProtocolMessages.kt`, C# `FastShare.Protocol/ProtocolMessages.cs`, docs `docs/protocol/FASTSHARE_V1.md`). Sender makes ≤ 3 JPEG thumbnails ≤ 256 px, ≤ 48 KB. Receiver validates (`OfferPreviews.accept(list)`), shows them in `IncomingPrompt.kt`/`OverlayCard.kt` and `PromptWindow.xaml.cs`. `RiskyFiles.isRisky(name)` for .apk .exe .msi .bat .cmd .ps1 .js .vbs .scr .jar. "Decline and block" adds the sender fingerprint to a block list (`BlockList` in TrustedDevices / TrustStore) checked in `OfferGate`.
+- [ ] Tests: oversized/non-JPEG/too many previews dropped; risky names; blocked sender refused without a prompt.
+- [ ] Commit.
+
+### Task 6: Real Windows notifications
+Mockups 26·3, 26·1 PC.
+**Files:** `windows/.../Background/Toasts.cs` using `Microsoft.Toolkit.Uwp.Notifications`-free path: `Windows.UI.Notifications` via WinRT projection (TFM already `net10.0-windows10.0.19041.0`), AUMID + Start-menu shortcut created by Velopack. Fallback to the existing corner prompt when toasts are off. Done toast buttons Open / Show in folder; receiving toast with progress.
+- [ ] Spike first: show one toast from the installed app; if buttons don't route back, keep corner prompt for Accept and use toasts for progress/done only.
+- [ ] Commit.
+
+## Phase 3 — sending
+
+### Task 7: Send to several devices
+Mockups 26·5. Multi-select in device lists (Android Send sheet; PC Nearby tiles with Ctrl+click/tick). `MultiSend.run(targets, files)` sends to each in parallel (max 3), per-device progress, Stop cancels all, failures reported per device.
+- [ ] Tests on the pure scheduler (one failure doesn't stop others; stop cancels all).
+
+### Task 8: Add files to a running send
+Mockups 26·6. Simplest compatible design: added files are queued and sent right after the current send to the same device(s) as a follow-up offer that paired receivers auto-accept; UI shows them in the same card ("2 just added · they go next").
+- [ ] Tests on the queue.
+
+## Phase 4 — shortcuts and extras
+
+### Task 9: Quick Settings tile + paired devices in the share sheet (Android)
+Mockups 26·2 tile, 26·2 share menu. `ReceiveTileService` (tap = open to anyone with last choice, long-press = app picker), `ShortcutManagerCompat` share targets for paired devices; chosen shortcut pre-selects that device.
+
+### Task 10: Phone shows a QR code
+Mockup 26·8. Phone receive host renders `fastshare://turbo` offer (existing `TurboOffer`) as QR (ZXing core) with 5-minute token; existing scanner joins phone-to-phone.
+
+### Task 11: Lock the PC from the phone
+Mockup 26·12. New request type `lockPc` over the existing paired TLS channel; PC calls `LockWorkStation()` only for trusted fingerprints; phone shows "Studio PC is locked".
+
+### Task 12: Contact cards, remove location, ID-card warning, recent-photos strip
+Mockups 26·11. Contact: pick via `ContactsContract` picker, choose fields, send as `.vcf`; receiving a `.vcf` shows the contact card with Save. Location: strip EXIF GPS on a copy when the toggle is on (`ExifInterface`). Recent photos: newest 20 via MediaStore on the Send screen. ID-card warning: on-device text detection is not in the app yet — ship it only if a small on-device check is reliable; otherwise report it as not built.
+
+## Phase 5 — needs hardware or signing
+
+### Task 13: Tap to Share (NFC)
+Mockup 26·10. HCE service on the receiver advertising a handover record (device id + one-time key); reader mode on the sender; then the normal direct link. Only on phones with NFC.
+
+### Task 14: Windows Share window + Windows 11 first-level right-click
+Mockups 26·9. Needs a signed sparse package (`windows.shareTarget`, `IExplorerCommand`). Windows 10 keeps the existing classic "Send with FastShare" verb, which gains a submenu of paired devices. Without a code-signing certificate, build the classic submenu only and report the rest as waiting for a certificate.
