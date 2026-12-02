@@ -449,19 +449,20 @@ public partial class MainWindow : Window
             _ = TurboCoordinator.RequestHoldAsync(peer, host.Identity, CancellationToken.None);
     }
 
-    internal void SetSelection(IEnumerable<string> paths)
+    /// <summary>Makes these the files to send. False when they weren't (nothing usable, too many, or added to the send running).</summary>
+    internal bool SetSelection(IEnumerable<string> paths)
     {
         var (files, folders) = LanTransferClient.ExpandSelection(paths);
-        if (files.Count == 0) return;
+        if (files.Count == 0) return false;
         if (_added.Running)
         {
             AddToSend(files, folders);
-            return;
+            return false;
         }
         if (files.Count > 10_000)
         {
             SelectedFilesSummary.Text = "Choose up to 10,000 files at a time.";
-            return;
+            return false;
         }
         AddedNotice = "";
         _selectedFiles.Clear();
@@ -479,6 +480,7 @@ public partial class MainWindow : Window
             _waitingForFiles = null;
             _ = SendToAsync(device);
         }
+        return true;
     }
 
     // Files added to the send that is running, to one device or to several (by fingerprint).
@@ -1297,14 +1299,20 @@ public partial class MainWindow : Window
         host.Settings.ShowInExplorerMenu = ExplorerMenuCheck.IsChecked == true;
         try { host.Settings.Save(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AppLog.Warn("Couldn't save settings", error); }
-        ShellMenu.Apply(host.Settings.ShowInExplorerMenu);
+        (Application.Current as App)?.UpdateShellMenu();
     }
 
-    /// <summary>Files chosen with "Send with FastShare" in Explorer: ready to send, pick a device.</summary>
-    public void SelectFromShell(string[] paths)
+    /// <summary>
+    /// Files chosen with "Send with FastShare" in Explorer: sent straight to the paired device picked in its submenu, or
+    /// ready to send with a device to pick. A device that is no longer paired, or a send already running, means picking.
+    /// </summary>
+    public void SelectFromShell(string[] paths, string? fingerprint = null)
     {
         SendNav.IsChecked = true;
-        SetSelection(paths);
+        var busy = _transferStop is not null || _added.Running;
+        if (!SetSelection(paths) || busy || fingerprint is null || _host?.Trust.Get(fingerprint) is null) return;
+        RefreshDevices();
+        if (_rows.FirstOrDefault(row => row.Peer.CertificateFingerprint == fingerprint) is { } device) _ = SendToAsync(device);
     }
 
     private void StartAtLogin_Click(object sender, RoutedEventArgs e)
