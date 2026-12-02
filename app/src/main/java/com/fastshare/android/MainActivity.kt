@@ -359,6 +359,7 @@ private fun FastShareApp(controller: TransferController) {
             AnimatedVisibility(showsDevelop(state), enter = fadeIn(tween(320)), exit = fadeOut(tween(260))) {
                 DevelopScreen(
                     state, onStop = { AppLog.i("Phase: Stop pressed on the transfer screen"); controller.stopTransfer() }, onDone = controller::dismissDone,
+                    onAdd = { picker.launch(arrayOf("*/*")) },
                     onOpenDownloads = {
                         context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         controller.dismissDone()
@@ -474,7 +475,7 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
             }
         }
         if (rememberSlowWifi()) SlowWifiCard()
-        DevicesCard(state, controller)
+        DevicesCard(state, controller, onAdd = onPick)
         val active = state.activeDeviceId != null
         DetailsCard(state.transfer?.takeIf { !it.receiving && active }, state.viaDirectLink)
         DoneLine(state.doneTitle?.takeIf { active }, state.turboSummary)
@@ -614,7 +615,7 @@ private fun Thumbnail(file: SelectedFile) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DevicesCard(state: UiState, controller: TransferController) {
+private fun DevicesCard(state: UiState, controller: TransferController, onAdd: () -> Unit) {
     // Send to several devices: a long press (or "Pick several") starts picking, and a tap then picks or unpicks.
     var picking by rememberSaveable { mutableStateOf(false) }
     var picked by rememberSaveable { mutableStateOf(listOf<String>()) }
@@ -633,7 +634,8 @@ private fun DevicesCard(state: UiState, controller: TransferController) {
                     )
                     Text(
                         when {
-                            several != null -> com.fastshare.android.model.MultiSendCopy.subtitle(several.deviceIds.size, several.eachBytes)
+                            several != null -> com.fastshare.android.model.AddedFilesCopy.subtitle(state.addedCount)
+                                ?: com.fastshare.android.model.MultiSendCopy.subtitle(several.sendingTo, several.eachBytes)
                             picking -> "Tap several devices"
                             state.nearbyReceivers.isEmpty() -> "Looking for devices. Open FastShare on your PC."
                             state.trustedDevices.isNotEmpty() -> "Tap one to send. Your own devices accept automatically."
@@ -643,7 +645,10 @@ private fun DevicesCard(state: UiState, controller: TransferController) {
                     )
                 }
                 when {
-                    several?.running == true -> PillButton("Stop", filled = false, onClick = controller::stopTransfer)
+                    several?.running == true -> {
+                        if (state.addedCount != null) PillButton("+ Add", filled = true, onClick = onAdd)
+                        PillButton("Stop", filled = false, onClick = controller::stopTransfer)
+                    }
                     picking && present.isNotEmpty() -> PillButton("Send to ${present.size}", filled = true) {
                         controller.sendToSeveral(present.mapNotNull { id -> state.nearbyReceivers.firstOrNull { it.deviceId == id } })
                         if (present.size == 1) { picking = false; picked = emptyList() }

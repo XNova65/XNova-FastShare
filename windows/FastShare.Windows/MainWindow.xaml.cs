@@ -242,7 +242,12 @@ public partial class MainWindow : Window
 
     private void Window_DragEnter(object sender, DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop) || _transferStop is not null) return;
+        if (!CanTakeDrop(e)) return;
+        if (_added.Running)
+        {
+            AddDropOutline.Visibility = Visibility.Visible;
+            return;
+        }
         // The drop zone lights up and grows slightly, so it's obvious where the files will go.
         DropZone.BorderBrush = (Brush)FindResource("Mint");
         AnimateDropZone(1.02);
@@ -250,8 +255,12 @@ public partial class MainWindow : Window
 
     private void Window_DragLeave(object sender, DragEventArgs e) => ResetDropZone();
 
+    /// <summary>Files can be dropped when nothing is being sent, or on a send they can be added to.</summary>
+    private bool CanTakeDrop(DragEventArgs e) => e.Data.GetDataPresent(DataFormats.FileDrop) && (_transferStop is null || _added.Running);
+
     private void ResetDropZone()
     {
+        AddDropOutline.Visibility = Visibility.Collapsed;
         DropZone.BorderBrush = (Brush)FindResource("GlassEdge");
         AnimateDropZone(1.0);
     }
@@ -337,7 +346,7 @@ public partial class MainWindow : Window
         }
         _picked.IntersectWith(rows.Select(row => row.Peer.CertificateFingerprint));
         ShowRows(rows);
-        DiscoveryStatus.Text = _severalShown.Count > 0 ? Ui.MultiSendCopy.Status(_severalShown.Values.ToList(), _severalEachBytes)
+        DiscoveryStatus.Text = _severalShown.Count > 0 ? SeveralStatus()
             : rows.Count == 0 ? "Open FastShare on your phone, on the same Wi-Fi as this PC."
             : _selectedFiles.Count == 0 ? "Choose files, or choose a device first." : "Choose a device to send to.";
         UpdateSeveralHeader(rows.Count);
@@ -409,7 +418,7 @@ public partial class MainWindow : Window
 
     private void Window_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) && _transferStop is null ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Effects = CanTakeDrop(e) ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
@@ -417,7 +426,7 @@ public partial class MainWindow : Window
     private void Window_Drop(object sender, DragEventArgs e)
     {
         ResetDropZone();
-        if (_transferStop is not null || e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
+        if (!CanTakeDrop(e) || e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
         SendNav.IsChecked = true;
         SetSelection(paths);
     }
@@ -437,6 +446,11 @@ public partial class MainWindow : Window
     {
         var (files, folders) = LanTransferClient.ExpandSelection(paths);
         if (files.Count == 0) return;
+        if (_added.Running)
+        {
+            AddToSend(files, folders);
+            return;
+        }
         if (files.Count > 10_000)
         {
             SelectedFilesSummary.Text = "Choose up to 10,000 files at a time.";
@@ -457,6 +471,61 @@ public partial class MainWindow : Window
             _waitingForFiles = null;
             _ = SendToAsync(device);
         }
+    }
+
+    // Files added to the send that is running, to one device or to several (by fingerprint).
+    private readonly AddedFiles<string, string> _added = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A send is running: these go next, to the same devices, and what is being sent stays as it is.</summary>
+    private void AddToSend(List<string> files, Dictionary<string, string> folders)
+    {
+        if (files.Count + _added.Waiting > 10_000)
+        {
+            ShowAdded("Choose up to 10,000 files at a time.");
+            return;
+        }
+        foreach (var path in _added.Add(files) ?? [])
+        {
+            if (!_fileIds.ContainsKey(path)) _fileIds[path] = Guid.NewGuid().ToString("N");
+            if (folders.TryGetValue(path, out var folder)) _folders[path] = folder; else _folders.Remove(path);
+        }
+        ShowAdded();
+    }
+
+    private void ShowAdded(string? problem = null)
+    {
+        AddedText.Text = problem ?? Ui.AddedFilesCopy.Subtitle(_added.Waiting);
+        AddedText.Visibility = AddedText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_several is not null) DiscoveryStatus.Text = problem ?? SeveralStatus();
+    }
+
+    /// <summary>What goes next now that a send has ended (only files still there), or null when nothing more is sent.</summary>
+    private AddedFiles<string, string>.Next? NextAdded(IReadOnlyCollection<string> done, bool stopped)
+    {
+        var next = _added.Finish(done, stopped);
+        while (next is { IsFollowUp: true })
+        {
+            var files = next.Files.Where(File.Exists).ToList();
+            if (files.Count > 0)
+            {
+                ReplaceSelection(files);
+                ShowAdded();
+                return next with { Files = files };
+            }
+            next = _added.Finish(next.Devices, stopped: false);
+        }
+        ShowAdded();
+        // What did not reach every device stays chosen, to try again.
+        if (next is { Files.Count: > 0 } && !next.Files.SequenceEqual(_selectedFiles)) ReplaceSelection(next.Files.Where(File.Exists).ToList());
+        return null;
+    }
+
+    private void ReplaceSelection(IReadOnlyList<string> files)
+    {
+        _selectedFiles.Clear();
+        _selectedFiles.AddRange(files);
+        foreach (var path in _folders.Keys.Except(files, StringComparer.OrdinalIgnoreCase).ToList()) _folders.Remove(path);
+        ShowSelection();
     }
 
     /// <summary>Shows the chosen files (or the empty drop zone when there are none).</summary>
@@ -610,6 +679,9 @@ public partial class MainWindow : Window
         _lastTilePercent = -1;
         SetTileStatus(_sendingTo, "Connecting…");
         var files = _selectedFiles.ToList();
+        var folders = new Dictionary<string, string>(_folders, StringComparer.OrdinalIgnoreCase);
+        _added.Begin(files, [device.Peer.CertificateFingerprint]);
+        ShowAdded();
         var paired = host.Trust.Get(device.Peer.CertificateFingerprint) is not null;
         BeginTransferView(device.Title, received: false,
             files.Select(path => new FileRow(Path.GetFileName(path), FormatBytes(new FileInfo(path).Length), path)).ToList(),
@@ -618,11 +690,31 @@ public partial class MainWindow : Window
         var sent = false;
         try
         {
-            var result = await TurboCoordinator.SendToPhoneAsync(device.Peer, host.Name, files,
-                files.Select(path => _fileIds[path]).ToArray(), new Progress<TransferProgress>(UpdateProgress),
-                status => Dispatcher.InvokeAsync(() => { TransferStatus.Text = status; ShowRoute(status); }), _transferStop.Token, _folders, host.Identity,
-                host.Trust.Get(device.Peer.CertificateFingerprint), host.Settings.UseBluetooth, host.Settings.LinkMode);
-            var seconds = clock.Elapsed.TotalSeconds;
+            TransferResult result;
+            double seconds;
+            while (true)
+            {
+                result = await TurboCoordinator.SendToPhoneAsync(device.Peer, host.Name, files,
+                    files.Select(path => _fileIds[path]).ToArray(), new Progress<TransferProgress>(UpdateProgress),
+                    status => Dispatcher.InvokeAsync(() => { TransferStatus.Text = status; ShowRoute(status); }), _transferStop.Token, folders, host.Identity,
+                    host.Trust.Get(device.Peer.CertificateFingerprint), host.Settings.UseBluetooth, host.Settings.LinkMode);
+                seconds = clock.Elapsed.TotalSeconds;
+                var next = NextAdded([device.Peer.CertificateFingerprint], _transferStop.IsCancellationRequested);
+                if (next is null) break;
+                // Files added meanwhile go next, as a send of their own.
+                History.Add(new HistoryEntry(DateTime.Now, false, device.Title, files, result.TotalBytes, seconds));
+                AppLog.Info($"Phase: sending {next.Files.Count} added file(s) next");
+                files = next.Files.ToList();
+                folders = new Dictionary<string, string>(_folders, StringComparer.OrdinalIgnoreCase);
+                _transferClock = null;
+                _lastMoved = null;
+                _lastTilePercent = -1;
+                SetTileStatus(device.Peer.CertificateFingerprint, "Connecting…");
+                BeginTransferView(device.Title, received: false,
+                    files.Select(path => new FileRow(Path.GetFileName(path), FormatBytes(new FileInfo(path).Length), path)).ToList(),
+                    directLink: paired && host.Settings.LinkMode != "wifi");
+                clock.Restart();
+            }
             SetTileStatus(device.Peer.CertificateFingerprint, "Sent");
             var sentTo = device.Peer.CertificateFingerprint;
             _ = Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_ => Dispatcher.InvokeAsync(() => { if (_sendingTo is null) SetTileStatus(sentTo, null); }));
@@ -648,9 +740,12 @@ public partial class MainWindow : Window
             if (_sendingTo is { } fingerprint && _tileStatus.GetValueOrDefault(fingerprint) != "Sent") SetTileStatus(fingerprint, null);
             _sendingTo = null;
             SetTransferEnabled(true);
+            // Nothing more goes by itself: files added meanwhile stay chosen.
+            NextAdded([], stopped: true);
             // Delivered: the result stays on screen, but the files are no longer chosen, so the next send starts fresh.
             // (Cancelled or failed sends keep them, to try again.)
-            if (sent) ClearSelection_Click(this, new RoutedEventArgs());
+            if (sent && _selectedFiles.SequenceEqual(files)) ClearSelection_Click(this, new RoutedEventArgs());
+            else if (sent && _selectedFiles.Count > 0) SetView(SendView.Choose);
             // The window was closed during the transfer, which kept going. Finish closing now.
             if (!IsVisible) Close();
         }
@@ -662,6 +757,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, TileLook> _looks = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DeviceProgress> _severalShown = new(StringComparer.Ordinal);
     private long _severalEachBytes;
+    private int _severalSendingTo;
     private MultiSend<string>? _several;
 
     private void TogglePicked(string fingerprint)
@@ -685,9 +781,11 @@ public partial class MainWindow : Window
     {
         _severalShown[fingerprint] = progress;
         foreach (var row in _rows) Decorate(row);
-        DiscoveryStatus.Text = Ui.MultiSendCopy.Status(_severalShown.Values.ToList(), _severalEachBytes);
+        DiscoveryStatus.Text = SeveralStatus();
         UpdateSeveralHeader(_rows.Count);
     }
+
+    private string SeveralStatus() => Ui.MultiSendCopy.Status(_severalShown.Values.ToList(), _severalEachBytes, _added.Waiting, _severalSendingTo);
 
     /// <summary>A tile as it looks with what's picked, or with its own progress while sending to several.</summary>
     private DeviceRow Decorate(DeviceRow row)
@@ -773,44 +871,59 @@ public partial class MainWindow : Window
         ChooseFolderButton.IsEnabled = false;
         SendSeveralButton.IsEnabled = true;
         var files = _selectedFiles.ToList();
-        var ids = files.Select(path => _fileIds[path]).ToArray();
-        var folders = new Dictionary<string, string>(_folders, StringComparer.OrdinalIgnoreCase);
-        _severalEachBytes = files.Sum(path => new FileInfo(path).Length);
+        _added.Begin(files, devices.Select(device => device.Peer.CertificateFingerprint).ToList());
         var byFingerprint = devices.ToDictionary(device => device.Peer.CertificateFingerprint);
         var linkMode = host.Settings.LinkMode;
         var linkHolder = linkMode == "wifi" ? null
             : (devices.FirstOrDefault(device => HeldLinks.Get(device.Peer.CertificateFingerprint) is not null)
                ?? devices.FirstOrDefault(device => host.Trust.Get(device.Peer.CertificateFingerprint) is not null))?.Peer.CertificateFingerprint;
-        var shownPercent = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(StringComparer.Ordinal);
         _severalShown.Clear();
-        AppLog.Info($"Phase: sending to {devices.Count} devices at once");
         IReadOnlyDictionary<string, DeviceResult> results = new Dictionary<string, DeviceResult>();
         try
         {
-            results = await multi.RunAsync(byFingerprint.Keys.ToList(), (fingerprint, progress) =>
+            IReadOnlyList<string> batch = byFingerprint.Keys.ToList();
+            while (true)
             {
-                // Only whole-percent changes reach the tiles, so three sends don't redraw them hundreds of times a second.
-                if (progress.Kind == DeviceProgressKind.Sending && shownPercent.TryGetValue(fingerprint, out var last) &&
-                    last == (int)(progress.Fraction * 100)) return;
-                if (progress.Kind == DeviceProgressKind.Sending) shownPercent[fingerprint] = (int)(progress.Fraction * 100);
-                Dispatcher.InvokeAsync(() => ShowSeveralProgress(fingerprint, progress));
-            }, async (fingerprint, report, token) =>
-            {
-                var device = byFingerprint[fingerprint];
-                var mayLink = fingerprint == linkHolder;
-                var clock = Stopwatch.StartNew();
-                var result = await TurboCoordinator.SendToPhoneAsync(device.Peer, host.Name, files, ids,
-                    new InlineProgress(progress => { if (progress.Direction == "Sending" && progress.TotalBytes > 0) report((double)progress.CompletedBytes / progress.TotalBytes); }),
-                    null, token, folders, host.Identity, host.Trust.Get(fingerprint),
-                    useBluetooth: mayLink && host.Settings.UseBluetooth, linkMode: mayLink ? linkMode : "wifi").ConfigureAwait(false);
-                var seconds = clock.Elapsed.TotalSeconds;
-                await Dispatcher.InvokeAsync(() => History.Add(new HistoryEntry(DateTime.Now, false, device.Title, files, result.TotalBytes, seconds)));
-            });
+                var sending = files;
+                var ids = sending.Select(path => _fileIds[path]).ToArray();
+                var folders = new Dictionary<string, string>(_folders, StringComparer.OrdinalIgnoreCase);
+                _severalEachBytes = sending.Sum(path => new FileInfo(path).Length);
+                _severalSendingTo = batch.Count;
+                var shownPercent = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+                results = new Dictionary<string, DeviceResult>();
+                AppLog.Info($"Phase: sending to {batch.Count} devices at once");
+                results = await multi.RunAsync(batch, (fingerprint, progress) =>
+                {
+                    // Only whole-percent changes reach the tiles, so three sends don't redraw them hundreds of times a second.
+                    if (progress.Kind == DeviceProgressKind.Sending && shownPercent.TryGetValue(fingerprint, out var last) &&
+                        last == (int)(progress.Fraction * 100)) return;
+                    if (progress.Kind == DeviceProgressKind.Sending) shownPercent[fingerprint] = (int)(progress.Fraction * 100);
+                    Dispatcher.InvokeAsync(() => ShowSeveralProgress(fingerprint, progress));
+                }, async (fingerprint, report, token) =>
+                {
+                    var device = byFingerprint[fingerprint];
+                    var mayLink = fingerprint == linkHolder;
+                    var clock = Stopwatch.StartNew();
+                    var result = await TurboCoordinator.SendToPhoneAsync(device.Peer, host.Name, sending, ids,
+                        new InlineProgress(progress => { if (progress.Direction == "Sending" && progress.TotalBytes > 0) report((double)progress.CompletedBytes / progress.TotalBytes); }),
+                        null, token, folders, host.Identity, host.Trust.Get(fingerprint),
+                        useBluetooth: mayLink && host.Settings.UseBluetooth, linkMode: mayLink ? linkMode : "wifi").ConfigureAwait(false);
+                    var seconds = clock.Elapsed.TotalSeconds;
+                    await Dispatcher.InvokeAsync(() => History.Add(new HistoryEntry(DateTime.Now, false, device.Title, sending, result.TotalBytes, seconds)));
+                });
+                foreach (var (fingerprint, result) in results)
+                    AppLog.Info($"Phase: send to {byFingerprint[fingerprint].Title}: {result.Kind} {result.Reason}");
+                // Files added meanwhile go next, to the devices that have the others.
+                var next = NextAdded(results.Where(pair => pair.Value.Kind == DeviceResultKind.Done).Select(pair => pair.Key).ToList(), multi.Stopped);
+                if (next is null) break;
+                batch = next.Devices;
+                files = next.Files.ToList();
+            }
         }
         finally
         {
-            foreach (var (fingerprint, result) in results)
-                AppLog.Info($"Phase: send to {byFingerprint[fingerprint].Title}: {result.Kind} {result.Reason}");
+            // Nothing more goes by itself: files added meanwhile stay chosen.
+            NextAdded([], stopped: true);
             _several = null;
             _transferStop?.Dispose();
             _transferStop = null;
@@ -818,7 +931,7 @@ public partial class MainWindow : Window
             SetTransferEnabled(true);
             // Every device has them: the next send starts fresh. Otherwise they stay chosen, to try the others again.
             var allDone = results.Count > 0 && results.Values.All(result => result.Kind == DeviceResultKind.Done);
-            if (allDone) ClearSelection_Click(this, new RoutedEventArgs());
+            if (allDone && _selectedFiles.SequenceEqual(files)) ClearSelection_Click(this, new RoutedEventArgs());
             RefreshDevices();
             // Each device's result stays a moment, then the tiles go back to normal.
             var shown = new Dictionary<string, DeviceProgress>(_severalShown);

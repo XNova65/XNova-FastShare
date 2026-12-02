@@ -174,7 +174,7 @@ private fun developItems(state: UiState): List<DevelopItem> {
  * stream of grains whose density follows the real speed. Nothing here moves on its own.
  */
 @Composable
-fun DevelopScreen(state: UiState, onStop: () -> Unit, onDone: () -> Unit, onOpenDownloads: () -> Unit) {
+fun DevelopScreen(state: UiState, onStop: () -> Unit, onDone: () -> Unit, onAdd: () -> Unit, onOpenDownloads: () -> Unit) {
     val items = developItems(state)
     val transfer = state.transfer
     val done = state.doneTitle != null && transfer == null
@@ -237,8 +237,11 @@ fun DevelopScreen(state: UiState, onStop: () -> Unit, onDone: () -> Unit, onOpen
         var fallbackSeen by remember { mutableStateOf(false) }
         val status = state.turboStatus.orEmpty()
         if (transfer == null && (status.contains("direct", true) || status.contains("Joining") || status.contains("Linking"))) triedLink = true
+        // Files can be added while sending; they go next, to the same device.
+        val added = com.fastshare.android.model.AddedFilesCopy.subtitle(state.addedCount)
+        val addAction = onAdd.takeIf { state.addedCount != null && !receiving }
         if (transfer == null && !done) {
-            Linking(peer, status, onStop)
+            Linking(peer, status, added, addAction, onStop)
             return@Box
         }
         Column(
@@ -306,9 +309,10 @@ fun DevelopScreen(state: UiState, onStop: () -> Unit, onDone: () -> Unit, onOpen
                 if (receiving) DevelopButton("Open Downloads", primary = true, onOpenDownloads)
                 DevelopButton(if (receiving) "Done" else "Send more", primary = !receiving, onDone)
             } else {
+                AddedLine(added)
                 Text("You can leave the app. The transfer keeps going.", color = DMuted, fontSize = 12.sp)
                 Spacer(Modifier.height(8.dp))
-                DevelopButton("Stop", primary = false, onStop)
+                StopRow("Stop", addAction, onStop)
             }
             Spacer(Modifier.height(12.dp))
         }
@@ -559,11 +563,28 @@ private fun DoneOutline(modifier: Modifier) {
     }
 }
 
+/** "2 just added · they go next", while files added to this send wait. */
 @Composable
-private fun DevelopButton(label: String, primary: Boolean, onClick: () -> Unit) {
+private fun AddedLine(text: String?) {
+    if (text == null) return
+    Text(text, color = DText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    Spacer(Modifier.height(6.dp))
+}
+
+/** Stop, with a small "+ Add" beside it when files can be added to this send. */
+@Composable
+private fun StopRow(label: String, onAdd: (() -> Unit)?, onStop: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (onAdd != null) DevelopButton("+ Add", primary = true, onAdd, Modifier.width(112.dp))
+        DevelopButton(label, primary = false, onStop, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun DevelopButton(label: String, primary: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier.fillMaxWidth()) {
     Button(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(54.dp).padding(vertical = 3.dp),
+        modifier = modifier.height(54.dp).padding(vertical = 3.dp),
         shape = FsShape.Round,
         colors = ButtonDefaults.buttonColors(containerColor = if (primary) DText else DHigh, contentColor = if (primary) DBg else DText),
     ) { Text(label, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
@@ -807,7 +828,7 @@ private fun clock(seconds: Long): String = if (seconds >= 60) "${seconds / 60}:$
 
 /** 02 · Linking: what is happening while the direct link is set up, step by step. */
 @Composable
-private fun Linking(peer: String?, status: String, onCancel: () -> Unit) {
+private fun Linking(peer: String?, status: String, added: String?, onAdd: (() -> Unit)?, onCancel: () -> Unit) {
     // No link is being set up (another phone, or plain Wi-Fi): the other side only has to accept.
     val linking = status.contains("direct", true) || status.contains("Joining", true) ||
         status.contains("Linking", true) || status.contains("Opening", true) || status.contains("Waiting for files", true)
@@ -867,7 +888,8 @@ private fun Linking(peer: String?, status: String, onCancel: () -> Unit) {
             }
         }
         Spacer(Modifier.weight(1f))
-        DevelopButton("Cancel", primary = false, onCancel)
+        AddedLine(added)
+        StopRow("Cancel", onAdd, onCancel)
         Spacer(Modifier.height(12.dp))
     }
 }

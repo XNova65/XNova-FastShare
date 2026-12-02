@@ -44,4 +44,9 @@ class MultiSendCopyTest {
         assertEquals(1f, MultiSendCopy.ring(DeviceProgress.Finished(DeviceResult.Done)), 0f)
         assertEquals(0f, MultiSendCopy.ring(DeviceProgress.Finished(DeviceResult.Failed("gone"))), 0f)
     }
+
+    @Test
+    fun addedFilesThatGoToOneDeviceSayWhere() {
+        assertEquals("To 1 device · 1.0 MB", MultiSendCopy.subtitle(1, 1_000_000))
+    }
 }

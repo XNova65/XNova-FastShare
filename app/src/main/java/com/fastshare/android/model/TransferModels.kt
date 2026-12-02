@@ -134,6 +134,8 @@ data class UiState(
     val history: List<HistoryEntry> = emptyList(),
     /** Sending to several devices at once; stays a moment after they all finish so each result can be read. */
     val multiSend: MultiSendState? = null,
+    /** Files added to the send that is running, which go next; null when there is no send to add files to. */
+    val addedCount: Int? = null,
 ) {
     /** True while files are moving or a link is being set up. */
     val busy: Boolean get() = sending || turboActive || transfer != null || receivingSoon || multiSend?.running == true

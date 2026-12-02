@@ -9,6 +9,8 @@ data class MultiSendState(
     val progress: Map<String, DeviceProgress> = emptyMap(),
     val eachBytes: Long = 0,
     val running: Boolean = true,
+    /** How many devices the files now moving go to: fewer than all when added files only go to those that are done. */
+    val sendingTo: Int = deviceIds.size,
 ) {
     fun of(deviceId: String): DeviceProgress = progress[deviceId] ?: DeviceProgress.Queued
 }
@@ -28,7 +30,8 @@ object MultiSendCopy {
     }
 
     fun subtitle(count: Int, eachBytes: Long): String =
-        (if (count == 2) "Both at the same time" else "At the same time") + " · ${Sizes.format(eachBytes)} each"
+        if (count == 1) "To 1 device · ${Sizes.format(eachBytes)}"
+        else (if (count == 2) "Both at the same time" else "At the same time") + " · ${Sizes.format(eachBytes)} each"
 
     fun deviceLabel(progress: DeviceProgress): String = when (progress) {
         DeviceProgress.Queued -> "Waiting"

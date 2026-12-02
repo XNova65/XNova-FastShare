@@ -90,7 +90,10 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     private val sendCallbacks = object : LanClientCallbacks {
         override fun onStatus(message: String) {
             _state.update { it.copy(status = message, error = if (message.startsWith("Transfer stopped:")) message.substringAfter(':').trim() else it.error) }
-            if (message.startsWith("Sent ")) recordSummary(message)
+            if (message.startsWith("Sent ")) {
+                sentWell = true
+                recordSummary(message)
+            }
             if (message.startsWith("Transfer stopped:") || message.startsWith("Transfer cancelled")) {
                 _state.update { it.copy(transfer = null, activeDeviceId = null, viaDirectLink = false) }
             }
@@ -369,6 +372,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val summary = if (firstProgressNanos != 0L && nanos > 0 && bytes > 0) {
             String.format(Locale.US, "Average %.1f MB/s · %.1f s", average, nanos / 1e9)
         } else null
+        // Files were added to this send: it carries on with them instead of showing its result.
+        val goesOn = !message.startsWith("Received ") && (addedFiles.waiting ?: 0) > 0 && !stopFlag.get()
         val title = com.fastshare.android.model.DoneTitle.from(message)
         val seconds = if (firstProgressNanos != 0L && nanos > 0) nanos / 1e9 else null
         firstProgressNanos = 0L
@@ -390,8 +395,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 ))
             }.getOrNull()
         }
-        _state.update { it.copy(doneTitle = title, turboSummary = summary, transfer = null, doneStats = stats, history = history ?: it.history) }
-        if (!received) {
+        _state.update { it.copy(doneTitle = title.takeUnless { goesOn }, turboSummary = summary.takeUnless { goesOn }, transfer = null, doneStats = stats, history = history ?: it.history) }
+        if (!received && !goesOn) {
             // "Sent" stays a moment, then the screen starts fresh, so old files are never left chosen by accident.
             val shown = Any()
             sentShown = shown
@@ -410,9 +415,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val context = appContext ?: return false
         val files = _state.value.selectedFiles
         if (files.isEmpty()) return false
-        val (kept, lost) = com.fastshare.android.model.SelectionCheck.readableOnly(files) { file ->
-            context.contentResolver.openFileDescriptor(file.uri, "r")?.use { true } ?: false
-        }
+        val (kept, lost) = com.fastshare.android.model.SelectionCheck.readableOnly(files) { canRead(context, it) }
         if (lost == 0) return false
         AppLog.i("Phase: $lost chosen file(s) can no longer be read; dropped")
         _state.update {
@@ -423,6 +426,9 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         }
         return true
     }
+
+    private fun canRead(context: Context, file: SelectedFile): Boolean =
+        context.contentResolver.openFileDescriptor(file.uri, "r")?.use { true } ?: false
 
     fun attach(context: Context) {
         if (appContext != null) return
@@ -1033,6 +1039,11 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     }
 
     private fun applySelection(selected: List<SelectedFile>, notice: String? = null) {
+        // A send is running: these go next, to the same devices, and what is being sent stays as it is.
+        if (addedFiles.add(selected)) {
+            _state.update { it.copy(addedCount = addedFiles.waiting, error = notice ?: it.error) }
+            return
+        }
         // Files shared in while a transfer is running must not disturb it (its receiver, progress and summary).
         if (_state.value.busy) {
             _state.update { it.copy(error = "Wait for the current transfer to finish, then share those files again.") }
@@ -1058,7 +1069,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     fun pickerCancelled() {
         pendingReceiver = null
         pendingTurboOffer = null
-        _state.update { it.copy(turboStatus = null) }
+        // Closing the picker opened with Add leaves the running send's own status alone.
+        _state.update { if (it.addedCount != null) it else it.copy(turboStatus = null) }
     }
 
     fun clearSelection() {
@@ -1177,25 +1189,75 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         sentShown = null
         firstProgressNanos = 0L
         stopFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        addedFiles.begin(state.selectedFiles, listOf(receiver.deviceId))
         // The results of an earlier send to several give way, so this device's own progress shows.
-        _state.update { it.copy(turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…", multiSend = null) }
+        _state.update { it.copy(addedCount = 0, turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…", multiSend = null) }
         Thread({
             try {
                 // A file that can't be opened any more would fail mid-send (and leave the other side waiting).
                 if (dropUnreadable() && _state.value.selectedFiles.isEmpty()) return@Thread
-                deliver(context, receiver)
+                deliverWithAdded(context, receiver)
             } catch (error: Throwable) {
                 // A failed send shows a message; it must never take down background receiving with it.
                 AppLog.w("Send failed", error)
                 _state.update { it.copy(error = friendlySendError(error, receiver.displayName)) }
             } finally {
+                // Nothing more goes by itself: files added meanwhile stay chosen.
+                keepAdded(addedFiles.finish(emptyList(), stopped = true))
                 // Whatever happened, the screen is usable again: no device left stuck on "Connecting".
                 _state.update {
-                    it.copy(turboActive = false, turboStatus = null, sending = false, viaDirectLink = false,
+                    it.copy(addedCount = null, turboActive = false, turboStatus = null, sending = false, viaDirectLink = false,
                         activeDeviceId = if (it.doneTitle != null) it.activeDeviceId else null)
                 }
             }
         }, "FastShare-TapToSend").start()
+    }
+
+    /** Files added to the send that is running, to one device or to several (by device id). */
+    private val addedFiles = com.fastshare.android.transfer.AddedFiles<SelectedFile, String> { it.uri }
+    /** Whether the files being sent to one device all arrived. */
+    @Volatile private var sentWell = false
+    /** After a direct link, how long the other side gets to close it before the added files ask for a new one. */
+    private val ADDED_SETTLE_MILLIS = 1_000L
+
+    /** Sends to the device, then whatever was added meanwhile, until nothing more is waiting. */
+    private fun deliverWithAdded(context: Context, receiver: NearbyReceiver) {
+        while (true) {
+            sentWell = false
+            deliver(context, receiver)
+            if (sentWell && (addedFiles.waiting ?: 0) > 0 && _state.value.viaDirectLink && held == null) Thread.sleep(ADDED_SETTLE_MILLIS)
+            val next = nextAdded(context, if (sentWell) listOf(receiver.deviceId) else emptyList(), stopFlag.get()) ?: return
+            AppLog.i("Phase: sending ${next.files.size} added file(s) next")
+            sendingWithSnap = false
+            sentShown = null
+            firstProgressNanos = 0L
+            _state.update {
+                it.copy(selectedFiles = next.files, addedCount = addedFiles.waiting, sending = false, transfer = null, doneTitle = null,
+                    turboSummary = null, viaDirectLink = false, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…")
+            }
+        }
+    }
+
+    /** The files to send next (those that can still be read) and to which devices, or null when this send is over. */
+    private fun nextAdded(context: Context, done: Collection<String>, stopped: Boolean): com.fastshare.android.transfer.AddedFiles.Next.FollowUp<SelectedFile, String>? {
+        var next = addedFiles.finish(done, stopped)
+        while (next is com.fastshare.android.transfer.AddedFiles.Next.FollowUp) {
+            val files = com.fastshare.android.model.SelectionCheck.readableOnly(next.files) { canRead(context, it) }.first
+            if (files.isNotEmpty()) return next.copy(files = files)
+            _state.update { it.copy(selectedFiles = emptyList(), error = "FastShare can no longer open the files you added.") }
+            next = addedFiles.finish(next.devices, stopped = false)
+        }
+        keepAdded(next)
+        return null
+    }
+
+    /** The send is over: what did not reach every device stays chosen. */
+    private fun keepAdded(next: com.fastshare.android.transfer.AddedFiles.Next<SelectedFile, String>?) {
+        val left = (next as? com.fastshare.android.transfer.AddedFiles.Next.Ended)?.stillChosen ?: return
+        _state.update {
+            if (left.isEmpty() || it.selectedFiles == left) it
+            else it.copy(selectedFiles = left, doneTitle = null, turboSummary = null)
+        }
     }
 
     /**
@@ -1811,8 +1873,9 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val run = com.fastshare.android.transfer.MultiSend<String>()
         multiSend = run
         sentShown = null
+        addedFiles.begin(state.selectedFiles, targets.map { it.deviceId })
         _state.update {
-            it.copy(multiSend = com.fastshare.android.model.MultiSendState(targets.map { t -> t.deviceId }, eachBytes = it.selectedFiles.sumOf { f -> f.size }),
+            it.copy(addedCount = 0, multiSend = com.fastshare.android.model.MultiSendState(targets.map { t -> t.deviceId }, eachBytes = it.selectedFiles.sumOf { f -> f.size }),
                 doneTitle = null, turboSummary = null, transfer = null, error = null, activeDeviceId = null)
         }
         Thread({
@@ -1825,26 +1888,39 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                     return@Thread
                 }
                 files = _state.value.selectedFiles
-                val ids = idsFor(files)
-                _state.update { it.copy(multiSend = it.multiSend?.copy(eachBytes = files.sumOf { f -> f.size })) }
                 val byId = targets.associateBy { it.deviceId }
-                val shownPercent = java.util.concurrent.ConcurrentHashMap<String, Int>()
-                AppLog.i("Phase: sending to ${targets.size} devices at once")
-                val results = run.run(targets.map { it.deviceId }, onChange = { id, progress ->
-                    // Only whole-percent changes reach the screen, so three sends don't redraw it hundreds of times a second.
-                    val percent = (progress as? com.fastshare.android.transfer.DeviceProgress.Sending)?.let { (it.fraction * 100).toInt() }
-                    if (percent == null || shownPercent.put(id, percent) != percent) {
-                        _state.update { s -> s.copy(multiSend = s.multiSend?.let { m -> m.copy(progress = m.progress + (id to progress)) }) }
-                    }
-                }) { id, job -> sendOneOfSeveral(context, byId.getValue(id), files, ids, job) }
-                results.forEach { (id, result) -> AppLog.i("Phase: send to ${byId[id]?.displayName}: $result") }
-                allDone = results.values.all { it == com.fastshare.android.transfer.DeviceResult.Done }
+                var batch = targets.map { it.deviceId }
+                while (true) {
+                    allDone = false
+                    val sending = files
+                    val ids = idsFor(sending)
+                    _state.update { it.copy(multiSend = it.multiSend?.copy(eachBytes = sending.sumOf { f -> f.size }, sendingTo = batch.size)) }
+                    val shownPercent = java.util.concurrent.ConcurrentHashMap<String, Int>()
+                    AppLog.i("Phase: sending to ${batch.size} devices at once")
+                    val results = run.run(batch, onChange = { id, progress ->
+                        // Only whole-percent changes reach the screen, so three sends don't redraw it hundreds of times a second.
+                        val percent = (progress as? com.fastshare.android.transfer.DeviceProgress.Sending)?.let { (it.fraction * 100).toInt() }
+                        if (percent == null || shownPercent.put(id, percent) != percent) {
+                            _state.update { s -> s.copy(multiSend = s.multiSend?.let { m -> m.copy(progress = m.progress + (id to progress)) }) }
+                        }
+                    }) { id, job -> sendOneOfSeveral(context, byId.getValue(id), sending, ids, job) }
+                    results.forEach { (id, result) -> AppLog.i("Phase: send to ${byId[id]?.displayName}: $result") }
+                    val done = results.filterValues { it == com.fastshare.android.transfer.DeviceResult.Done }.keys
+                    allDone = done.size == results.size
+                    // Files added meanwhile go next, to the devices that have the others.
+                    val next = nextAdded(context, done, run.stopped) ?: break
+                    batch = next.devices
+                    files = next.files
+                    _state.update { it.copy(selectedFiles = next.files, addedCount = addedFiles.waiting) }
+                }
             } catch (error: Throwable) {
                 // A failed send shows a message; it must never take down background receiving with it.
                 AppLog.w("Sending to several devices failed", error)
             } finally {
                 multiSend = null
-                _state.update { it.copy(multiSend = it.multiSend?.copy(running = false)) }
+                // Nothing more goes by itself: files added meanwhile stay chosen.
+                keepAdded(addedFiles.finish(emptyList(), stopped = true))
+                _state.update { it.copy(addedCount = null, multiSend = it.multiSend?.copy(running = false)) }
                 val sent = files
                 // Each device's result stays a moment. When every one has the files, the screen starts fresh;
                 // otherwise the files stay chosen, to try the others again.

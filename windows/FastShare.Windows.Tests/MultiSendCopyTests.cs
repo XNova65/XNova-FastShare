@@ -43,4 +43,14 @@ public sealed class MultiSendCopyTests
         Assert.Equal("Didn't finish", MultiSendCopy.DeviceLabel(Failed));
         Assert.Equal("Stopped", MultiSendCopy.DeviceLabel(Stopped));
     }
+
+    [Fact]
+    public void FilesAddedToTheSendShowInItsStatus()
+    {
+        DeviceProgress[] devices = [DeviceProgress.Sending(0.4), DeviceProgress.Queued];
+        Assert.Equal("Sending to 2 devices · 2 just added · they go next", MultiSendCopy.Status(devices, 1_000_000, added: 2, sendingTo: 2));
+        // The added files go only to the device that has the others.
+        DeviceProgress[] followUp = [DeviceProgress.Sending(0.4), DeviceProgress.Finished(DeviceResult.Failed("gone"))];
+        Assert.Equal("Sending to 1 device · 1.0 MB", MultiSendCopy.Status(followUp, 1_000_000, sendingTo: 1));
+    }
 }
