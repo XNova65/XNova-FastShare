@@ -116,3 +116,11 @@ Mockup 26·10. HCE service on the receiver advertising a handover record (device
 
 ### Task 14: Windows Share window + Windows 11 first-level right-click
 Mockups 26·9. Needs a signed sparse package (`windows.shareTarget`, `IExplorerCommand`). Windows 10 keeps the existing classic "Send with FastShare" verb, which gains a submenu of paired devices. Without a code-signing certificate, build the classic submenu only and report the rest as waiting for a certificate.
+
+### Task 15: PC network speed meter on the taskbar (user request, PC only)
+Mockup: Penpot board "28 · PC · Network speed meter on the taskbar". Nothing more than this.
+**Files:** Create `windows/FastShare.Windows/Ui/NetSpeedMeter.cs` (or a small borderless WPF window `NetSpeedWindow.xaml(.cs)`), `windows/FastShare.Windows/Background/NetSpeed.cs` (pure); modify Settings in `MainWindow.xaml(.cs)`, settings persistence, `App.xaml.cs` (start/stop with the setting). Tests: `windows/FastShare.Windows.Tests/NetSpeedTests.cs`.
+**Interfaces:** `NetSpeed.Rate(previousBytes, currentBytes, seconds) -> double` bytes/s (counter reset or negative → 0); `NetSpeed.Format(double bytesPerSecond) -> string` "0 B/s", "512 B/s", "9.72 KB/s", "19.2 KB/s", "1.25 MB/s" (decimal units like the rest of the app: 1 KB = 1000 B; 3 significant digits); totals summed over all up, non-loopback, non-tunnel network interfaces (`NetworkInterface.GetIPv4Statistics()` BytesSent/BytesReceived).
+- [ ] Two lines, right-aligned, small (12 px), white text: "↑ 19.2 KB/s" over "↓ 9.72 KB/s", sitting on the taskbar just left of the notification area, updated every second; transparent background, click-through, always on top of the taskbar, not in Alt+Tab, follows the taskbar (primary monitor, bottom; hide if the taskbar is auto-hidden or not at the bottom) and DPI.
+- [ ] Settings switch "Network speed on the taskbar" with "Shows upload and download speed next to the clock, for everything on this PC." Default off. Persisted. Toggling shows/hides the meter immediately.
+- [ ] Commit "Network speed meter on the taskbar, with a switch in Settings".
