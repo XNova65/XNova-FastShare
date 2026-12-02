@@ -44,6 +44,7 @@ public partial class App : Application
         {
             AppLog.Error("Unexpected error", args.Exception);
             args.Handled = true;
+            _balloonLink = null; _balloonIsPlain = false;
             _tray?.ShowBalloonTip(4000, "FastShare hit a problem", "It kept running. Details are in the FastShare log.", Forms.ToolTipIcon.None);
         };
         TaskScheduler.UnobservedTaskException += (_, args) =>
@@ -140,7 +141,7 @@ public partial class App : Application
         if (background) PowerProfile.EnterIdle();
         Updates.Shared.ReadyToRestart += version => Dispatcher.InvokeAsync(() =>
         {
-            _balloonIsUpdate = true;
+            _balloonIsUpdate = true; _balloonLink = null; _balloonIsPlain = false;
             _tray?.ShowBalloonTip(8000, $"FastShare {version} is ready", "Click to restart and update. It takes a second.", Forms.ToolTipIcon.None);
         });
         Updates.Shared.StartDailyChecks();
@@ -214,6 +215,7 @@ public partial class App : Application
         if (Host is not { } host || host.Settings.CloseNoticeShown) return;
         host.Settings.CloseNoticeShown = true;
         host.Settings.Save();
+        _balloonLink = null; _balloonIsPlain = false;
         _tray?.ShowBalloonTip(5000, "FastShare is still running", "Your devices can still send you files. To stop it, right-click this icon and choose Quit.", Forms.ToolTipIcon.None);
     }
 

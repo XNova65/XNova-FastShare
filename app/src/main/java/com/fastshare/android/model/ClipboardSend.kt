@@ -35,7 +35,7 @@ object ClipboardSend {
     fun message(plan: ClipboardPlan): String = when (plan) {
         ClipboardPlan.NothingCopied -> "Nothing copied"
         ClipboardPlan.NoDevice -> "Pair a device first"
-        ClipboardPlan.TooLong -> "That text is too long to send. Share it as a file instead."
+        ClipboardPlan.TooLong -> "That text is too long to send. Save it as a file instead."
         is ClipboardPlan.Send -> "Copied text sent to ${plan.device.name}"
     }
 }

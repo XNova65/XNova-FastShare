@@ -829,8 +829,10 @@ public partial class MainWindow : Window
         var hotkey = (Application.Current as App)?.ClipboardHotkey;
         var keys = hotkey?.Keys ?? Hotkey.Describe(Hotkey.DefaultModifiers, Hotkey.DefaultKey);
         ClipboardKeysText.Text = hotkey?.Available == true ? keys : $"{keys} is unavailable: another app uses it";
-        var target = LastTarget.Pick(host.Trust.All, History.All);
-        ClipboardTargetText.Text = target is null ? "Send to: pair a phone first" : $"Send to: {target.Name}";
+        var history = History.All;
+        var target = LastTarget.Pick(host.Trust.All, history);
+        var lastUsed = target is not null && history.Any(entry => !entry.Received && string.Equals(entry.Peer, target.Name, StringComparison.CurrentCultureIgnoreCase));
+        ClipboardTargetText.Text = target is null ? "Send to: pair a phone first" : $"Send to: {target.Name}{(lastUsed ? " (last used)" : "")}";
         CopyReceivedTextCheck.IsChecked = host.Settings.CopyReceivedText;
     }
 
