@@ -81,6 +81,10 @@
             android:name=".TransferService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|location" />
+        <!-- Keeps files shared from other apps readable while they wait to be sent. -->
+        <service
+            android:name=".SharedFilesService"
+            android:exported="false" />
         <receiver
             android:name=".update.InstallResultReceiver"
             android:exported="false" />

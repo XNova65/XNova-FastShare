@@ -238,7 +238,8 @@ fun DevelopScreen(state: UiState, onStop: () -> Unit, onDone: () -> Unit, onAdd:
         val status = state.turboStatus.orEmpty()
         if (transfer == null && (status.contains("direct", true) || status.contains("Joining") || status.contains("Linking"))) triedLink = true
         // Files can be added while sending; they go next, to the same device.
-        val added = com.fastshare.android.model.AddedFilesCopy.subtitle(state.addedCount)
+        val added = listOfNotNull(state.addedNotice.takeUnless { receiving }, com.fastshare.android.model.AddedFilesCopy.subtitle(state.addedCount))
+            .joinToString("\n").ifEmpty { null }
         val addAction = onAdd.takeIf { state.addedCount != null && !receiving }
         if (transfer == null && !done) {
             Linking(peer, status, added, addAction, onStop)
@@ -306,6 +307,7 @@ fun DevelopScreen(state: UiState, onStop: () -> Unit, onDone: () -> Unit, onAdd:
             if (items.size > 1) Queue(items, index, fileFraction, done, receiving, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
             Spacer(Modifier.height(12.dp))
             if (done) {
+                AddedLine(added)
                 if (receiving) DevelopButton("Open Downloads", primary = true, onOpenDownloads)
                 DevelopButton(if (receiving) "Done" else "Send more", primary = !receiving, onDone)
             } else {
@@ -567,7 +569,7 @@ private fun DoneOutline(modifier: Modifier) {
 @Composable
 private fun AddedLine(text: String?) {
     if (text == null) return
-    Text(text, color = DText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    Text(text, color = DText, fontSize = 13.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
     Spacer(Modifier.height(6.dp))
 }
 

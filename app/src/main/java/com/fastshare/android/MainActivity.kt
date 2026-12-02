@@ -479,7 +479,7 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
         val active = state.activeDeviceId != null
         DetailsCard(state.transfer?.takeIf { !it.receiving && active }, state.viaDirectLink)
         DoneLine(state.doneTitle?.takeIf { active }, state.turboSummary)
-        ErrorLine(state.error)
+        ErrorLine(listOfNotNull(state.error, state.addedNotice).joinToString("\n").ifEmpty { null })
         Spacer(Modifier.weight(1f))
         AnimatedContent(
             when {

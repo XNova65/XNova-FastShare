@@ -136,6 +136,8 @@ data class UiState(
     val multiSend: MultiSendState? = null,
     /** Files added to the send that is running, which go next; null when there is no send to add files to. */
     val addedCount: Int? = null,
+    /** Added files that had to be left out of the last send; stays until the next choice of files or send. */
+    val addedNotice: String? = null,
 ) {
     /** True while files are moving or a link is being set up. */
     val busy: Boolean get() = sending || turboActive || transfer != null || receivingSoon || multiSend?.running == true

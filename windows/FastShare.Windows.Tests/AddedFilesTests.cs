@@ -128,6 +128,14 @@ public sealed class AddedFilesTests
     }
 
     [Fact]
+    public void FilesLeftOutAreCounted()
+    {
+        Assert.Equal("", AddedFilesCopy.LeftOut(0));
+        Assert.Equal("1 added file could not be read and was left out", AddedFilesCopy.LeftOut(1));
+        Assert.Equal("2 added files could not be read and were left out", AddedFilesCopy.LeftOut(2));
+    }
+
+    [Fact]
     public void TheSubtitleSaysHowManyGoNext()
     {
         Assert.Equal("", AddedFilesCopy.Subtitle(0));

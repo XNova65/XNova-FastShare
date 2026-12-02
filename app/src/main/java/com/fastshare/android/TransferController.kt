@@ -465,6 +465,12 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                     if (busy) appContext?.let(TransferService::start)
                 }
             }
+            // Sent, or no longer chosen: access to files shared from other apps is given back.
+            controllerScope.launch {
+                state.map { it.busy to it.selectedFiles }.distinctUntilChanged().collect { (busy, files) ->
+                    if (!busy && sharedGrants.release(files.map { it.uri })) appContext?.let(SharedFilesService::letGo)
+                }
+            }
         }
     }
 
@@ -951,15 +957,22 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     fun selectUris(uris: List<Uri>) {
         val context = appContext ?: return
         Thread({
+            // Access to a file shared from another app ends with the screen it came to; waiting in a send, it has to last longer.
+            val fleeting = uris.filter { uri ->
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }.isFailure && uri.scheme == "content"
+            }
+            if (addedFiles.waiting != null) sharedGrants.hold(fleeting).forEach { SharedFilesService.hold(context, it) }
             val selected = uris.mapNotNull { uri ->
                 runCatching {
-                    runCatching {
-                        context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
                     resolveSize(context, selectedFile(context, uri))
                 }.onFailure { AppLog.w("Couldn't read a chosen file", it) }.getOrNull()
             }
-            if (selected.isEmpty()) pickerCancelled()
+            if (selected.isEmpty()) {
+                pickerCancelled()
+                if (addedFiles.waiting != null) noteLeftOut(uris.size)
+            }
             else applySelection(selected, notice = if (selected.size < uris.size)
                 "FastShare couldn't read ${uris.size - selected.size} of the chosen files." else null)
         }, "FastShare-Select").start()
@@ -1040,17 +1053,19 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
 
     private fun applySelection(selected: List<SelectedFile>, notice: String? = null) {
         // A send is running: these go next, to the same devices, and what is being sent stays as it is.
-        if (addedFiles.add(selected)) {
-            _state.update { it.copy(addedCount = addedFiles.waiting, error = notice ?: it.error) }
+        // (Not copied text meant for its own device: that one is told to wait, below.)
+        if (pendingReceiver == null && addedFiles.add(selected)) {
+            _state.update { it.copy(addedCount = addedFiles.waiting, addedNotice = notice ?: it.addedNotice) }
             return
         }
         // Files shared in while a transfer is running must not disturb it (its receiver, progress and summary).
         if (_state.value.busy) {
+            pendingReceiver = null
             _state.update { it.copy(error = "Wait for the current transfer to finish, then share those files again.") }
             return
         }
         // New files go straight in, even from the "Sent" screen: no need to tap Done or reopen the app first.
-        _state.update { it.copy(selectedFiles = selected, error = notice, transfer = null, doneTitle = null, turboSummary = null, activeDeviceId = null) }
+        _state.update { it.copy(selectedFiles = selected, error = notice, addedNotice = null, transfer = null, doneTitle = null, turboSummary = null, activeDeviceId = null) }
         val tapped = pendingReceiver
         if (tapped != null && selected.isNotEmpty()) {
             pendingReceiver = null
@@ -1074,7 +1089,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     }
 
     fun clearSelection() {
-        _state.update { it.copy(selectedFiles = emptyList(), transfer = null) }
+        _state.update { it.copy(selectedFiles = emptyList(), transfer = null, addedNotice = null) }
     }
 
     /** Takes one wrongly chosen file out of the selection. */
@@ -1189,9 +1204,10 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         sentShown = null
         firstProgressNanos = 0L
         stopFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        addedLeftOut = 0
         addedFiles.begin(state.selectedFiles, listOf(receiver.deviceId))
         // The results of an earlier send to several give way, so this device's own progress shows.
-        _state.update { it.copy(addedCount = 0, turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…", multiSend = null) }
+        _state.update { it.copy(addedCount = addedFiles.waiting, addedNotice = null, turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…", multiSend = null) }
         Thread({
             try {
                 // A file that can't be opened any more would fail mid-send (and leave the other side waiting).
@@ -1215,6 +1231,17 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
 
     /** Files added to the send that is running, to one device or to several (by device id). */
     private val addedFiles = com.fastshare.android.transfer.AddedFiles<SelectedFile, String> { it.uri }
+    /** Files shared from other apps whose access is kept until they are sent. */
+    private val sharedGrants = com.fastshare.android.transfer.SharedGrants<Uri>()
+    /** How many added files this send had to leave out. */
+    @Volatile private var addedLeftOut = 0
+
+    private fun noteLeftOut(count: Int) {
+        if (count <= 0) return
+        addedLeftOut += count
+        _state.update { it.copy(addedNotice = com.fastshare.android.model.AddedFilesCopy.leftOut(addedLeftOut)) }
+    }
+
     /** Whether the files being sent to one device all arrived. */
     @Volatile private var sentWell = false
     /** After a direct link, how long the other side gets to close it before the added files ask for a new one. */
@@ -1242,9 +1269,10 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     private fun nextAdded(context: Context, done: Collection<String>, stopped: Boolean): com.fastshare.android.transfer.AddedFiles.Next.FollowUp<SelectedFile, String>? {
         var next = addedFiles.finish(done, stopped)
         while (next is com.fastshare.android.transfer.AddedFiles.Next.FollowUp) {
-            val files = com.fastshare.android.model.SelectionCheck.readableOnly(next.files) { canRead(context, it) }.first
+            val (files, lost) = com.fastshare.android.model.SelectionCheck.readableOnly(next.files) { canRead(context, it) }
+            noteLeftOut(lost)
             if (files.isNotEmpty()) return next.copy(files = files)
-            _state.update { it.copy(selectedFiles = emptyList(), error = "FastShare can no longer open the files you added.") }
+            _state.update { it.copy(selectedFiles = emptyList()) }
             next = addedFiles.finish(next.devices, stopped = false)
         }
         keepAdded(next)
@@ -1873,9 +1901,10 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val run = com.fastshare.android.transfer.MultiSend<String>()
         multiSend = run
         sentShown = null
+        addedLeftOut = 0
         addedFiles.begin(state.selectedFiles, targets.map { it.deviceId })
         _state.update {
-            it.copy(addedCount = 0, multiSend = com.fastshare.android.model.MultiSendState(targets.map { t -> t.deviceId }, eachBytes = it.selectedFiles.sumOf { f -> f.size }),
+            it.copy(addedCount = addedFiles.waiting, addedNotice = null, multiSend = com.fastshare.android.model.MultiSendState(targets.map { t -> t.deviceId }, eachBytes = it.selectedFiles.sumOf { f -> f.size }),
                 doneTitle = null, turboSummary = null, transfer = null, error = null, activeDeviceId = null)
         }
         Thread({

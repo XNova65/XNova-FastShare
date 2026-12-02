@@ -349,6 +349,7 @@ public partial class MainWindow : Window
         DiscoveryStatus.Text = _severalShown.Count > 0 ? SeveralStatus()
             : rows.Count == 0 ? "Open FastShare on your phone, on the same Wi-Fi as this PC."
             : _selectedFiles.Count == 0 ? "Choose files, or choose a device first." : "Choose a device to send to.";
+        if (_severalShown.Count == 0 && AddedNotice.Length > 0) DiscoveryStatus.Text = $"{AddedNotice}. {DiscoveryStatus.Text}";
         UpdateSeveralHeader(rows.Count);
         TrustedList.ItemsSource = trusted;
         NoDevicesText.Visibility = trusted.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -389,8 +390,14 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Sends whatever text or link is on the clipboard, as a small text file the other device recognizes.</summary>
-    private void SendClipboard_Click(object sender, RoutedEventArgs e)
+    internal void SendClipboard_Click(object sender, RoutedEventArgs e)
     {
+        // What was copied is never added to a send that is running: it may be meant for someone else.
+        if (_transferStop is not null || _added.Running)
+        {
+            SelectedFilesSummary.Text = "Wait for the current transfer to finish";
+            return;
+        }
         string? text = null;
         try { if (Clipboard.ContainsText()) text = Clipboard.GetText(); }
         catch (System.Runtime.InteropServices.COMException) { }
@@ -442,7 +449,7 @@ public partial class MainWindow : Window
             _ = TurboCoordinator.RequestHoldAsync(peer, host.Identity, CancellationToken.None);
     }
 
-    private void SetSelection(IEnumerable<string> paths)
+    internal void SetSelection(IEnumerable<string> paths)
     {
         var (files, folders) = LanTransferClient.ExpandSelection(paths);
         if (files.Count == 0) return;
@@ -456,6 +463,7 @@ public partial class MainWindow : Window
             SelectedFilesSummary.Text = "Choose up to 10,000 files at a time.";
             return;
         }
+        AddedNotice = "";
         _selectedFiles.Clear();
         _selectedFiles.AddRange(files);
         WarmLinks();
@@ -475,6 +483,20 @@ public partial class MainWindow : Window
 
     // Files added to the send that is running, to one device or to several (by fingerprint).
     private readonly AddedFiles<string, string> _added = new(StringComparer.OrdinalIgnoreCase);
+    internal AddedFiles<string, string> Added => _added;
+    internal IReadOnlyList<string> SelectedFiles => _selectedFiles;
+    internal IReadOnlyDictionary<string, string> Folders => _folders;
+    /// <summary>Added files that had to be left out of the last send; stays until the next choice of files or send.</summary>
+    internal string AddedNotice { get; private set; } = "";
+    private int _addedLeftOut;
+
+    private void BeginAdding(IReadOnlyList<string> files, IReadOnlyList<string> devices)
+    {
+        AddedNotice = "";
+        _addedLeftOut = 0;
+        _added.Begin(files, devices);
+        ShowAdded();
+    }
 
     /// <summary>A send is running: these go next, to the same devices, and what is being sent stays as it is.</summary>
     private void AddToSend(List<string> files, Dictionary<string, string> folders)
@@ -487,25 +509,26 @@ public partial class MainWindow : Window
         foreach (var path in _added.Add(files) ?? [])
         {
             if (!_fileIds.ContainsKey(path)) _fileIds[path] = Guid.NewGuid().ToString("N");
-            if (folders.TryGetValue(path, out var folder)) _folders[path] = folder; else _folders.Remove(path);
+            if (folders.TryGetValue(path, out var folder)) _folders[path] = folder;
         }
         ShowAdded();
     }
 
     private void ShowAdded(string? problem = null)
     {
-        AddedText.Text = problem ?? Ui.AddedFilesCopy.Subtitle(_added.Waiting);
+        AddedText.Text = string.Join("\n", new[] { AddedNotice, problem ?? Ui.AddedFilesCopy.Subtitle(_added.Waiting) }.Where(line => line.Length > 0));
         AddedText.Visibility = AddedText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_several is not null) DiscoveryStatus.Text = problem ?? SeveralStatus();
     }
 
     /// <summary>What goes next now that a send has ended (only files still there), or null when nothing more is sent.</summary>
-    private AddedFiles<string, string>.Next? NextAdded(IReadOnlyCollection<string> done, bool stopped)
+    internal AddedFiles<string, string>.Next? NextAdded(IReadOnlyCollection<string> done, bool stopped)
     {
         var next = _added.Finish(done, stopped);
         while (next is { IsFollowUp: true })
         {
             var files = next.Files.Where(File.Exists).ToList();
+            NoteLeftOut(next.Files.Count - files.Count);
             if (files.Count > 0)
             {
                 ReplaceSelection(files);
@@ -514,17 +537,29 @@ public partial class MainWindow : Window
             }
             next = _added.Finish(next.Devices, stopped: false);
         }
-        ShowAdded();
         // What did not reach every device stays chosen, to try again.
-        if (next is { Files.Count: > 0 } && !next.Files.SequenceEqual(_selectedFiles)) ReplaceSelection(next.Files.Where(File.Exists).ToList());
+        if (next is { Files.Count: > 0 } && !next.Files.SequenceEqual(_selectedFiles))
+        {
+            var files = next.Files.Where(File.Exists).ToList();
+            NoteLeftOut(next.Files.Count - files.Count);
+            ReplaceSelection(files);
+        }
+        // Only now: during the send, a device that didn't finish still needs the folders for its retry.
+        foreach (var path in _folders.Keys.Except(_selectedFiles, StringComparer.OrdinalIgnoreCase).ToList()) _folders.Remove(path);
+        ShowAdded();
         return null;
+    }
+
+    private void NoteLeftOut(int count)
+    {
+        _addedLeftOut += count;
+        if (count > 0) AddedNotice = Ui.AddedFilesCopy.LeftOut(_addedLeftOut);
     }
 
     private void ReplaceSelection(IReadOnlyList<string> files)
     {
         _selectedFiles.Clear();
         _selectedFiles.AddRange(files);
-        foreach (var path in _folders.Keys.Except(files, StringComparer.OrdinalIgnoreCase).ToList()) _folders.Remove(path);
         ShowSelection();
     }
 
@@ -542,7 +577,7 @@ public partial class MainWindow : Window
             return;
         }
         var total = _selectedFiles.Sum(path => new FileInfo(path).Length);
-        var folderCount = _folders.Values.Select(folder => folder.Split('/')[0]).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var folderCount = _selectedFiles.Where(_folders.ContainsKey).Select(path => _folders[path]).Select(folder => folder.Split('/')[0]).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         var count = _selectedFiles.Count;
         SelectedFilesSummary.Text = folderCount > 0
             ? $"{Plural(folderCount, "folder")}, {Plural(count, "file")} · {FormatBytes(total)}"
@@ -680,8 +715,7 @@ public partial class MainWindow : Window
         SetTileStatus(_sendingTo, "Connecting…");
         var files = _selectedFiles.ToList();
         var folders = new Dictionary<string, string>(_folders, StringComparer.OrdinalIgnoreCase);
-        _added.Begin(files, [device.Peer.CertificateFingerprint]);
-        ShowAdded();
+        BeginAdding(files, [device.Peer.CertificateFingerprint]);
         var paired = host.Trust.Get(device.Peer.CertificateFingerprint) is not null;
         BeginTransferView(device.Title, received: false,
             files.Select(path => new FileRow(Path.GetFileName(path), FormatBytes(new FileInfo(path).Length), path)).ToList(),
@@ -720,6 +754,7 @@ public partial class MainWindow : Window
             _ = Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_ => Dispatcher.InvokeAsync(() => { if (_sendingTo is null) SetTileStatus(sentTo, null); }));
             History.Add(new HistoryEntry(DateTime.Now, false, device.Title, files, result.TotalBytes, seconds));
             ShowDone(false, device.Title, files, result.TotalBytes, seconds);
+            if (AddedNotice.Length > 0) DoneCaption.Text = $"{AddedNotice}. {DoneCaption.Text}";
             sent = true;
         }
         catch (OperationCanceledException)
@@ -785,7 +820,8 @@ public partial class MainWindow : Window
         UpdateSeveralHeader(_rows.Count);
     }
 
-    private string SeveralStatus() => Ui.MultiSendCopy.Status(_severalShown.Values.ToList(), _severalEachBytes, _added.Waiting, _severalSendingTo);
+    private string SeveralStatus() => Ui.MultiSendCopy.Status(_severalShown.Values.ToList(), _severalEachBytes, _added.Waiting, _severalSendingTo)
+        + (AddedNotice.Length > 0 ? $" · {AddedNotice}" : "");
 
     /// <summary>A tile as it looks with what's picked, or with its own progress while sending to several.</summary>
     private DeviceRow Decorate(DeviceRow row)
@@ -871,7 +907,7 @@ public partial class MainWindow : Window
         ChooseFolderButton.IsEnabled = false;
         SendSeveralButton.IsEnabled = true;
         var files = _selectedFiles.ToList();
-        _added.Begin(files, devices.Select(device => device.Peer.CertificateFingerprint).ToList());
+        BeginAdding(files, devices.Select(device => device.Peer.CertificateFingerprint).ToList());
         var byFingerprint = devices.ToDictionary(device => device.Peer.CertificateFingerprint);
         var linkMode = host.Settings.LinkMode;
         var linkHolder = linkMode == "wifi" ? null
