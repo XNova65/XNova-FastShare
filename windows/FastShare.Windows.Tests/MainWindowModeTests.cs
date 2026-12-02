@@ -5,6 +5,8 @@ using System.Windows.Controls.Primitives;
 
 namespace FastShare.Windows.Tests;
 
+// Windows are opened one test at a time: loading the same XAML on several threads at once can fail inside WPF.
+[Collection("MainWindow")]
 public class MainWindowModeTests
 {
     [Fact]

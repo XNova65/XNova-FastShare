@@ -7,6 +7,8 @@ using System.Windows.Media.Imaging;
 namespace FastShare.Windows.Tests;
 
 /// <summary>Pictures in rounded tiles follow the tile's corners instead of poking out square over its frame.</summary>
+// Windows are opened one test at a time: loading the same XAML on several threads at once can fail inside WPF.
+[Collection("MainWindow")]
 public sealed class RoundedPictureTests
 {
     [Theory]

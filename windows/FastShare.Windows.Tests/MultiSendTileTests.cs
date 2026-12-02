@@ -9,6 +9,8 @@ using FastShare.Windows.Networking;
 namespace FastShare.Windows.Tests;
 
 /// <summary>The Nearby tiles draw a picked device's violet ring and check, and a sending device's own green ring.</summary>
+// Windows are opened one test at a time: loading the same XAML on several threads at once can fail inside WPF.
+[Collection("MainWindow")]
 public sealed class MultiSendTileTests
 {
     private static DeviceRow Row(string fingerprint) =>

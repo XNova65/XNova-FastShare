@@ -5,6 +5,8 @@ using System.Windows;
 namespace FastShare.Windows.Tests;
 
 /// <summary>The window's side of adding files to a running send: folders, files that went missing, and the clipboard.</summary>
+// Windows are opened one test at a time: loading the same XAML on several threads at once can fail inside WPF.
+[Collection("MainWindow")]
 public sealed class AddToSendWindowTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("fastshare-add").FullName;
