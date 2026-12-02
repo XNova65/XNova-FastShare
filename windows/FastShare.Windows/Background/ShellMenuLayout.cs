@@ -68,7 +68,10 @@ public static class ShellMenuLayout
                 or UnicodeCategory.ParagraphSeparator or UnicodeCategory.PrivateUse) continue;
             text.Append(character);
         }
-        var clean = text.ToString().Trim().TrimStart('@').Trim();
+        // Every leading "@" and space goes, so "@ @file.dll,-1" can't leave an "@" first.
+        var clean = text.ToString().TrimStart().TrimStart('@');
+        while (clean.Length > 0 && (char.IsWhiteSpace(clean[0]) || clean[0] == '@')) clean = clean[1..];
+        clean = clean.TrimEnd();
         if (clean.Length == 0) return "Device";
         // Shortened before "&" is doubled, so the doubling is never cut in half.
         var limit = MaxLabel - clean.Count(character => character == '&');

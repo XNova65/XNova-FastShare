@@ -1304,15 +1304,51 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Files chosen with "Send with FastShare" in Explorer: sent straight to the paired device picked in its submenu, or
-    /// ready to send with a device to pick. A device that is no longer paired, or a send already running, means picking.
+    /// ready to send with a device to pick. A device that is no longer paired means picking. While a send to another device
+    /// is running, these wait for it to finish, so they never join a send to the wrong device.
     /// </summary>
     public void SelectFromShell(string[] paths, string? fingerprint = null)
     {
         SendNav.IsChecked = true;
-        var busy = _transferStop is not null || _added.Running;
-        if (!SetSelection(paths) || busy || fingerprint is null || _host?.Trust.Get(fingerprint) is null) return;
-        RefreshDevices();
-        if (_rows.FirstOrDefault(row => row.Peer.CertificateFingerprint == fingerprint) is { } device) _ = SendToAsync(device);
+        var paired = fingerprint is not null && _host?.Trust.Get(fingerprint) is not null;
+        switch (ShellMenu.Decide(fingerprint, paired, _transferStop is not null || _added.Running, _sendingTo, _several is not null))
+        {
+            case ShellPick.Hold:
+                _heldShellSends.Enqueue((paths, fingerprint!));
+                if (!_heldShellTimer.IsEnabled)
+                {
+                    _heldShellTimer.Tick -= SendHeldShellFiles;
+                    _heldShellTimer.Tick += SendHeldShellFiles;
+                    _heldShellTimer.Start();
+                }
+                AppLog.Info("Right-click: files for another device wait for the send in progress");
+                return;
+            case ShellPick.SendNow:
+                if (!SetSelection(paths)) return;
+                RefreshDevices();
+                if (_rows.FirstOrDefault(row => row.Peer.CertificateFingerprint == fingerprint) is { } device) _ = SendToAsync(device);
+                return;
+            default:
+                // Choose: ready to send, pick a device. AddToRunning: the send going to that same device takes them.
+                SetSelection(paths);
+                return;
+        }
+    }
+
+    private readonly Queue<(string[] Paths, string Fingerprint)> _heldShellSends = new();
+    private readonly DispatcherTimer _heldShellTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+
+    /// <summary>The send in progress has finished: files picked meanwhile for another device go now, one batch at a time.</summary>
+    private void SendHeldShellFiles(object? sender, EventArgs e)
+    {
+        if (_transferStop is not null || _added.Running) return;
+        if (_heldShellSends.Count == 0)
+        {
+            _heldShellTimer.Stop();
+            return;
+        }
+        var (paths, fingerprint) = _heldShellSends.Dequeue();
+        SelectFromShell(paths, fingerprint);
     }
 
     private void StartAtLogin_Click(object sender, RoutedEventArgs e)

@@ -130,6 +130,9 @@ public sealed class ShellMenuTests : IDisposable
     [Theory]
     [InlineData(@"@C:\evil.dll,-1", @"C:\evil.dll,-1")] // "@" would make Explorer load a resource from that file
     [InlineData("@@shell32.dll,-1", "shell32.dll,-1")]
+    [InlineData(@"@ @C:\evil.dll,-1", @"C:\evil.dll,-1")]
+    [InlineData(" \t@x", "x")]
+    [InlineData("@\u200B@x", "x")] // an invisible character between them is removed first
     [InlineData("Tom & Jerry", "Tom && Jerry")] // a single "&" turns the next letter into a keyboard shortcut
     [InlineData("Line\none", "Lineone")]
     [InlineData("invoice\u202Efdp", "invoicefdp")] // right-to-left override
@@ -234,6 +237,25 @@ public sealed class ShellMenuTests : IDisposable
         Assert.Equal(Phone, ShellMenu.TargetFrom(line));
         Assert.Null(ShellMenu.TargetFrom(@"C:\Users\me\photo.jpg"));
         Assert.Null(ShellMenu.TargetFrom("?to=../evil"));
+    }
+
+    [Fact]
+    public void FilesPickedForOneDeviceNeverJoinASendToAnother()
+    {
+        // Running to the phone, picked the laptop: wait, don't add.
+        Assert.Equal(ShellPick.Hold, ShellMenu.Decide(Laptop, paired: true, busy: true, sendingTo: Phone, sendingToSeveral: false));
+        // Running to several devices: wait too, even if the laptop is one of them.
+        Assert.Equal(ShellPick.Hold, ShellMenu.Decide(Laptop, paired: true, busy: true, sendingTo: null, sendingToSeveral: true));
+        // Running to that same device: it takes them.
+        Assert.Equal(ShellPick.AddToRunning, ShellMenu.Decide(Phone, paired: true, busy: true, sendingTo: Phone, sendingToSeveral: false));
+    }
+
+    [Fact]
+    public void AnUnpairedOrMissingDeviceMeansChooseAndAnIdleWindowSendsNow()
+    {
+        Assert.Equal(ShellPick.Choose, ShellMenu.Decide(null, paired: false, busy: false, null, false));
+        Assert.Equal(ShellPick.Choose, ShellMenu.Decide(Phone, paired: false, busy: true, Phone, false));
+        Assert.Equal(ShellPick.SendNow, ShellMenu.Decide(Phone, paired: true, busy: false, null, false));
     }
 
     [Fact]

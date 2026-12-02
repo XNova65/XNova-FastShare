@@ -4,6 +4,12 @@ using System.IO.Pipes;
 namespace FastShare.Windows.Background;
 
 /// <summary>
+/// Files sent from the right-click menu: choose a device in the window, send now, add to the send already going to that
+/// device, or wait for the send in progress (to another device) to finish first.
+/// </summary>
+public enum ShellPick { Choose, SendNow, AddToRunning, Hold }
+
+/// <summary>
 /// "Send with FastShare ›" in File Explorer's right-click menu, for files and folders: a submenu of your paired devices
 /// (sent to most recently first), "Anyone nearby…" and "Open FastShare". Also FastShare in the "Send to" menu. Registered
 /// for the current user only (no admin rights), refreshed at each start so it follows the app if it moves, and again when
@@ -87,6 +93,17 @@ public static class ShellMenu
         var at = Array.FindIndex(args, arg => arg.Equals("--to", StringComparison.OrdinalIgnoreCase));
         var target = at >= 0 && at + 1 < args.Length && ShellMenuLayout.IsDeviceId(args[at + 1]) ? args[at + 1] : null;
         return (target, PathsFrom(args));
+    }
+
+    /// <summary>
+    /// What to do with files picked for [target] in the menu while the window is in a given state. Files picked for one
+    /// device must never join a send going to another.
+    /// </summary>
+    public static ShellPick Decide(string? target, bool paired, bool busy, string? sendingTo, bool sendingToSeveral)
+    {
+        if (target is null || !paired) return ShellPick.Choose;
+        if (!busy) return ShellPick.SendNow;
+        return !sendingToSeveral && sendingTo == target ? ShellPick.AddToRunning : ShellPick.Hold;
     }
 
     /// <summary>The paths after "--send" on the command line.</summary>
