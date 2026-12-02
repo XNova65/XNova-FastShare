@@ -153,3 +153,12 @@ Today: minimum 980x600 with a fixed 256 px sidebar, so it cannot be made narrow 
 - [ ] Choose by the window's own width (device-independent units): wide (1000 and up) = today's layout exactly; medium (640 to 999) = sidebar becomes a 72-wide icon rail, preview panel moves below or hides; narrow (under 640) = bottom bar with four icons, one column. Minimum 380x420.
 - [ ] Changes live while dragging the edge, with Windows Snap and at 100-300% display scaling; every page scrolls; nothing unreachable; buttons wrap rather than cut.
 - [ ] Opens inside the visible screen area on small displays. Liquid bar (TransferStage, LiquidPill), ReceiveCard and the wide layout unchanged.
+
+### Task 18: Received card that opens by itself, no permission (user choice A, 2026-12-03)
+Penpot board "32 · Received card · A · opens by itself, no permission".
+**Files:** new `app/.../receive/ReceivedDropCard.kt` shown through `receive/OverlayWindow.kt` (top, 10 dp margins, touchable only on the card), wired in `receive/ReceiveFx.kt`; settings switch in `SettingsScreen.kt`.
+- [ ] After every finished receive (screen on and unlocked, draw-over-apps allowed): a solid dark card (#16181F, radius 30 dp, thin green edge #45D38A) drops from the top: first picture 84 dp rounded 18 (or the file icon), "Received <name>" / "Received N files", "From <device> · <size>", green "Checked · saved to Gallery" (or "· saved to Downloads"), buttons Open (white) and Share (glass). Open = the existing open action (gallery item opens directly, several files open FastShare's received view); Share = Android share sheet with the saved URIs. Swipe up or 6 s idle = away; tapping the card body opens FastShare.
+- [ ] Works with no Usage access. On the home screen with Usage access granted, today's full home effect stays and this card is not shown. FastShare in front: today's in-app done view, no card.
+- [ ] The liquid bar is not changed: it plays exactly as today; the card appears after the bar's own done state, and only one of them is on screen at a time.
+- [ ] Settings switch "Show a card when files arrive" (default on). Locked phone or no overlay permission: today's notification only.
+- [ ] Pure tested decision `ReceivedSurface.choose(...)`; text builders tested. Commit "Received card drops in by itself, no permission needed".
