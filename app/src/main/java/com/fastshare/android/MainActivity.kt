@@ -200,6 +200,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         handleShareIntent(intent)
         handleDebugTurboIntent(intent)
         setContent { FastShareApp(controller) }
+        // Every screen paints its own full-screen backdrop, so the window's plain background under it is
+        // wasted drawing on each frame (noticeable on slower phones).
+        window.setBackgroundDrawable(null)
     }
 
     override fun onStart() {

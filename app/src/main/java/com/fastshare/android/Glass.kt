@@ -117,13 +117,9 @@ fun GlassBackdrop(files: List<SelectedFile>, content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         backdrop.rootSize = IntSize(constraints.maxWidth, constraints.maxHeight)
         Crossfade(backdrop, animationSpec = tween(450), label = "backdrop") { shown ->
-            Box(Modifier.fillMaxSize()) {
-                Image(shown.sharp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                // A soft scrim keeps white text readable on any photo.
-                Box(Modifier.fillMaxSize().drawBehind {
-                    drawRect(Brush.verticalGradient(listOf(Color(0x59000000), Color(0x33000000), Color(0x80000000))))
-                })
-            }
+            // The scrim that keeps white text readable is already painted into the picture (see makeBackdrop):
+            // one full-screen layer instead of two, which weaker phone GPUs feel on every frame.
+            Image(shown.sharp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
         CompositionLocalProvider(LocalBackdrop provides backdrop, androidx.compose.material3.LocalContentColor provides Color(0xFFF5F6F8)) { content() }
     }
@@ -135,7 +131,8 @@ fun BackdropLayer() {
     val backdrop = LocalBackdrop.current ?: return
     Box(Modifier.fillMaxSize()) {
         Image(backdrop.sharp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        Box(Modifier.fillMaxSize().drawBehind { drawRect(Color(0x99000000)) })
+        // The picture already carries the scrim; this brings it to the same depth sheets always had.
+        Box(Modifier.fillMaxSize().drawBehind { drawRect(Color(0x66000000)) })
     }
 }
 
@@ -151,13 +148,24 @@ fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), strength: Float = 1
         // Shape, path and sheen are built once per size, not again on every frame.
         .drawWithCache {
             val outline = shape.createOutline(size, layoutDirection, this)
+            // A rounded rectangle with the same radius on every corner (almost every panel) is drawn as a round rect:
+            // phone GPUs draw that natively, while a general path costs much more each frame.
+            val simple = (outline as? Outline.Rounded)?.roundRect?.takeIf {
+                it.topLeftCornerRadius == it.topRightCornerRadius && it.topLeftCornerRadius == it.bottomLeftCornerRadius &&
+                    it.topLeftCornerRadius == it.bottomRightCornerRadius
+            } ?: (outline as? Outline.Rectangle)?.rect?.let { androidx.compose.ui.geometry.RoundRect(it) }
+            val radius = simple?.topLeftCornerRadius ?: CornerRadius.Zero
             val path = when (outline) {
                 is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
                 is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
                 is Outline.Generic -> outline.path
             }
-            val sheen = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.12f), Color.Transparent), endY = size.height * 0.45f)
-            val tint = Color.White.copy(alpha = 0.10f * strength)
+            // Tint and top sheen as one fill (the darkening is already in the frosted picture): two layers per panel.
+            val tintAlpha = 0.10f * strength
+            val sheenAndTint = if (shine) Brush.verticalGradient(
+                0f to Color.White.copy(alpha = tintAlpha + 0.12f * (1 - tintAlpha)),
+                0.45f to Color.White.copy(alpha = tintAlpha), 1f to Color.White.copy(alpha = tintAlpha),
+                endY = size.height) else androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = tintAlpha))
             // The frosted backdrop fills the shape as a pattern, lined up with the screen behind it: one cheap fill
             // instead of a full-screen image through a rounded clip (heavy on phone GPUs while things slide).
             val ready = backdrop != null && backdrop.rootSize != IntSize.Zero
@@ -175,11 +183,14 @@ fun Modifier.glass(shape: Shape = RoundedCornerShape(24.dp), strength: Float = 1
                     // Smoothed and dithered: the small blurred picture is stretched a lot, and without these the
                     // soft gradients show as visible steps and blocks.
                     frostPaint.shader = shader
-                    drawIntoCanvas { it.nativeCanvas.drawPath(path.asAndroidPath(), frostPaint) }
-                    drawPath(path, Color.Black.copy(alpha = 0.18f))
+                    drawIntoCanvas {
+                        if (simple != null) it.nativeCanvas.drawRoundRect(simple.left, simple.top, simple.right, simple.bottom, radius.x, radius.y, frostPaint)
+                        else it.nativeCanvas.drawPath(path.asAndroidPath(), frostPaint)
+                    }
                 }
-                drawPath(path, tint)
-                if (shine) drawPath(path, sheen)
+                if (simple != null) drawRoundRect(sheenAndTint, Offset(simple.left, simple.top),
+                    androidx.compose.ui.geometry.Size(simple.width, simple.height), radius)
+                else drawPath(path, sheenAndTint)
             }
         }
     if (edge) glassy.border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.10f))), shape) else glassy
@@ -228,8 +239,22 @@ private fun makeBackdrop(source: Bitmap): Backdrop {
     // A bright picture (a white document, snow, the sky) would turn the glass nearly white and hide the white
     // text on it: dim it down to the brightness of an ordinary photo. Dark pictures are left as they are.
     val dim = (MAX_BACKDROP_LIGHT / averageLight(small)).coerceAtMost(1f)
-    if (dim >= 0.98f) return Backdrop(source.asImageBitmap(), frosted.asImageBitmap())
-    return Backdrop(dimmed(source, dim).asImageBitmap(), dimmed(frosted, dim).asImageBitmap())
+    val sharp = withScrim(if (dim >= 0.98f) source else dimmed(source, dim))
+    // The glass's 18% darkening is baked into the frosted copy, so panels don't draw it every frame.
+    return Backdrop(sharp.asImageBitmap(), dimmed(frosted, (if (dim >= 0.98f) 1f else dim) * (1f - GLASS_DARKEN)).asImageBitmap())
+}
+
+/** How much the glass darkens what shows through it. */
+private const val GLASS_DARKEN = 0.18f
+
+/** A copy of [source] with the soft top-and-bottom scrim that keeps white text readable painted in. */
+private fun withScrim(source: Bitmap): Bitmap {
+    val out = source.copy(Bitmap.Config.ARGB_8888, true)
+    val paint = Paint().apply {
+        shader = LinearGradient(0f, 0f, 0f, out.height.toFloat(), intArrayOf(0x59000000, 0x33000000, 0x80000000.toInt()), null, Shader.TileMode.CLAMP)
+    }
+    AndroidCanvas(out).drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), paint)
+    return out
 }
 
 /** How bright a picture may be behind glass (0 = black, 1 = white), measured as average luminance. */
@@ -285,3 +310,4 @@ private fun defaultScene(): Bitmap {
     }
     return bitmap
 }
+

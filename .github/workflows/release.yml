@@ -1,6 +1,6 @@
 # Push a tag like v1.2.0 and this builds both apps and publishes a GitHub Release:
 #   Windows: a Velopack installer (FastShare-win-Setup.exe) and update packages the PC app checks for itself.
-#   Android: FastShare.apk, signed with the release key from the repository secrets; the phone app checks for it itself.
+#   Android: FastShare.apk (plus FastShare.dm / FastShare-api28.dm compile profiles), signed with the release key from the repository secrets; the phone app checks for it itself.
 # The two build at the same time; the APK waits for the release the Windows job creates, then joins it.
 name: Release
 
@@ -95,6 +95,10 @@ jobs:
           bash ./gradlew testDebugUnitTest assembleRelease -PappVersion="${GITHUB_REF_NAME}" --no-daemon
           rm -f "$FASTSHARE_KEYSTORE"
           cp app/build/outputs/apk/release/app-release.apk FastShare.apk
+          # Compile profiles: installed with the APK, Android compiles the app at install instead of running it slowly at first.
+          out=app/build/outputs/apk/release
+          cp "$out/$(jq -r '.baselineProfiles[] | select(.minApi >= 31) | .baselineProfiles[0]' "$out/output-metadata.json")" FastShare.dm
+          cp "$out/$(jq -r '.baselineProfiles[] | select(.minApi == 28) | .baselineProfiles[0]' "$out/output-metadata.json")" FastShare-api28.dm
 
       - name: Attach the APK to the release
         env:
@@ -105,4 +109,4 @@ jobs:
             gh release view "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" > /dev/null 2>&1 && break
             sleep 15
           done
-          gh release upload "${GITHUB_REF_NAME}" FastShare.apk --clobber -R "${GITHUB_REPOSITORY}"
+          gh release upload "${GITHUB_REF_NAME}" FastShare.apk FastShare.dm FastShare-api28.dm --clobber -R "${GITHUB_REPOSITORY}"

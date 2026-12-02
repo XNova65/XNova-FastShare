@@ -57,4 +57,24 @@ class ReleasesTest {
         assertTrue(Releases.dueForCheck(lastCheckMillis = day, nowMillis = day + day))
         assertTrue("a clock set back is no reason to stop checking", Releases.dueForCheck(lastCheckMillis = 5 * day, nowMillis = day))
     }
+
+    private val withProfiles = latest.replace("]}", """,
+           {"name":"FastShare.dm","browser_download_url":"https://github.com/x/y/releases/download/v1.1.0/FastShare.dm","size":6371},
+           {"name":"FastShare-api28.dm","browser_download_url":"https://github.com/x/y/releases/download/v1.1.0/FastShare-api28.dm","size":6325}]}""")
+
+    @Test fun picksTheCompileProfileThatMatchesThePhonesAndroidVersion() {
+        val release = Releases.parse(withProfiles)!!
+        assertEquals("https://github.com/x/y/releases/download/v1.1.0/FastShare.dm", Releases.profileFor(release, 31)!!.url)
+        assertEquals("https://github.com/x/y/releases/download/v1.1.0/FastShare.dm", Releases.profileFor(release, 36)!!.url)
+        assertEquals("https://github.com/x/y/releases/download/v1.1.0/FastShare-api28.dm", Releases.profileFor(release, 30)!!.url)
+        assertEquals("https://github.com/x/y/releases/download/v1.1.0/FastShare-api28.dm", Releases.profileFor(release, 28)!!.url)
+        // Android 8 can't use one; a release without them installs the app alone, as before.
+        assertNull(Releases.profileFor(release, 27))
+        assertNull(Releases.profileFor(Releases.parse(latest)!!, 34))
+    }
+
+    @Test fun aProfileOnlyFromGitHubOverHttpsIsTrusted() {
+        val elsewhere = withProfiles.replace("https://github.com/x/y/releases/download/v1.1.0/FastShare.dm", "http://example.com/FastShare.dm")
+        assertNull(Releases.profileFor(Releases.parse(elsewhere)!!, 34))
+    }
 }

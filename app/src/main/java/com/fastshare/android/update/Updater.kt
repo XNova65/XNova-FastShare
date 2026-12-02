@@ -127,7 +127,16 @@ object Updater {
                 apk.sha256?.let { expected ->
                     if (sha256(file) != expected) { file.delete(); throw IOException("The download was damaged. Try again.") }
                 }
-                startInstall(app, file)
+                // The compile profile is optional: without it the update installs exactly as before.
+                val profile = Releases.profileFor(release, Build.VERSION.SDK_INT)?.let { asset ->
+                    val dm = File(file.parentFile, "FastShare-${release.version}.dm")
+                    runCatching {
+                        download(asset, dm) {}
+                        asset.sha256?.let { if (sha256(dm) != it) throw IOException("damaged profile") }
+                        dm
+                    }.onFailure { AppLog.w("Update compile profile skipped", it); dm.delete() }.getOrNull()
+                }
+                startInstall(app, file, profile)
                 _state.value = UpdateState.Available(release)
             } catch (error: IOException) {
                 AppLog.w("Update download failed", error)
@@ -183,7 +192,7 @@ object Updater {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun startInstall(context: Context, apk: File) {
+    private fun startInstall(context: Context, apk: File, profile: File? = null) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
@@ -192,6 +201,8 @@ object Updater {
         val id = installer.createSession(params)
         installer.openSession(id).use { session ->
             session.openWrite("FastShare.apk", 0, apk.length()).use { out -> apk.inputStream().use { it.copyTo(out, 1024 * 1024) }; session.fsync(out) }
+            // Named like the APK, the profile makes Android compile the app at install (it shows as "install-dm").
+            profile?.let { dm -> session.openWrite("FastShare.dm", 0, dm.length()).use { out -> dm.inputStream().use { it.copyTo(out) }; session.fsync(out) } }
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
             val result = PendingIntent.getBroadcast(context, id, Intent(context, InstallResultReceiver::class.java), flags)
             session.commit(result.intentSender)

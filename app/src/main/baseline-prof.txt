@@ -1,0 +1,5 @@
+# Compile all of FastShare's own code when the app is installed, so screens and animations run fast from the first
+# launch and after every update (otherwise Android interprets it at first, which is very noticeable on slower phones).
+# Compose and the other libraries bring their own profiles; these rules add the app's code on top.
+HSPLcom/fastshare/android/**->**(**)**
+Lcom/fastshare/android/**;

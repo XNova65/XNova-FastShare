@@ -9,8 +9,13 @@ import kotlinx.serialization.json.jsonObject
 /** The Android file of a release: where to download it, how big it is, and its SHA-256 when GitHub states one. */
 data class ApkAsset(val url: String, val size: Long, val sha256: String?)
 
-/** A published FastShare release. [apk] is null when the release has no Android file. */
-data class Release(val version: String, val notes: String, val pageUrl: String?, val apk: ApkAsset?)
+/**
+ * A published FastShare release. [apk] is null when the release has no Android file. [profiles] are its optional
+ * compile profiles ("FastShare.dm" for Android 12 and later, "FastShare-api28.dm" for Android 9 to 11), keyed by the
+ * lowest Android version each is for: installed with the app, they let Android compile it at install so it runs fast at once.
+ */
+data class Release(val version: String, val notes: String, val pageUrl: String?, val apk: ApkAsset?,
+    val profiles: Map<Int, ApkAsset> = emptyMap())
 
 /** Reads GitHub's "latest release" answer and decides what counts as newer. Pure logic, no network. */
 object Releases {
@@ -22,17 +27,29 @@ object Releases {
         val root = json.parseToJsonElement(text).jsonObject
         if (root.flag("draft") || root.flag("prerelease")) return null
         val tag = root.text("tag_name") ?: return null
-        val apk = root["assets"]?.jsonArray?.map { it.jsonObject }
-            ?.firstOrNull { it.text("name")?.endsWith(".apk", ignoreCase = true) == true }
-            ?.let { asset ->
-                val url = asset.text("browser_download_url") ?: return@let null
-                // Only GitHub's own download host, only over HTTPS.
-                if (!url.startsWith("https://github.com/") && !url.startsWith("https://objects.githubusercontent.com/")) return@let null
-                ApkAsset(url, asset.text("size")?.toLongOrNull() ?: 0L,
-                    asset.text("digest")?.removePrefix("sha256:")?.lowercase()?.takeIf { it.matches(Regex("[0-9a-f]{64}")) })
-            }
-        Release(tag.removePrefix("v").removePrefix("V"), root.text("body").orEmpty().trim(), root.text("html_url"), apk)
+        val assets = root["assets"]?.jsonArray?.map { it.jsonObject }.orEmpty()
+        val apk = assets.firstOrNull { it.text("name")?.endsWith(".apk", ignoreCase = true) == true }?.let(::trusted)
+        val profiles = buildMap {
+            assets.firstOrNull { it.text("name") == PROFILE }?.let(::trusted)?.let { put(31, it) }
+            assets.firstOrNull { it.text("name") == PROFILE_API28 }?.let(::trusted)?.let { put(28, it) }
+        }
+        Release(tag.removePrefix("v").removePrefix("V"), root.text("body").orEmpty().trim(), root.text("html_url"), apk, profiles)
     }.getOrNull()
+
+    /** The compile profile to install with the app on Android [sdk], or null when there is none for it. */
+    fun profileFor(release: Release, sdk: Int): ApkAsset? =
+        release.profiles.filterKeys { it <= sdk && (it >= 31 || sdk <= 30) }.maxByOrNull { it.key }?.value
+
+    private const val PROFILE = "FastShare.dm"
+    private const val PROFILE_API28 = "FastShare-api28.dm"
+
+    /** A download from GitHub's own host over HTTPS only, with its size and SHA-256 when GitHub states one. */
+    private fun trusted(asset: JsonObject): ApkAsset? {
+        val url = asset.text("browser_download_url") ?: return null
+        if (!url.startsWith("https://github.com/") && !url.startsWith("https://objects.githubusercontent.com/")) return null
+        return ApkAsset(url, asset.text("size")?.toLongOrNull() ?: 0L,
+            asset.text("digest")?.removePrefix("sha256:")?.lowercase()?.takeIf { it.matches(Regex("[0-9a-f]{64}")) })
+    }
 
     /** Whether [candidate] is a later version than [current]: 1.10 is after 1.9, and 1.1.0 is after 1.1.0-beta. */
     fun isNewer(current: String, candidate: String): Boolean {
