@@ -566,6 +566,7 @@ public sealed class TurboReceiveHost
     private readonly ReceivePolicy? _policy;
     private readonly Action<ReceivedSummary>? _received;
     private readonly Action<IncomingOffer>? _started;
+    private readonly Func<bool>? _mediaToLibraries;
     private int _active;
     private volatile bool _holding;
     private volatile string? _holdingFingerprint;
@@ -599,8 +600,10 @@ public sealed class TurboReceiveHost
         Func<IncomingOffer, CancellationToken, Task<bool>> approve,
         IProgress<TransferProgress>? progress = null, Action<string>? status = null,
         DeviceIdentity? identity = null, TrustStore? trust = null, ReceivePolicy? policy = null,
-        Action<ReceivedSummary>? received = null, Action<IncomingOffer>? started = null)
+        Action<ReceivedSummary>? received = null, Action<IncomingOffer>? started = null,
+        Func<bool>? mediaToLibraries = null)
     {
+        _mediaToLibraries = mediaToLibraries;
         _started = started;
         _identity = identity;
         _trust = trust;
@@ -695,7 +698,8 @@ public sealed class TurboReceiveHost
                     status.StartsWith("Transfer stopped:", StringComparison.Ordinal) ||
                     status.StartsWith("Sender cancelled", StringComparison.Ordinal)))
                     finished.TrySetResult();
-            }, bind, Port, identity: _identity, trust: _trust, policy: _policy, received: _received, started: _started, offerGate: OfferGate.Shared);
+            }, bind, Port, identity: _identity, trust: _trust, policy: _policy, received: _received, started: _started, offerGate: OfferGate.Shared,
+                mediaToLibraries: _mediaToLibraries);
             var session = await server.StartAsync(cancellationToken).ConfigureAwait(false);
             _current = server;
             started = true;

@@ -242,7 +242,7 @@ fun IncomingSheet(offer: IncomingOffer?, canTrust: Boolean, onAccept: () -> Unit
                 }
                 Spacer(Modifier.height(6.dp))
                 val count = if (rows.size == 1) "1 item" else "${rows.size} items"
-                Text("$count · ${groupBytes(current.files.sumOf { it.size })} · to Downloads/FastShare", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Text("$count · ${groupBytes(current.files.sumOf { it.size })} · to ${com.fastshare.android.model.SaveFolder.describe(current.files)}", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(16.dp))
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     rows.take(2).forEach { r ->

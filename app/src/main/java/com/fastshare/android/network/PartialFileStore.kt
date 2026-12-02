@@ -8,6 +8,7 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
+import com.fastshare.android.model.SaveFolder
 import com.fastshare.android.transfer.safeFileName
 import java.io.File
 import java.io.FileOutputStream
@@ -47,8 +48,9 @@ class PartialFileStore(context: Context) {
     }
 
     /**
-     * Opens the destination at [offset]. On Android 10+ bytes go straight into a pending Downloads item,
-     * which other apps cannot see until [finalize] publishes it, so large files are never copied twice.
+     * Opens the destination at [offset]. On Android 10+ bytes go straight into a pending media item (Pictures,
+     * Movies or Downloads, see [SaveFolder]), which other apps cannot see until [finalize] publishes it,
+     * so large files are never copied twice.
      */
     @Synchronized
     fun openAppend(sessionId: String, fileId: String, offset: Long, displayName: String, mimeType: String, folder: String? = null): FileOutputStream {
@@ -62,7 +64,7 @@ class PartialFileStore(context: Context) {
             }
             arriving = uri
             val descriptor = requireNotNull(appContext.contentResolver.openFileDescriptor(uri, "rw")) {
-                "Could not open the Downloads file"
+                "Could not open the received file"
             }
             return ParcelFileDescriptor.AutoCloseOutputStream(descriptor).also { output ->
                 output.channel.truncate(offset)
@@ -86,24 +88,24 @@ class PartialFileStore(context: Context) {
         return FileOutputStream(file, false)
     }
 
-    /** Publishes a privately received, already verified file into Downloads/FastShare. Safe to run in parallel. */
+    /** Publishes a privately received, already verified file into its FastShare folder. Safe to run in parallel. */
     fun publishPrivate(sessionId: String, fileId: String, displayName: String, mimeType: String, folder: String?,
                        size: Long, sha256: String): Uri {
         val source = partialFile(sessionId, fileId)
         val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val item = createPendingItem(safeFileName(displayName), mimeType, folder)
             try {
-                requireNotNull(appContext.contentResolver.openOutputStream(item, "w")) { "Could not open the Downloads file" }.use { output ->
+                requireNotNull(appContext.contentResolver.openOutputStream(item, "w")) { "Could not open the received file" }.use { output ->
                     source.inputStream().use { input -> input.copyTo(output, 256 * 1024) }
                 }
-                appContext.contentResolver.update(item, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+                appContext.contentResolver.update(item, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             } catch (error: Throwable) {
                 runCatching { appContext.contentResolver.delete(item, null, null) }
                 throw error
             }
             item
         } else {
-            publishLegacy(source, safeFileName(displayName), folder)
+            publishLegacy(source, safeFileName(displayName), mimeType, folder)
         }
         source.delete()
         markCompleted(sessionId, fileId, size, sha256, uri)
@@ -153,11 +155,11 @@ class PartialFileStore(context: Context) {
         }
         val uri = if (pending != null) {
             appContext.contentResolver.update(pending, ContentValues().apply {
-                put(MediaStore.Downloads.IS_PENDING, 0)
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
             }, null, null)
             pending
         } else {
-            publishLegacy(partialFile(sessionId, fileId), safeFileName(displayName), folder)
+            publishLegacy(partialFile(sessionId, fileId), safeFileName(displayName), null, folder)
         }
         mediaMarker(sessionId, fileId).delete()
         partialFile(sessionId, fileId).delete()
@@ -210,48 +212,67 @@ class PartialFileStore(context: Context) {
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun createPendingItem(requestedName: String, mimeType: String, folder: String?): Uri {
-        val relative = relativePath(folder)
+        val target = SaveFolder.forFile(requestedName, mimeType, folder)
+        val relative = relativePath(target, folder)
+        val collection = collectionFor(target)
         val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, uniqueMediaStoreName(requestedName, relative))
-            put(MediaStore.Downloads.MIME_TYPE, mimeType.ifBlank { "application/octet-stream" })
-            put(MediaStore.Downloads.RELATIVE_PATH, relative)
-            put(MediaStore.Downloads.IS_PENDING, 1)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, uniqueMediaStoreName(collection, requestedName, relative))
+            put(MediaStore.MediaColumns.MIME_TYPE, SaveFolder.mimeFor(requestedName, mimeType, target))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        return requireNotNull(appContext.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)) {
-            "Could not create the Downloads file"
+        return requireNotNull(appContext.contentResolver.insert(collection, values)) {
+            "Could not create the received file"
         }
-    }
-
-    /** Received folders keep their structure under Downloads/FastShare. */
-    private fun relativePath(folder: String?): String =
-        "${Environment.DIRECTORY_DOWNLOADS}/FastShare" + (com.fastshare.android.transfer.safeFolder(folder)?.let { "/$it" } ?: "")
-
-    private fun publishLegacy(source: File, requestedName: String, folder: String? = null): Uri {
-        val directory = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "FastShare" + (com.fastshare.android.transfer.safeFolder(folder)?.let { "/$it" } ?: ""))
-        if (!directory.exists() && !directory.mkdirs()) throw IOException("Could not create Downloads/FastShare")
-        val target = uniqueFile(directory, requestedName)
-        val temporary = File(directory, ".${target.name}.fastshare-part")
-        source.inputStream().buffered(1024 * 1024).use { input ->
-            FileOutputStream(temporary).buffered(1024 * 1024).use { output -> input.copyTo(output, 1024 * 1024) }
-        }
-        if (!temporary.renameTo(target)) {
-            temporary.delete()
-            throw IOException("Could not publish the received file")
-        }
-        return Uri.fromFile(target)
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    private fun uniqueMediaStoreName(requested: String, relative: String): String {
+    private fun collectionFor(target: SaveFolder.Target): Uri = when (target) {
+        SaveFolder.Target.PICTURES -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        SaveFolder.Target.MOVIES -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        SaveFolder.Target.DOWNLOADS -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
+    }
+
+    /** Received folders keep their structure under Download/FastShare; single photos and videos go to Pictures and Movies. */
+    private fun relativePath(target: SaveFolder.Target, folder: String?): String =
+        target.relativePath + (com.fastshare.android.transfer.safeFolder(folder)?.let { "/$it" } ?: "")
+
+    private fun publishLegacy(source: File, requestedName: String, mimeType: String?, folder: String? = null): Uri {
+        val target = SaveFolder.forFile(requestedName, mimeType, folder)
+        val publicRoot = when (target) {
+            SaveFolder.Target.PICTURES -> Environment.DIRECTORY_PICTURES
+            SaveFolder.Target.MOVIES -> Environment.DIRECTORY_MOVIES
+            SaveFolder.Target.DOWNLOADS -> Environment.DIRECTORY_DOWNLOADS
+        }
+        val directory = File(Environment.getExternalStoragePublicDirectory(publicRoot),
+            "FastShare" + (com.fastshare.android.transfer.safeFolder(folder)?.let { "/$it" } ?: ""))
+        if (!directory.exists() && !directory.mkdirs()) throw IOException("Could not create ${target.relativePath}")
+        val file = uniqueFile(directory, requestedName)
+        val temporary = File(directory, ".${file.name}.fastshare-part")
+        source.inputStream().buffered(1024 * 1024).use { input ->
+            FileOutputStream(temporary).buffered(1024 * 1024).use { output -> input.copyTo(output, 1024 * 1024) }
+        }
+        if (!temporary.renameTo(file)) {
+            temporary.delete()
+            throw IOException("Could not publish the received file")
+        }
+        // Before Android 10 nothing shows a new photo or video in the gallery until it is scanned.
+        if (target != SaveFolder.Target.DOWNLOADS) {
+            runCatching { android.media.MediaScannerConnection.scanFile(appContext, arrayOf(file.path), null, null) }
+        }
+        return Uri.fromFile(file)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun uniqueMediaStoreName(collection: Uri, requested: String, relative: String): String {
         val resolver = appContext.contentResolver
         var candidate = requested
         var index = 1
         while (true) {
             val cursor = resolver.query(
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.Downloads._ID),
-                "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH}=?",
+                collection,
+                arrayOf(MediaStore.MediaColumns._ID),
+                "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?",
                 arrayOf(candidate, "$relative/"),
                 null,
             )

@@ -856,7 +856,7 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
                     Text(title.takeIf { t -> t.startsWith(it) } ?: it, fontWeight = FontWeight.Bold, fontSize = 22.sp, textAlign = TextAlign.Center)
                 }
                 val body = when {
-                    done -> listOfNotNull(state.turboSummary, "Saved to Downloads/FastShare.").joinToString(". ")
+                    done -> listOfNotNull(state.turboSummary, "Saved to your FastShare folders.").joinToString(". ")
                     transfer != null -> "From ${state.lastSender ?: "nearby device"}. You can leave the app; this keeps going."
                     connecting -> "Linking directly to your PC."
                     else -> if (state.backgroundEnabled) "Visible as ${DeviceName.value}. Your devices can send even when FastShare is closed."

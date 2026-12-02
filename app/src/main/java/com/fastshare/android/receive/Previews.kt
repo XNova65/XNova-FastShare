@@ -87,19 +87,28 @@ object Previews {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || names.isEmpty()) return emptyMap()
         val wanted = names.toSet()
         val found = LinkedHashMap<String, Uri>()
-        runCatching {
-            context.contentResolver.query(
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
-                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf("Download/FastShare%"),
-                "${MediaStore.MediaColumns.DATE_ADDED} DESC",
-            )?.use { cursor ->
-                // A name already taken is saved as "name (1).ext", so match on the name without that.
-                val copy = Regex(" \\(\\d+\\)(?=\\.[^.]+$|$)")
-                while (cursor.moveToNext() && found.size < wanted.size) {
-                    val name = copy.replace(cursor.getString(1) ?: continue, "")
-                    if (name in wanted && name !in found) {
-                        found[name] = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0))
+        // Photos and videos are saved in Pictures and Movies, everything else in Download.
+        val places = listOf(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI to "Download/FastShare%",
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "Pictures/FastShare%",
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "Movies/FastShare%",
+        )
+        // A name already taken is saved as "name (1).ext", so match on the name without that.
+        val copy = Regex(" \\(\\d+\\)(?=\\.[^.]+$|$)")
+        for ((collection, path) in places) {
+            if (found.size >= wanted.size) break
+            runCatching {
+                context.contentResolver.query(
+                    collection,
+                    arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf(path),
+                    "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+                )?.use { cursor ->
+                    while (cursor.moveToNext() && found.size < wanted.size) {
+                        val name = copy.replace(cursor.getString(1) ?: continue, "")
+                        if (name in wanted && name !in found) {
+                            found[name] = ContentUris.withAppendedId(collection, cursor.getLong(0))
+                        }
                     }
                 }
             }

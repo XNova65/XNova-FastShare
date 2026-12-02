@@ -394,6 +394,15 @@
                     </DockPanel>
                 </Border>
 
+                <Border Style="{StaticResource GlassPanel}" Padding="24,8" Margin="0,14,0,0">
+                    <CheckBox x:Name="MediaToLibrariesCheck" Style="{StaticResource GlassSwitch}" Margin="0,12" Click="MediaToLibraries_Click">
+                        <StackPanel>
+                            <TextBlock Text="Put photos and videos in my Pictures and Videos folders" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Text="Photos go to Pictures\FastShare and videos to Videos\FastShare. Everything else, and anything from a sent folder, goes to the folder above." Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,0" />
+                        </StackPanel>
+                    </CheckBox>
+                </Border>
+
                 <Border Style="{StaticResource GlassPanel}" Padding="24,16" Margin="0,14,0,0">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">

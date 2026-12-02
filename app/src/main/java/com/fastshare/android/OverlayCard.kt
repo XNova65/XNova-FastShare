@@ -86,6 +86,7 @@ object OverlayCard {
         if (initial?.text.isNullOrEmpty()) showKind(firstName, mime, count)
         if (uri != null && (mime.startsWith("image/") || mime.startsWith("video/"))) loadPreview(context.applicationContext, uri, mime.startsWith("video/"))
         bar?.visibility = View.GONE
+        open?.text = if (mime.startsWith("image/") || mime.startsWith("video/")) "Gallery" else "Open"
         open?.visibility = if (uri != null) View.VISIBLE else View.GONE
         badge?.apply {
             visibility = View.VISIBLE
@@ -266,9 +267,10 @@ object OverlayCard {
 
     private fun openReceived(context: Context) {
         val uri = savedUri
-        val intent = if (uri != null) {
-            Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(uri, savedMime.ifBlank { "*/*" })
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Open with")
+        val view = uri?.let { Intent(Intent.ACTION_VIEW).setDataAndType(it, savedMime.ifBlank { "*/*" }).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        val intent = if (view != null) {
+            // A photo or video opens straight in the gallery app; anything else lets the person pick.
+            if (savedMime.startsWith("image/") || savedMime.startsWith("video/")) view else Intent.createChooser(view, "Open with")
         } else Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)
         runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         slideAway()

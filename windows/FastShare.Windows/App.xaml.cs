@@ -5,6 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Windows;
 using FastShare.Windows.Background;
 using FastShare.Windows.Networking;
+using FastShare.Windows.Storage;
 using Forms = System.Windows.Forms;
 
 namespace FastShare.Windows;
@@ -177,7 +178,7 @@ public partial class App : Application
         var names = string.Join(", ", offer.Files.Take(3).Select(file => file.DisplayName));
         if (offer.Files.Count > 3) names += $" and {offer.Files.Count - 3} more";
         var title = offer.Files.Count == 1 ? $"{offer.SenderName} wants to send a file" : $"{offer.SenderName} wants to send {offer.Files.Count} files";
-        return PromptWindow.AskAsync(title, $"{names}\n{FastShare.Windows.MainWindow.FormatBytes(total)}, saved to Downloads.", null, "Accept", "Decline", cancellationToken);
+        return PromptWindow.AskAsync(title, $"{names}\n{FastShare.Windows.MainWindow.FormatBytes(total)}, saved to {SaveFolder.Describe(offer.Files.Select(file => (file.DisplayName, file.Folder)), (Current as App)?.Host?.Settings.MediaToLibraries == true)}.", null, "Accept", "Decline", cancellationToken);
     }
 
     private static Task<bool> ConfirmPairingAsync(PairingRequest request, CancellationToken cancellationToken) => PromptWindow.AskAsync(

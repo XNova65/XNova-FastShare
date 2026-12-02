@@ -78,6 +78,7 @@ public partial class MainWindow : Window
             VisibleAsText.Text = $"Visible as {host.Name}";
             StartAtLoginCheck.IsChecked = host.Settings.StartAtLogin;
             ExplorerMenuCheck.IsChecked = host.Settings.ShowInExplorerMenu;
+            MediaToLibrariesCheck.IsChecked = host.Settings.MediaToLibraries;
             BluetoothCheck.IsChecked = host.Settings.UseBluetooth;
             (host.Settings.LinkMode switch { "direct" => SpeedDirect, "wifi" => SpeedWifi, _ => SpeedAuto }).IsChecked = true;
             ShowSpeedDetail(host.Settings.LinkMode);
@@ -817,6 +818,15 @@ public partial class MainWindow : Window
             AppLog.Warn("Couldn't change the save folder", error);
             SaveFolderText.Text = $"{BackgroundHost.Downloads} (couldn't change it: {error.Message})";
         }
+    }
+
+    /// <summary>Photos and videos to Pictures and Videos, or to the chosen folder. Read for each file, so it applies at once.</summary>
+    private void MediaToLibraries_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host) return;
+        host.Settings.MediaToLibraries = MediaToLibrariesCheck.IsChecked == true;
+        try { host.Settings.Save(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AppLog.Warn("Couldn't save settings", error); }
     }
 
     private void ExplorerMenu_Click(object sender, RoutedEventArgs e)

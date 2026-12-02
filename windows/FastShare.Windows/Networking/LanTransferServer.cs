@@ -32,6 +32,8 @@ public sealed class LanTransferServer : IAsyncDisposable
     private const int IoBufferSize = 1024 * 1024;
     private readonly PartialFileStore _store;
     private volatile string _destinationDirectory;
+    // Whether photos and videos go to the Pictures and Videos folders; read per file, so a changed setting applies at once.
+    private readonly Func<bool>? _mediaToLibraries;
 
     /// <summary>Where finished files are saved. Can change while running: the next file goes to the new folder.</summary>
     public string DestinationDirectory
@@ -95,8 +97,10 @@ public sealed class LanTransferServer : IAsyncDisposable
         string? displayName = null,
         Func<byte[]?>? ownAvatar = null,
         Func<bool>? photoPublic = null,
-        OfferGate? offerGate = null)
+        OfferGate? offerGate = null,
+        Func<bool>? mediaToLibraries = null)
     {
+        _mediaToLibraries = mediaToLibraries;
         _gate = offerGate ?? new OfferGate();
         _photoPublic = photoPublic;
         if (!string.IsNullOrWhiteSpace(displayName)) _displayName = displayName;
@@ -653,7 +657,9 @@ public sealed class LanTransferServer : IAsyncDisposable
             if (fileComplete.Type != "fileComplete" || fileComplete.FileId != file.FileId)
                 throw new InvalidDataException("Missing file completion marker");
             var savedPath = await _store.FinalizeAsync(Guid.ParseExact(_sessionId, "N"), fileId, file.SizeBytes,
-                fileComplete.Sha256, file.DisplayName, _destinationDirectory, cancellationToken, file.Folder).ConfigureAwait(false);
+                fileComplete.Sha256, file.DisplayName,
+                SaveFolder.For(file.DisplayName, _mediaToLibraries?.Invoke() ?? false, _destinationDirectory, file.Folder),
+                cancellationToken, file.Folder).ConfigureAwait(false);
             firstSaved ??= savedPath;
             savedPaths.Add(savedPath);
             // Something from a device that is not paired with this PC is marked as coming from elsewhere, so SmartScreen and

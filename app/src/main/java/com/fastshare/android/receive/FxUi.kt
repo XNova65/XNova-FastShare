@@ -142,7 +142,7 @@ private fun FxState.countLabel(): String =
 private fun FxState.summary() = "${files.size} ${FileKind.plural(batchKind, files.size)}, ${bytes(total)}"
 
 private fun primaryLabel(s: FxState) = when (s.batchKind) {
-    FileKind.PHOTO -> if (s.files.size > 1) "Open in Gallery" else "Open"
+    FileKind.PHOTO -> if (s.files.size > 1) "Open in Gallery" else "Gallery"
     FileKind.VIDEO, FileKind.MUSIC -> "Play"
     FileKind.APP -> "Install"
     FileKind.FOLDER -> "Open folder"

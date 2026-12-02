@@ -24,6 +24,8 @@ public sealed class AppSettings
     public bool CloseNoticeShown { get; set; }
     /// <summary>Where received files are saved; null means the Downloads folder.</summary>
     public string? SaveFolder { get; set; }
+    /// <summary>Photos go to Pictures\FastShare and videos to Videos\FastShare instead of the folder above.</summary>
+    public bool MediaToLibraries { get; set; } = true;
     /// <summary>The name other devices see for this PC; null means the PC's own name.</summary>
     public string? DeviceName { get; set; }
     /// <summary>Everyone nearby may see this PC's photo (true), or only paired devices (false, the default).</summary>
@@ -358,7 +360,8 @@ public sealed class BackgroundHost : IAsyncDisposable
 
     public LanTransferServer CreateCodeReceiver(Action<string> status) => new(PrivateRoot, Downloads, (offer, token) => ApproveOffer(offer, token),
         Progress, status, System.Net.IPAddress.Any, identity: Identity, trust: Trust, policy: Policy,
-        confirmPairing: null, received: summary => Received?.Invoke(summary), started: offer => ReceiveStarted?.Invoke(offer), pull: Pull, displayName: Name, ownAvatar: DeviceProfile.OwnBytes, photoPublic: () => Settings.PhotoPublic);
+        confirmPairing: null, received: summary => Received?.Invoke(summary), started: offer => ReceiveStarted?.Invoke(offer), pull: Pull, displayName: Name, ownAvatar: DeviceProfile.OwnBytes, photoPublic: () => Settings.PhotoPublic,
+        mediaToLibraries: () => Settings.MediaToLibraries);
 
     private void OnNetworkChanged(object? sender, EventArgs e)
     {
@@ -381,7 +384,7 @@ public sealed class BackgroundHost : IAsyncDisposable
             // Created even with no Wi-Fi at all: that's exactly when a phone calls over Bluetooth.
             _turboHost ??= new TurboReceiveHost(PrivateRoot, Downloads, (offer, token) => ApproveOffer(offer, token), Progress,
                 status => StatusChanged?.Invoke(status), Identity, Trust, Policy, summary => Received?.Invoke(summary),
-                offer => ReceiveStarted?.Invoke(offer));
+                offer => ReceiveStarted?.Invoke(offer), mediaToLibraries: () => Settings.MediaToLibraries);
             if (address == _session?.Address && (address is null || _server is not null))
             {
                 if (address is null) StatusChanged?.Invoke("Waiting for Wi-Fi");
@@ -403,7 +406,8 @@ public sealed class BackgroundHost : IAsyncDisposable
                 confirmPairing: (request, token) => ConfirmPairing(request, token),
                 received: summary => Received?.Invoke(summary),
                 started: offer => ReceiveStarted?.Invoke(offer),
-                pull: Pull, displayName: Name, ownAvatar: DeviceProfile.OwnBytes, photoPublic: () => Settings.PhotoPublic);
+                pull: Pull, displayName: Name, ownAvatar: DeviceProfile.OwnBytes, photoPublic: () => Settings.PhotoPublic,
+        mediaToLibraries: () => Settings.MediaToLibraries);
             try
             {
                 _session = await server.StartAsync().ConfigureAwait(false);
