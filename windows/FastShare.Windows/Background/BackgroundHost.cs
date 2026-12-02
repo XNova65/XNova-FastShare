@@ -39,6 +39,8 @@ public sealed class AppSettings
     public List<string> ReadOnlyFolders { get; set; } = [];
     /// <summary>Text or a link from a phone goes on the clipboard (true, the default), or is only saved as a file.</summary>
     public bool CopyReceivedText { get; set; } = true;
+    /// <summary>Upload and download speed of this PC in two small lines on the taskbar. Off by default.</summary>
+    public bool ShowNetSpeed { get; set; }
 
     public static AppSettings Load(string path)
     {

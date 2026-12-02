@@ -20,6 +20,7 @@ public partial class App : Application
     /// <summary>Set while a notice that has nothing to open is showing (Send clipboard's result).</summary>
     private bool _balloonIsPlain;
     private Hotkey? _hotkey;
+    private Ui.NetSpeedMeter? _netMeter;
 
     /// <summary>Send clipboard's shortcut, for Settings to show. Null until FastShare has started.</summary>
     public Hotkey? ClipboardHotkey => _hotkey;
@@ -133,6 +134,7 @@ public partial class App : Application
         try { host.Settings.ApplyStartAtLogin(); }
         catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException) { }
         ShellMenu.Apply(host.Settings.ShowInExplorerMenu);
+        ApplyNetSpeedMeter(host.Settings.ShowNetSpeed);
 
         var background = e.Args.Contains("--background", StringComparer.OrdinalIgnoreCase) && shellPaths.Length == 0;
         if (!background) ShowMainWindow();
@@ -145,6 +147,30 @@ public partial class App : Application
             _tray?.ShowBalloonTip(8000, $"FastShare {version} is ready", "Click to restart and update. It takes a second.", Forms.ToolTipIcon.None);
         });
         Updates.Shared.StartDailyChecks();
+    }
+
+    /// <summary>Shows the network speed on the taskbar, or removes it (Settings → Network speed on the taskbar).</summary>
+    public void ApplyNetSpeedMeter(bool on)
+    {
+        if (on && _netMeter is null)
+        {
+            try
+            {
+                _netMeter = new Ui.NetSpeedMeter();
+                _netMeter.Begin();
+            }
+            catch (Exception error) when (error is System.Net.NetworkInformation.NetworkInformationException or InvalidOperationException)
+            {
+                AppLog.Warn("Couldn't start the network speed meter", error);
+                _netMeter?.Close();
+                _netMeter = null;
+            }
+        }
+        else if (!on && _netMeter is not null)
+        {
+            _netMeter.Close();
+            _netMeter = null;
+        }
     }
 
     /// <summary>Puts received text on the clipboard. The clipboard can be busy for a moment, so it tries a few times.</summary>
@@ -342,6 +368,7 @@ public partial class App : Application
         _showWait?.Unregister(null);
         _hotkey?.Dispose();
         _hotkey = null;
+        ApplyNetSpeedMeter(false);
         if (Host is not null) await Host.DisposeAsync();
         Shutdown();
     }

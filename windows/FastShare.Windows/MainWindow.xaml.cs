@@ -81,6 +81,7 @@ public partial class MainWindow : Window
             MediaToLibrariesCheck.IsChecked = host.Settings.MediaToLibraries;
             ShowClipboardSettings();
             BluetoothCheck.IsChecked = host.Settings.UseBluetooth;
+            NetSpeedCheck.IsChecked = host.Settings.ShowNetSpeed;
             (host.Settings.LinkMode switch { "direct" => SpeedDirect, "wifi" => SpeedWifi, _ => SpeedAuto }).IsChecked = true;
             ShowSpeedDetail(host.Settings.LinkMode);
             _openWindowTimer.Tick += (_, _) => ShowOpenWindow();
@@ -860,6 +861,16 @@ public partial class MainWindow : Window
         host.Settings.MediaToLibraries = MediaToLibrariesCheck.IsChecked == true;
         try { host.Settings.Save(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AppLog.Warn("Couldn't save settings", error); }
+    }
+
+    /// <summary>Settings → Network speed on the taskbar: saved, and the meter shows or hides at once.</summary>
+    private void NetSpeed_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host) return;
+        host.Settings.ShowNetSpeed = NetSpeedCheck.IsChecked == true;
+        try { host.Settings.Save(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AppLog.Warn("Couldn't save settings", error); }
+        (Application.Current as App)?.ApplyNetSpeedMeter(host.Settings.ShowNetSpeed);
     }
 
     private void ExplorerMenu_Click(object sender, RoutedEventArgs e)

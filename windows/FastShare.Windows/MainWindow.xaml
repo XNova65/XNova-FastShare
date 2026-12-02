@@ -370,6 +370,13 @@
                             </StackPanel>
                         </CheckBox>
                         <Border Height="1" Background="#1AFFFFFF" />
+                        <CheckBox x:Name="NetSpeedCheck" Style="{StaticResource GlassSwitch}" Margin="0,12" Click="NetSpeed_Click">
+                            <StackPanel>
+                                <TextBlock Text="Network speed on the taskbar" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="Shows upload and download speed next to the clock, for everything on this PC." Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,0" />
+                            </StackPanel>
+                        </CheckBox>
+                        <Border Height="1" Background="#1AFFFFFF" />
                         <!-- Who can send without being paired: only my devices, anyone for a while, or anyone until switched off. -->
                         <StackPanel Margin="0,12,0,12">
                             <TextBlock Text="Who can send to this PC" FontSize="15" FontWeight="SemiBold" />
