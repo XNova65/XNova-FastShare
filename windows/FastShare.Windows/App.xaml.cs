@@ -232,19 +232,20 @@ public partial class App : Application
     /// <summary>The names in the receive under way, for the receiving notification's file line.</summary>
     private string[] _receivingNames = [];
     private string _receivingFrom = "";
-    /// <summary>True when this receive is shown on the corner card instead of a notification.</summary>
-    private bool _receiveOnCard;
 
     /// <summary>
-    /// Files start arriving: a notification with a progress bar (Penpot 26 · 3), or the corner card when notifications are
-    /// off. Like the card, nothing shows while the main window is in front, since it already shows the transfer.
+    /// Files start arriving: the corner card with its receive effect, as before. The receiving notification (Penpot 26 · 3)
+    /// only stands in when the card couldn't be shown; never both. While the main window is in front neither shows, since
+    /// it already shows the transfer.
     /// </summary>
     private void BeginReceive(IncomingOffer offer)
     {
         _receivingNames = offer.Files.Select(file => file.DisplayName).ToArray();
         _receivingFrom = offer.SenderName;
-        _receiveOnCard = ReceiveCard.MainWindowInFront() || _toasts?.BeginReceiving(offer.SenderName, _receivingNames) != true;
-        if (_receiveOnCard) ReceiveCard.Begin(offer);
+        _toasts?.EndReceiving();
+        try { ReceiveCard.Begin(offer); }
+        catch (InvalidOperationException error) { AppLog.Warn("Couldn't show the receive card", error); }
+        if (ReceiveSurface.UseReceivingToast(ReceiveCard.IsShowing, ReceiveCard.MainWindowInFront())) _toasts?.BeginReceiving(offer.SenderName, _receivingNames);
     }
 
     /// <summary>The receive ended without its files.</summary>
@@ -260,11 +261,14 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// The files are saved: the done notification with Open and Show in folder, or the corner card. Text copied to the
-    /// clipboard gets its own notice ("Link from ...") instead.
+    /// The files are saved: the corner card turns into its saved state as before, and the done notification (Open, Show in
+    /// folder) goes to the notification centre so it is still there after the card closes. It pops up only when it stood in
+    /// for the card. Text copied to the clipboard gets its own notice ("Link from ...") instead of the done notification.
     /// </summary>
     private async Task FinishReceiveAsync(ReceivedSummary summary, IReadOnlyList<string> paths, string? text)
     {
+        var onToast = _toasts?.IsReceiving == true;
+        if (!onToast) ReceiveCard.Finish(summary);
         var copied = text is not null && CopyToClipboard(text, summary.SenderName);
         var notice = copied ? FastShare.Windows.Storage.TextShare.Notice(text!, summary.SenderName) : default;
         if (copied && _toasts is { } toasts)
@@ -273,24 +277,24 @@ public partial class App : Application
             if (toasts.Notice(notice.Title, "Copied — paste it anywhere", click, click is null ? null : "Open link"))
             {
                 toasts.EndReceiving();
-                if (_receiveOnCard) ReceiveCard.Finish(summary);
                 return;
             }
         }
-        if (!await ShowReceivedToastAsync(summary, paths)) ReceiveCard.Finish(summary);
+        var done = ReceiveSurface.Done(onToast, ReceiveCard.IsShowing);
+        if (!await ShowReceivedToastAsync(summary, paths, done) && onToast) ReceiveCard.Finish(summary);
         if (copied) ShowNotice(notice.Title, notice.Body, notice.Link);
     }
 
-    private async Task<bool> ShowReceivedToastAsync(ReceivedSummary summary, IReadOnlyList<string> paths)
+    private async Task<bool> ShowReceivedToastAsync(ReceivedSummary summary, IReadOnlyList<string> paths, DoneToast done)
     {
-        if (_toasts is not { } toasts || (!toasts.IsReceiving && (_receiveOnCard || ReceiveCard.MainWindowInFront()))) return false;
+        if (_toasts is not { } toasts || done == DoneToast.None) return false;
         var folder = SaveFolder.FolderOf(summary.FirstSavedPath) ?? BackgroundHost.Downloads;
         var open = new ToastAction(ToastActionKind.Open, summary.FileCount == 1 && summary.FirstSavedPath is { } only ? only : folder);
         var showInFolder = new ToastAction(ToastActionKind.ShowInFolder, summary.FirstSavedPath ?? folder);
         var pictures = await Toasts.PicturesAsync(paths);
         var names = paths.Select(Path.GetFileName).OfType<string>().ToArray();
         return toasts.Received(ToastCopy.DoneTitle(names, summary.FileCount, summary.SenderName),
-            ToastCopy.DoneDetail(folder, summary.TotalBytes, summary.FileCount), pictures, open, showInFolder);
+            ToastCopy.DoneDetail(folder, summary.TotalBytes, summary.FileCount), pictures, open, showInFolder, quiet: done == DoneToast.Quiet);
     }
 
     /// <summary>A notification or one of its buttons was clicked.</summary>

@@ -138,6 +138,9 @@ public partial class ReceiveCard : Window
         return "files";
     }
 
+    /// <summary>True while the card is on screen.</summary>
+    internal static bool IsShowing => _current is { IsVisible: true };
+
     /// <summary>The card's height on screen, so prompts can sit above it instead of on top of it.</summary>
     public static double VisibleHeight => _current is { IsVisible: true } card ? card.ActualHeight : 0;
 

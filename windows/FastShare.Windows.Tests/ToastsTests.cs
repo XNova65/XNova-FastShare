@@ -169,3 +169,21 @@ public sealed class ToastsTests
         Assert.Null(Toasts.AppUserModelId(""));
     }
 }
+
+public sealed class ReceiveSurfaceTests
+{
+    [Theory]
+    [InlineData(true, false, false)]   // the card shows: no receiving toast
+    [InlineData(true, true, false)]
+    [InlineData(false, true, false)]   // the main window shows the transfer
+    [InlineData(false, false, true)]   // the card couldn't be shown: the toast stands in
+    public void TheReceivingToastOnlyStandsInForTheCard(bool cardShowing, bool mainWindowInFront, bool expected) =>
+        Assert.Equal(expected, ReceiveSurface.UseReceivingToast(cardShowing, mainWindowInFront));
+
+    [Theory]
+    [InlineData(true, false, DoneToast.PopUp)]   // stood in for the card
+    [InlineData(false, true, DoneToast.Quiet)]   // the card shows the saved files; the toast waits in the notification centre
+    [InlineData(false, false, DoneToast.None)]   // main window in front, as the card
+    public void TheDoneToastIsKeptButPopsUpOnlyInPlaceOfTheCard(bool receivingOnToast, bool cardShowing, DoneToast expected) =>
+        Assert.Equal(expected, ReceiveSurface.Done(receivingOnToast, cardShowing));
+}

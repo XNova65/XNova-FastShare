@@ -69,6 +69,22 @@ public sealed record ToastClick(string Arguments, bool IsLink)
         link.IsAbsoluteUri && (link.Scheme == Uri.UriSchemeHttp || link.Scheme == Uri.UriSchemeHttps) ? new(link.AbsoluteUri, true) : null;
 }
 
+/// <summary>How the done notification appears: not at all, only in the notification centre, or popping up.</summary>
+public enum DoneToast { None, Quiet, PopUp }
+
+/// <summary>
+/// Which surface shows a receive. The corner card, with its receive effect, comes first; the receiving notification only
+/// stands in when the card couldn't be shown, never both. The done notification is always kept for the notification
+/// centre, but pops up only when it stood in for the card.
+/// </summary>
+public static class ReceiveSurface
+{
+    public static bool UseReceivingToast(bool cardShowing, bool mainWindowInFront) => !cardShowing && !mainWindowInFront;
+
+    public static DoneToast Done(bool receivingOnToast, bool cardShowing) =>
+        receivingOnToast ? DoneToast.PopUp : cardShowing ? DoneToast.Quiet : DoneToast.None;
+}
+
 /// <summary>The words on the toasts (Penpot 26 · 3).</summary>
 public static class ToastCopy
 {
@@ -314,10 +330,12 @@ public sealed class Toasts
     }
 
     /// <summary>Puts the received files in place of the receiving toast (or shows them on their own).</summary>
-    public bool Received(string title, string detail, IReadOnlyList<string> pictureFiles, ToastAction open, ToastAction showInFolder)
+    /// <param name="quiet">The corner card already shows the saved files: go straight to the notification centre, without
+    /// popping up a second time.</param>
+    public bool Received(string title, string detail, IReadOnlyList<string> pictureFiles, ToastAction open, ToastAction showInFolder, bool quiet = false)
     {
         var tag = TakeReceiveTag() ?? $"r{Interlocked.Increment(ref _receiveCount)}";
-        return Show(ToastXml.Done(title, detail, pictureFiles, open, showInFolder), tag, null);
+        return Show(ToastXml.Done(title, detail, pictureFiles, open, showInFolder), tag, null, quiet);
     }
 
     /// <summary>Takes the receiving toast away (the receive ended without files, or was text shown as its own notice).</summary>
@@ -345,14 +363,14 @@ public sealed class Toasts
         return data;
     }
 
-    private bool Show(string xml, string? tag, NotificationData? data)
+    private bool Show(string xml, string? tag, NotificationData? data, bool quiet = false)
     {
         try
         {
             if (!Enabled) return false;
             var document = new WinXml.XmlDocument();
             document.LoadXml(xml);
-            var toast = new ToastNotification(document);
+            var toast = new ToastNotification(document) { SuppressPopup = quiet };
             if (tag is not null)
             {
                 toast.Tag = tag;
