@@ -6,6 +6,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using FastShare.Windows.Background;
 using FastShare.Windows.Networking;
+using FastShare.Windows.Storage;
 
 namespace FastShare.Windows;
 
@@ -173,7 +174,7 @@ public partial class ReceiveCard : Window
 
     private void Open_Click(object sender, RoutedEventArgs e)
     {
-        var target = _fileCount == 1 && _savedPath is not null ? _savedPath : BackgroundHost.Downloads;
+        var target = _fileCount == 1 && _savedPath is not null ? _savedPath : SavedFolder();
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
         catch (System.ComponentModel.Win32Exception) { }
         SlideAway();
@@ -182,9 +183,12 @@ public partial class ReceiveCard : Window
     private void ShowInFolder_Click(object sender, RoutedEventArgs e)
     {
         if (_savedPath is not null && File.Exists(_savedPath)) Process.Start("explorer.exe", $"/select,\"{_savedPath}\"");
-        else Process.Start(new ProcessStartInfo(BackgroundHost.Downloads) { UseShellExecute = true });
+        else Process.Start(new ProcessStartInfo(SavedFolder()) { UseShellExecute = true });
         SlideAway();
     }
+
+    /// <summary>The folder the received files went to: photos and videos may be in Pictures or Videos, not Downloads.</summary>
+    private string SavedFolder() => SaveFolder.FolderOf(_savedPath) ?? BackgroundHost.Downloads;
 
     private void Close_Click(object sender, RoutedEventArgs e) => SlideAway();
 

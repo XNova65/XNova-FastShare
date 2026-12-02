@@ -75,11 +75,27 @@ public class SaveFolderTests
     [Fact]
     public void TheAcceptPromptSaysWhereFilesGo()
     {
-        Assert.Equal("Downloads", SaveFolder.Describe([("a.jpg", null)], false));
-        Assert.Equal("Downloads", SaveFolder.Describe([("a.pdf", null)], true));
-        Assert.Equal("Downloads", SaveFolder.Describe([("a.jpg", "Trip")], true));
-        Assert.Equal("your Pictures and Videos folders", SaveFolder.Describe([("a.jpg", null), ("b.mp4", null)], true));
-        Assert.Equal("Downloads and your Pictures and Videos folders", SaveFolder.Describe([("a.jpg", null), ("b.pdf", null)], true));
+        const string Chosen = @"D:\Received";
+        Assert.Equal(Chosen, SaveFolder.Describe([("a.jpg", null)], false, Chosen));
+        Assert.Equal(Chosen, SaveFolder.Describe([("a.pdf", null)], true, Chosen));
+        Assert.Equal(Chosen, SaveFolder.Describe([("a.jpg", "Trip")], true, Chosen));
+        Assert.Equal("your Pictures and Videos folders", SaveFolder.Describe([("a.jpg", null), ("b.mp4", null)], true, Chosen));
+        Assert.Equal(Chosen + " and your Pictures and Videos folders", SaveFolder.Describe([("a.jpg", null), ("b.pdf", null)], true, Chosen));
+    }
+
+    [Fact]
+    public void TheSavedFolderIsWhereTheFileIs()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "fs-savedfolder-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            Assert.Equal(folder, SaveFolder.FolderOf(Path.Combine(folder, "a.jpg")));
+            Assert.Null(SaveFolder.FolderOf(Path.Combine(folder, "gone", "a.jpg")));
+            Assert.Null(SaveFolder.FolderOf(null));
+            Assert.Null(SaveFolder.FolderOf(""));
+        }
+        finally { Directory.Delete(folder, true); }
     }
 
     [Fact]

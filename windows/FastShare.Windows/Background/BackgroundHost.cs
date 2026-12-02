@@ -98,7 +98,11 @@ public sealed class BackgroundHost : IAsyncDisposable
         // A folder chosen earlier, if it's still there (an unplugged drive falls back to Downloads).
         if (Settings.SaveFolder is { } saved && Directory.Exists(saved)) Downloads = saved;
         _progress.ProgressChanged += (_, value) => ProgressChanged?.Invoke(value);
+        Received += summary => LastSavedFolder = Storage.SaveFolder.FolderOf(summary.FirstSavedPath) ?? LastSavedFolder;
     }
+
+    /// <summary>The folder the latest received file went to, or null before any. Photos and videos may not be in Downloads.</summary>
+    public string? LastSavedFolder { get; private set; }
 
     public string Root { get; }
     public string PrivateRoot => Path.Combine(Root, "Partial");

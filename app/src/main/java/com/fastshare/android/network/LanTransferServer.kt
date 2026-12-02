@@ -748,7 +748,7 @@ class LanTransferServer(
                 if (firstSaved == null) firstSaved = uri
             }
             phase.grantSpent = true
-            callbacks.onStatus("Received ${files.size} verified file(s) in Downloads/FastShare")
+            callbacks.onStatus("Received ${files.size} verified file(s) in your FastShare folders")
             callbacks.onReceived(senderName, files.size, total, trusted, firstSaved, files.first().name, files.first().mimeType)
             } finally {
                 publisher?.shutdown()

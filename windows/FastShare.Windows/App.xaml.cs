@@ -178,7 +178,7 @@ public partial class App : Application
         var names = string.Join(", ", offer.Files.Take(3).Select(file => file.DisplayName));
         if (offer.Files.Count > 3) names += $" and {offer.Files.Count - 3} more";
         var title = offer.Files.Count == 1 ? $"{offer.SenderName} wants to send a file" : $"{offer.SenderName} wants to send {offer.Files.Count} files";
-        return PromptWindow.AskAsync(title, $"{names}\n{FastShare.Windows.MainWindow.FormatBytes(total)}, saved to {SaveFolder.Describe(offer.Files.Select(file => (file.DisplayName, file.Folder)), (Current as App)?.Host?.Settings.MediaToLibraries == true)}.", null, "Accept", "Decline", cancellationToken);
+        return PromptWindow.AskAsync(title, $"{names}\n{FastShare.Windows.MainWindow.FormatBytes(total)}, saved to {SaveFolder.Describe(offer.Files.Select(file => (file.DisplayName, file.Folder)), (Current as App)?.Host?.Settings.MediaToLibraries == true, BackgroundHost.Downloads)}.", null, "Accept", "Decline", cancellationToken);
     }
 
     private static Task<bool> ConfirmPairingAsync(PairingRequest request, CancellationToken cancellationToken) => PromptWindow.AskAsync(
@@ -229,7 +229,7 @@ public partial class App : Application
         {
             // The update notice restarts into the new version; any other notice opens the received files.
             if (_balloonIsUpdate) { _balloonIsUpdate = false; Updates.Shared.RestartIntoUpdate(); }
-            else Process.Start(new ProcessStartInfo(BackgroundHost.Downloads) { UseShellExecute = true });
+            else Process.Start(new ProcessStartInfo(Host?.LastSavedFolder ?? BackgroundHost.Downloads) { UseShellExecute = true });
         };
         _tray.BalloonTipClosed += (_, _) => _balloonIsUpdate = false;
     }

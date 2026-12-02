@@ -170,7 +170,7 @@ fun PcFoldersScreen(state: UiState, controller: TransferController, device: Trus
             val failed = results.firstOrNull { it.isFailure }?.exceptionOrNull()
             when {
                 ok.isNotEmpty() && failed == null ->
-                    notice = "${device.name} is sending ${ok.sumOf { it.fileCount }} file(s) (${humanSize(ok.sumOf { it.totalBytes })}). They arrive in Downloads/FastShare."
+                    notice = "${device.name} is sending ${ok.sumOf { it.fileCount }} file(s) (${humanSize(ok.sumOf { it.totalBytes })}). They arrive in the FastShare folders (photos and videos in Pictures and Movies)."
                 ok.isNotEmpty() -> { notice = "Some files are on their way."; problem = "One was refused: ${failed?.message}" }
                 else -> { notice = null; problem = failed?.message ?: "The PC didn't accept that." }
             }

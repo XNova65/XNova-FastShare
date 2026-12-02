@@ -57,7 +57,7 @@ import kotlinx.coroutines.withContext
 /**
  * What a file really contains, read from the file itself: the photo, the video frame, the album
  * art, the PDF page, a document's first lines, a sheet's cells, the app's icon.
- * Sent files are read where they are; received files once they are saved in Downloads/FastShare.
+ * Sent files are read where they are; received files once they are saved in Pictures, Movies or Download/FastShare.
  * A photo that is still arriving shows the part that has arrived.
  */
 @Composable

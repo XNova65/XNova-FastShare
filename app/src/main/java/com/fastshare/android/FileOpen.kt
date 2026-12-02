@@ -13,7 +13,7 @@ import com.fastshare.android.receive.Previews
 object FileOpen {
     /**
      * [uri] is the file's own address when known (a file you sent). Without it, a received file is looked up
-     * by name in Download/FastShare. Says so, instead of doing nothing, when the file is gone or no app opens it.
+     * by name in Pictures, Movies or Download/FastShare. Says so, instead of doing nothing, when the file is gone or no app opens it.
      */
     fun open(context: Context, name: String, mime: String, uri: Uri?) {
         val app = context.applicationContext

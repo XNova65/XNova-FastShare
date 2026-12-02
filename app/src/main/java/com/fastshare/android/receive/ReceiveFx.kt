@@ -65,6 +65,10 @@ data class FxState(
         return if (speed > 0) "$route · ${String.format(java.util.Locale.US, if (speed < 10_000_000) "%.1f" else "%.0f", speed / 1e6)} MB/s" else route
     }
 
+    /** Every file is saved to the gallery (Pictures or Movies), by the same rule that picks the folder; a sent folder never is. */
+    val savedToGallery get() = files.isNotEmpty() && !fromFolder &&
+        files.all { com.fastshare.android.model.SaveFolder.forName(it.name, it.mime) != com.fastshare.android.model.SaveFolder.Target.DOWNLOADS }
+
     val fraction get() = if (total <= 0) 0f else (completed.toFloat() / total).coerceIn(0f, 1f)
     val current get() = files.getOrNull(index)
     val batchKind get() = FileKind.ofBatch(files.map { it.kind }, fromFolder)
@@ -271,6 +275,9 @@ object ReceiveFx {
         val now = _state.value
         val uri = now.savedUri
         val intent = when {
+            // A photo or video opens straight in the viewer; anything else lets the person pick the app.
+            uri != null && now.files.size == 1 && now.savedToGallery -> Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, now.savedMime.ifBlank { "*/*" }).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             uri != null && now.files.size == 1 -> Intent.createChooser(
                 Intent(Intent.ACTION_VIEW).setDataAndType(uri, now.savedMime.ifBlank { "*/*" }).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Open with")
             uri != null && now.batchKind == FileKind.PHOTO -> Intent(Intent.ACTION_VIEW).setDataAndType(uri, "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

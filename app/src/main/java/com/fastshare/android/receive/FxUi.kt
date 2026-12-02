@@ -141,8 +141,8 @@ private fun FxState.countLabel(): String =
 
 private fun FxState.summary() = "${files.size} ${FileKind.plural(batchKind, files.size)}, ${bytes(total)}"
 
-private fun primaryLabel(s: FxState) = when (s.batchKind) {
-    FileKind.PHOTO -> if (s.files.size > 1) "Open in Gallery" else "Gallery"
+private fun primaryLabel(s: FxState) = if (s.savedToGallery) (if (s.files.size > 1) "Open in Gallery" else "Gallery") else when (s.batchKind) {
+    FileKind.PHOTO -> if (s.files.size > 1) "Open in Gallery" else "Open"
     FileKind.VIDEO, FileKind.MUSIC -> "Play"
     FileKind.APP -> "Install"
     FileKind.FOLDER -> "Open folder"
@@ -463,7 +463,7 @@ private fun LiquidCard(s: FxState, context: Context, modifier: Modifier) {
         }
         T("${bytes(s.total)} in ${String.format(Locale.US, if (s.took < 10) "%.1f" else "%.0f", s.took)} seconds.", 17.sp, Modifier.padding(top = 12.dp), weight = FontWeight.Medium)
         T(if (s.files.size == 1) "Checked against the original." else "Every file checked against the original.", 15.sp, Modifier.padding(top = 4.dp), color = V.mute)
-        val media = s.batchKind == FileKind.PHOTO || s.batchKind == FileKind.VIDEO
+        val media = s.savedToGallery
         Row(Modifier.padding(top = 14.dp).clip(RoundedCornerShape(15.dp)).background(Color(0xFF0B0C10).copy(alpha = 0.55f))
             .border(1.dp, V.ok.copy(alpha = 0.35f), RoundedCornerShape(15.dp)).padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically) {

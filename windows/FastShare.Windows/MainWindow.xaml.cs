@@ -1091,7 +1091,7 @@ public partial class MainWindow : Window
             TurboReceiveStatus.Text = $"Link ready ({BandLabel(link.Band)}). On your phone, choose files, then scan this code.";
             using (token.Register(() => completed.TrySetCanceled()))
                 await completed.Task;
-            TurboReceiveStatus.Text = "Files received and saved to Downloads.";
+            TurboReceiveStatus.Text = $"Files received and saved to {_host?.LastSavedFolder ?? BackgroundHost.Downloads}.";
         }
         catch (OperationCanceledException)
         {

@@ -3,6 +3,7 @@ package com.fastshare.android
 import android.animation.ObjectAnimator
 import android.content.Context
 import android.content.Intent
+import com.fastshare.android.model.SaveFolder
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -47,6 +48,7 @@ object OverlayCard {
     private var open: TextView? = null
     private var savedUri: Uri? = null
     private var savedMime: String = ""
+    private var savedName: String = ""
     private val hide = Runnable { slideAway() }
 
     fun allowed(context: Context) = Settings.canDrawOverlays(context)
@@ -81,12 +83,13 @@ object OverlayCard {
         root ?: create(context.applicationContext) ?: return@post
         savedUri = uri
         savedMime = mime
+        savedName = firstName
         title?.text = headline
         detail?.text = line
         if (initial?.text.isNullOrEmpty()) showKind(firstName, mime, count)
         if (uri != null && (mime.startsWith("image/") || mime.startsWith("video/"))) loadPreview(context.applicationContext, uri, mime.startsWith("video/"))
         bar?.visibility = View.GONE
-        open?.text = if (mime.startsWith("image/") || mime.startsWith("video/")) "Gallery" else "Open"
+        open?.text = if (SaveFolder.forName(firstName, mime) != SaveFolder.Target.DOWNLOADS) "Gallery" else "Open"
         open?.visibility = if (uri != null) View.VISIBLE else View.GONE
         badge?.apply {
             visibility = View.VISIBLE
@@ -270,7 +273,7 @@ object OverlayCard {
         val view = uri?.let { Intent(Intent.ACTION_VIEW).setDataAndType(it, savedMime.ifBlank { "*/*" }).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         val intent = if (view != null) {
             // A photo or video opens straight in the gallery app; anything else lets the person pick.
-            if (savedMime.startsWith("image/") || savedMime.startsWith("video/")) view else Intent.createChooser(view, "Open with")
+            if (SaveFolder.forName(savedName, savedMime) != SaveFolder.Target.DOWNLOADS) view else Intent.createChooser(view, "Open with")
         } else Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)
         runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         slideAway()
