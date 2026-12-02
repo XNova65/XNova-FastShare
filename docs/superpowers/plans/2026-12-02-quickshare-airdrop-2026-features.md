@@ -132,3 +132,17 @@ User choice 2026-12-02: Penpot board "30 · Accept over apps · C · drops from 
 - [ ] Unit-test the pure parts: which surface to use (`AcceptSurface.choose(overlayAllowed, locked, onHome, appInFront)` → Drop card / Home effect / Notification only / In-app sheet), and the countdown text.
 - [ ] Do not change the liquid bar.
 - [ ] Commit "Accept card drops from the top over other apps".
+
+### Task 16: The phone app fits every screen size (user request 2026-12-03)
+Seen on the emulator (build dbab25c) at 320x568 dp, 320x568 dp with 1.3x text, 360x880, 800x1280 (tablet), 914x411 (sideways); no crashes.
+**Files:** `app/.../MainActivity.kt` (TopBar, Receive hero chips, tabs), `Design.kt` (FsChip), `GlassScreens.kt`, `Glass.kt` (blurred backdrop), `DevelopScreen.kt` (done/transfer view).
+- [ ] TopBar: "Visible as …" is one line with an ellipsis (it took three lines at 320 dp and pushed everything down).
+- [ ] Receive chips wrap to the next row (FlowRow) and each label stays on one line: the second chip was squeezed to an empty sliver at 320 dp and "1 setting left" broke in two on a 1080 px phone.
+- [ ] History filter chips: "Received" was cut to "Receive" at 1.3x text; let the row scroll or share width by content.
+- [ ] Wide screens (over 600 dp): content column at most 600 dp wide and centred; tablet cards stretched edge to edge.
+- [ ] Sideways (height under 480 dp): smaller bottom bar (icons with labels on one line) so content is not covered; hero icon smaller.
+- [ ] Muted text readable on the bright part of the backdrop ("Every transfer you make appears here", History details): contrast at least 4.5:1 on the glass.
+- [ ] Blurred backdrop smooth, not blocky, at the horizon (pre-existing; the 36 px step of `makeBackdrop`), with no extra per-frame drawing.
+- [ ] Done view: no "0.0 MB/s · 0.0 s" for tiny transfers ("Under 1 s", speed hidden), and "Open in Gallery" when everything went to the gallery.
+- [ ] Settings: when Android blocks Usage access for an app installed outside a store, say how to allow it ("Android is blocking this. Open App info, tap the three dots, then Allow restricted settings").
+- [ ] Check again on the emulator at the same five sizes plus 1.3x text on the done/transfer view, the Accept sheet and Settings. Liquid bar unchanged. Penpot board first.
