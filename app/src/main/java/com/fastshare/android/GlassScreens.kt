@@ -49,12 +49,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fastshare.android.model.Filter
+import com.fastshare.android.model.History
 import com.fastshare.android.model.HistoryEntry
 import com.fastshare.android.model.IncomingOffer
 import com.fastshare.android.model.UiState
@@ -142,12 +146,53 @@ fun RecentlyReceived(state: UiState, onSeeAll: () -> Unit) {
     }
 }
 
-private enum class Filter(val label: String) { All("All"), Sent("Sent"), Received("Received") }
+/** The search box on the History tab: a magnifier, what you typed and a clear button, on glass. */
+@Composable
+private fun HistorySearchField(query: String, onQuery: (String) -> Unit) {
+    val line = Color(0xD9FFFFFF)
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).glass(CircleShape).padding(start = 16.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
+            val w = size.width
+            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawCircle(line, radius = w * 0.3f, center = androidx.compose.ui.geometry.Offset(w * 0.43f, w * 0.43f), style = stroke)
+            drawLine(line, androidx.compose.ui.geometry.Offset(w * 0.66f, w * 0.66f), androidx.compose.ui.geometry.Offset(w * 0.9f, w * 0.9f), stroke.width, androidx.compose.ui.graphics.StrokeCap.Round)
+        }
+        androidx.compose.foundation.text.BasicTextField(
+            value = query, onValueChange = onQuery, singleLine = true,
+            textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 15.sp),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.White),
+            modifier = Modifier.weight(1f),
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) Text("Search files or devices", color = Muted, fontSize = 15.sp)
+                    inner()
+                }
+            },
+        )
+        if (query.isNotEmpty()) {
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).clickable { onQuery("") }.semantics { contentDescription = "Clear search" },
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.foundation.Canvas(Modifier.size(12.dp)) {
+                    val stroke = 1.8.dp.toPx()
+                    drawLine(line, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(size.width, size.height), stroke, androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawLine(line, androidx.compose.ui.geometry.Offset(size.width, 0f), androidx.compose.ui.geometry.Offset(0f, size.height), stroke, androidx.compose.ui.graphics.StrokeCap.Round)
+                }
+            }
+        }
+    }
+}
 
-/** 07 · History, in the app's glass style. */
+/** 07 · History, in the app's glass style, with search (26 · 11). */
 @Composable
 fun HistoryTab(state: UiState) {
     var filter by rememberSaveable { mutableStateOf(Filter.All) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val shown = remember(state.history, query, filter) { History.filter(state.history, query, filter) }
     // A lazy list: only the rows on screen are built (and load their previews), not all 200 at once.
     androidx.compose.foundation.lazy.LazyColumn(
         Modifier.fillMaxSize(),
@@ -155,11 +200,7 @@ fun HistoryTab(state: UiState) {
     ) {
       item(key = "header") {
        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val total = state.history.sumOf { it.bytes }
-        if (state.history.isNotEmpty()) Text(
-            "${state.history.size} ${if (state.history.size == 1) "transfer" else "transfers"} · ${groupBytes(total)} moved",
-            color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp),
-        )
+        HistorySearchField(query) { query = it }
         Row(Modifier.fillMaxWidth().height(44.dp).glass(CircleShape).padding(4.dp)) {
             Filter.entries.forEach { f ->
                 val fill by animateColorAsState(if (f == filter) Color.White else Color.Transparent, label = "seg")
@@ -169,18 +210,25 @@ fun HistoryTab(state: UiState) {
                 ) { Text(f.label, color = if (f == filter) Color(0xFF101318) else Color(0xD9FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
             }
         }
-        val shown = state.history.filter { when (filter) { Filter.All -> true; Filter.Sent -> !it.received; Filter.Received -> it.received } }
+        val searching = query.isNotBlank() || filter != Filter.All
+        if (state.history.isNotEmpty()) Text(
+            if (searching) "${shown.size} of ${state.history.size} ${if (state.history.size == 1) "transfer" else "transfers"}"
+            else "${state.history.size} ${if (state.history.size == 1) "transfer" else "transfers"} · ${groupBytes(state.history.sumOf { it.bytes })} moved",
+            color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp),
+        )
         if (shown.isEmpty()) {
             GlassCard {
                 Text(
-                    when (filter) { Filter.Sent -> "Files you send appear here."; Filter.Received -> "Files you receive appear here."; Filter.All -> "Every transfer you make appears here." },
+                    when {
+                        state.history.isNotEmpty() -> "No transfers match."
+                        else -> "Every transfer you make appears here."
+                    },
                     color = Muted, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(28.dp),
                 )
             }
         }
        }
       }
-        val shown = state.history.filter { when (filter) { Filter.All -> true; Filter.Sent -> !it.received; Filter.Received -> it.received } }
         shown.groupBy { dayLabel(it.time) }.forEach { (day, entries) ->
             item(key = "day-$day") {
                 Text(day, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 10.dp))

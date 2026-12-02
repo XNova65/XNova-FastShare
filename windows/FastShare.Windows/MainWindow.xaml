@@ -240,7 +240,28 @@
                     <Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Content="Open Downloads" VerticalAlignment="Center" Click="OpenDownloads_Click" />
                     <TextBlock Style="{StaticResource OnScene}" Text="History" FontSize="30" FontWeight="SemiBold" />
                 </DockPanel>
-                <TextBlock Style="{StaticResource OnSceneMuted}" x:Name="HistorySummary" FontSize="13" Margin="12,4,0,14" />
+                <!-- Search the log by file name or device name, then narrow it with a chip. -->
+                <Border Background="#26FFFFFF" BorderBrush="#3DFFFFFF" BorderThickness="1" CornerRadius="16" Padding="14,6,8,6" Margin="0,14,0,10">
+                    <DockPanel>
+                        <Path DockPanel.Dock="Left" Data="M7.5,2.5 A5,5 0 1 1 7.5,12.5 A5,5 0 1 1 7.5,2.5 M11.2,11.2 L15.5,15.5" Stroke="{StaticResource Muted}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="18" Height="18" Stretch="None" VerticalAlignment="Center" Margin="0,0,10,0" />
+                        <Button x:Name="HistorySearchClear" DockPanel.Dock="Right" Style="{StaticResource CloseButton}" AutomationProperties.Name="Clear search" ToolTip="Clear" Visibility="Collapsed" VerticalAlignment="Center" Click="HistorySearchClear_Click">
+                            <Path Data="M0,0 L9,9 M9,0 L0,9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Button>
+                        <Grid>
+                            <TextBlock x:Name="HistorySearchHint" Text="Search files or devices" Foreground="{StaticResource Muted}" FontSize="14" VerticalAlignment="Center" IsHitTestVisible="False" />
+                            <TextBox x:Name="HistorySearchBox" AutomationProperties.Name="Search history" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Ink}" CaretBrush="White" FontSize="14" VerticalContentAlignment="Center" TextChanged="HistorySearch_TextChanged" />
+                        </Grid>
+                    </DockPanel>
+                </Border>
+                <Border Background="{StaticResource Glass}" CornerRadius="20" Padding="4" HorizontalAlignment="Left" Margin="0,0,0,10">
+                    <WrapPanel>
+                        <RadioButton x:Name="HistoryFilterAll" Tag="All" GroupName="HistoryFilter" Content="All" IsChecked="True" Style="{StaticResource SegmentButton}" Click="HistoryFilter_Click" />
+                        <RadioButton Tag="Photos" GroupName="HistoryFilter" Content="Photos" Style="{StaticResource SegmentButton}" Click="HistoryFilter_Click" />
+                        <RadioButton Tag="Received" GroupName="HistoryFilter" Content="Received" Style="{StaticResource SegmentButton}" Click="HistoryFilter_Click" />
+                        <RadioButton Tag="Sent" GroupName="HistoryFilter" Content="Sent" Style="{StaticResource SegmentButton}" Click="HistoryFilter_Click" />
+                    </WrapPanel>
+                </Border>
+                <TextBlock Style="{StaticResource OnSceneMuted}" x:Name="HistorySummary" FontSize="13" Margin="12,0,0,10" />
                 <Border Style="{StaticResource GlassPanel}" Padding="8">
                     <StackPanel>
                         <TextBlock x:Name="HistoryEmpty" Text="Files you send and receive appear here." Foreground="{StaticResource Muted}" FontSize="14" Margin="16,18" />

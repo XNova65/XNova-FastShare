@@ -55,3 +55,25 @@ object HistoryStore {
         firstUri = optString("uri").takeIf { it.isNotEmpty() },
     )
 }
+
+/** What the History tab's chips show. */
+enum class Filter(val label: String) { All("All"), Photos("Photos"), Received("Received"), Sent("Sent") }
+
+/** Searching and filtering the finished transfers. Pure, so it is easy to test. */
+object History {
+    private val imageExtensions = setOf("jpg", "jpeg", "png", "heic", "heif", "webp", "gif")
+
+    /** Entries whose file name, folder name or device name contains [query] (ignoring case), narrowed by [kind]. */
+    fun filter(entries: List<HistoryEntry>, query: String, kind: Filter): List<HistoryEntry> {
+        val needle = query.trim()
+        return entries.filter { entry ->
+            val kindOk = when (kind) {
+                Filter.All -> true
+                Filter.Photos -> entry.folder == null && entry.firstName.substringAfterLast('.', "").lowercase() in imageExtensions
+                Filter.Received -> entry.received
+                Filter.Sent -> !entry.received
+            }
+            kindOk && (needle.isEmpty() || listOfNotNull(entry.firstName, entry.folder, entry.peer).any { it.contains(needle, ignoreCase = true) })
+        }
+    }
+}

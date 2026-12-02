@@ -270,11 +270,37 @@ public partial class MainWindow
 
     private void OnHistoryChanged() => Dispatcher.InvokeAsync(() => { if (HistoryPage.IsVisible) ShowHistory(); });
 
+    private HistoryFilter _historyFilter = HistoryFilter.All;
+
+    private void HistorySearch_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        HistorySearchHint.Visibility = HistorySearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        HistorySearchClear.Visibility = HistorySearchBox.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        ShowHistory();
+    }
+
+    private void HistorySearchClear_Click(object sender, RoutedEventArgs e)
+    {
+        HistorySearchBox.Clear();
+        HistorySearchBox.Focus();
+    }
+
+    private void HistoryFilter_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton { Tag: string tag } && Enum.TryParse<HistoryFilter>(tag, out var kind)) _historyFilter = kind;
+        ShowHistory();
+    }
+
     /// <summary>The History page: every finished transfer, newest first; click one to open it.</summary>
     private void ShowHistory()
     {
-        var entries = History.All;
-        HistorySummary.Text = entries.Count == 0 ? "" : $"{Plural(entries.Count, "transfer")} · {FormatBytes(entries.Sum(entry => entry.Bytes))} moved";
+        var everything = History.All;
+        var searching = HistorySearchBox.Text.Trim().Length > 0 || _historyFilter != HistoryFilter.All;
+        var entries = History.Filter(everything, HistorySearchBox.Text, _historyFilter);
+        HistorySummary.Text = everything.Count == 0 ? ""
+            : searching ? $"{entries.Count} of {Plural(everything.Count, "transfer")}"
+            : $"{Plural(entries.Count, "transfer")} · {FormatBytes(entries.Sum(entry => entry.Bytes))} moved";
+        HistoryEmpty.Text = everything.Count == 0 ? "Files you send and receive appear here." : "No transfers match.";
         HistoryEmpty.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         HistoryList.ItemsSource = entries.Take(100).Select(entry =>
         {
