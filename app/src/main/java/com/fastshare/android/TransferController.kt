@@ -2348,11 +2348,17 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     sealed interface MyCode {
         /** Opening the link, or making a new code after the last one expired. */
         data object Preparing : MyCode
-        /** Only the drawn modules, never the URI: it holds the link's password, which must stay inside the QR. */
-        class Ready(val modules: com.fastshare.android.qr.BitMatrix, val expiresAtMillis: Long) : MyCode
+        /**
+         * Only the drawn modules, never the URI: it holds the link's password, which must stay inside the QR. [secure]
+         * keeps the window out of screenshots; only the debug preview (a made-up code) turns it off.
+         */
+        class Ready(val modules: com.fastshare.android.qr.BitMatrix, val expiresAtMillis: Long, val secure: Boolean = true) : MyCode
         class Unavailable(val message: String) : MyCode
-        /** Nobody scanned it through [com.fastshare.android.turbo.PhoneCode.MAX_CODES] codes: taken down until asked again. */
-        data object Expired : MyCode
+        /**
+         * Nobody scanned it through [com.fastshare.android.turbo.PhoneCode.MAX_CODES] codes: taken down until asked again.
+         * [modules] is the last code, drawn faded; its link is already closed, so it opens nothing.
+         */
+        class Expired(val modules: com.fastshare.android.qr.BitMatrix?) : MyCode
     }
 
     private val _myCode = MutableStateFlow<MyCode?>(null)
@@ -2423,6 +2429,24 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             myCodeRestart = false
             myCodeStop?.set(true)
             _myCode.value = null
+        }
+    }
+
+    /**
+     * Debug builds only (see MainActivity's test hook): shows the card as "live" or "expired" with a made-up code that
+     * no link stands behind, for screenshots on an emulator, which has no Wi-Fi Direct.
+     */
+    fun debugPreviewCode(which: String) {
+        val context = appContext ?: return
+        if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        hideMyCode()
+        val sample = com.fastshare.android.turbo.PhoneCode.offer("DIRECT-FS-preview", "preview-only-0000", "192.168.49.1", LanTransferServer.PORT,
+            "0".repeat(32), "0".repeat(64), DeviceName.value, null, com.fastshare.android.turbo.PhoneCode.newToken(), System.currentTimeMillis())
+        val modules = com.fastshare.android.turbo.PhoneCode.qr(sample.toUri())
+        _myCode.value = when (which) {
+            "expired" -> MyCode.Expired(modules)
+            "live" -> MyCode.Ready(modules, com.fastshare.android.turbo.PhoneCode.expiresAtMillis(sample) - 2_000, secure = false)
+            else -> null
         }
     }
 
@@ -2522,7 +2546,9 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                             // Nobody scanned it in about 15 minutes: take it down, so the screen may sleep and the link (and
                             // the receive window it opened) is let go. The card offers to show it again.
                             AppLog.i("Phase: nobody scanned the code: taking it down")
-                            synchronized(myCodeLock) { if (!stop.get()) { stop.set(true); _myCode.value = MyCode.Expired } }
+                            synchronized(myCodeLock) {
+                                if (!stop.get()) { stop.set(true); _myCode.value = MyCode.Expired((_myCode.value as? MyCode.Ready)?.modules) }
+                            }
                             return
                         }
                         AppLog.i("Phase: the code expired: making a new one")

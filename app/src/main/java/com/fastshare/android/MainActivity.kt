@@ -311,6 +311,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         if (intent?.hasExtra("debug_as_stranger") == true) {
             com.fastshare.android.network.LanTransferServer.debugTreatAsStranger = intent.getBooleanExtra("debug_as_stranger", false)
         }
+        // Screenshots of the "Show my code" card on an emulator (no Wi-Fi Direct there): "live" or "expired".
+        intent?.getStringExtra("debug_code_preview")?.let(controller::debugPreviewCode)
         intent?.getStringExtra("turbo_file_uri")?.let { controller.selectUris(listOf(Uri.parse(it))) }
         val text = intent?.getStringExtra("turbo_uri") ?: return
         TurboOffer.parse(text)?.let(controller::onTurboOffer)
@@ -1168,75 +1170,77 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).contentColumn(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Card(radius = 28) {
-            val layout = LocalScreenLayout.current
-            val title = when {
-                done -> state.doneTitle.orEmpty()
-                transfer != null -> "Receiving · ${(transfer.fraction * 100).toInt()}%"
-                connecting -> state.turboStatus ?: "Connecting…"
-                else -> "Ready to receive"
-            }
-            val body = when {
-                done -> listOfNotNull(state.turboSummary, "Saved to your FastShare folders.").joinToString(". ")
-                transfer != null -> "From ${state.lastSender ?: "nearby device"}. You can leave the app; this keeps going."
-                connecting -> "Linking directly to your PC."
-                else -> if (state.backgroundEnabled) "Visible as ${DeviceName.value}. Your devices can send even when FastShare is closed."
-                    else "Visible to nearby devices as ${DeviceName.value} while FastShare is open."
-            }
-            // Sideways there's width but little height: the icon goes beside the text, which then reads from the left.
-            val beside = layout.heroBeside
-            val align = if (beside) TextAlign.Start else TextAlign.Center
-            val words: @Composable () -> Unit = {
-                AnimatedContent(title.substringBefore(" ·"), transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) }, label = "title") {
-                    Text(title.takeIf { t -> t.startsWith(it) } ?: it, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp, textAlign = align)
+        // The code card (mockups 26 · 8 and 27) takes the hero card's place while it is up.
+        val codeShown = myCode?.takeIf { !done && transfer == null && !connecting && state.incomingOffer == null }
+        if (codeShown != null) {
+            MyCodeCard(codeShown, onScanInstead = { controller.hideMyCode(); onScan() }, onClose = controller::hideMyCode,
+                onShowAgain = controller::showMyCode)
+        } else {
+            Card(radius = 28) {
+                val layout = LocalScreenLayout.current
+                val title = when {
+                    done -> state.doneTitle.orEmpty()
+                    transfer != null -> "Receiving · ${(transfer.fraction * 100).toInt()}%"
+                    connecting -> state.turboStatus ?: "Connecting…"
+                    else -> "Ready to receive"
                 }
-                Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 20.sp, textAlign = align)
-                if (transfer == null && !done && !connecting) {
-                    // Status chips like the style guide: a small icon, white when all is well, amber when something needs doing.
-                    // They wrap to a new line rather than squeeze, and each label stays on one line.
-                    val showSetup = setup.needsAttention
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, if (beside) Alignment.Start else Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (windowLeft > 0L) FsChip("Open to anyone · ${countdownText(windowLeft)}", chipIconFor(windowOpen = true, choice = receiveChoice)) {
-                            panel = if (panel == ReceivePanel.Open) ReceivePanel.None else ReceivePanel.Open
-                        } else FsChip(if (receiveChoice == ReceiveChoice.Always) "Open to anyone · always" else "Only your devices", chipIconFor(windowOpen = false, choice = receiveChoice)) {
-                            panel = if (panel == ReceivePanel.Pick) ReceivePanel.None else ReceivePanel.Pick
-                        }
-                        if (showSetup) FsChip("${setup.missing} ${if (setup.missing == 1) "setting" else "settings"} left", ChipIcon.Warning, tint = ChipAmber) {
-                            panel = if (panel == ReceivePanel.Setup) ReceivePanel.None else ReceivePanel.Setup
+                val body = when {
+                    done -> listOfNotNull(state.turboSummary, "Saved to your FastShare folders.").joinToString(". ")
+                    transfer != null -> "From ${state.lastSender ?: "nearby device"}. You can leave the app; this keeps going."
+                    connecting -> "Linking directly to your PC."
+                    else -> if (state.backgroundEnabled) "Visible as ${DeviceName.value}. Your devices can send even when FastShare is closed."
+                        else "Visible to nearby devices as ${DeviceName.value} while FastShare is open."
+                }
+                // Sideways there's width but little height: the icon goes beside the text, which then reads from the left.
+                val beside = layout.heroBeside
+                val align = if (beside) TextAlign.Start else TextAlign.Center
+                val words: @Composable () -> Unit = {
+                    AnimatedContent(title.substringBefore(" ·"), transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) }, label = "title") {
+                        Text(title.takeIf { t -> t.startsWith(it) } ?: it, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp, textAlign = align)
+                    }
+                    Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 20.sp, textAlign = align)
+                    if (transfer == null && !done && !connecting) {
+                        // Status chips like the style guide: a small icon, white when all is well, amber when something needs doing.
+                        // They wrap to a new line rather than squeeze, and each label stays on one line.
+                        val showSetup = setup.needsAttention
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, if (beside) Alignment.Start else Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (windowLeft > 0L) FsChip("Open to anyone · ${countdownText(windowLeft)}", chipIconFor(windowOpen = true, choice = receiveChoice)) {
+                                panel = if (panel == ReceivePanel.Open) ReceivePanel.None else ReceivePanel.Open
+                            } else FsChip(if (receiveChoice == ReceiveChoice.Always) "Open to anyone · always" else "Only your devices", chipIconFor(windowOpen = false, choice = receiveChoice)) {
+                                panel = if (panel == ReceivePanel.Pick) ReceivePanel.None else ReceivePanel.Pick
+                            }
+                            if (showSetup) FsChip("${setup.missing} ${if (setup.missing == 1) "setting" else "settings"} left", ChipIcon.Warning, tint = ChipAmber) {
+                                panel = if (panel == ReceivePanel.Setup) ReceivePanel.None else ReceivePanel.Setup
+                            }
                         }
                     }
                 }
-            }
-            if (beside) {
-                Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    DeviceAvatar(Glyphs.Phone, 72, transfer?.fraction, connecting, done)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { words() }
+                if (beside) {
+                    Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        DeviceAvatar(Glyphs.Phone, 72, transfer?.fraction, connecting, done)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { words() }
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth().padding(if (layout.short) 18.dp else 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        DeviceAvatar(Glyphs.Phone, if (layout.short) 72 else 104, transfer?.fraction, connecting, done)
+                        words()
+                    }
                 }
-            } else {
-                Column(Modifier.fillMaxWidth().padding(if (layout.short) 18.dp else 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    DeviceAvatar(Glyphs.Phone, if (layout.short) 72 else 104, transfer?.fraction, connecting, done)
-                    words()
-                }
             }
+            DetailsCard(transfer, state.viaDirectLink)
+            // A contact that just arrived: its card, with Save contact.
+            if (done) state.receivedContact?.let { ReceivedContactCard(it, controller::dismissReceivedContact) }
+            // What a chip in the hero card opens, right under it.
+            AnimatedVisibility(panel == ReceivePanel.Setup && setup.needsAttention) { SetupPanel(setup) { panel = ReceivePanel.None } }
+            AnimatedVisibility(panel == ReceivePanel.Pick && windowLeft == 0L) { WindowPickPanel(receiveChoice, controller) { panel = ReceivePanel.None } }
+            AnimatedVisibility(panel == ReceivePanel.Open && windowLeft > 0L) { WindowOpenPanel(windowLeft, windowTotal, controller) { panel = ReceivePanel.None } }
+            if (!done && transfer == null && !connecting && state.incomingOffer == null) QuietButton("Show my code", controller::showMyCode)
+            if (!done && transfer == null && !connecting) RecentlyReceived(state, onSeeAll)
         }
-        DetailsCard(transfer, state.viaDirectLink)
-        // A contact that just arrived: its card, with Save contact.
-        if (done) state.receivedContact?.let { ReceivedContactCard(it, controller::dismissReceivedContact) }
-        // What a chip in the hero card opens, right under it.
-        AnimatedVisibility(panel == ReceivePanel.Setup && setup.needsAttention) { SetupPanel(setup) { panel = ReceivePanel.None } }
-        AnimatedVisibility(panel == ReceivePanel.Pick && windowLeft == 0L) { WindowPickPanel(receiveChoice, controller) { panel = ReceivePanel.None } }
-        AnimatedVisibility(panel == ReceivePanel.Open && windowLeft > 0L) { WindowOpenPanel(windowLeft, windowTotal, controller) { panel = ReceivePanel.None } }
-        if (!done && transfer == null && !connecting && state.incomingOffer == null) {
-            val shown = myCode
-            if (shown != null) MyCodeCard(shown, onScanInstead = { controller.hideMyCode(); onScan() }, onClose = controller::hideMyCode,
-                onShowAgain = controller::showMyCode)
-            else QuietButton("Show my code", controller::showMyCode)
-        }
-        if (!done && transfer == null && !connecting) RecentlyReceived(state, onSeeAll)
         ErrorLine(state.error.takeIf { state.activeDeviceId == null })
         Spacer(Modifier.weight(1f))
         when {
