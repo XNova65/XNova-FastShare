@@ -42,6 +42,36 @@ public sealed class RoundedPictureTests
         finally { window.Close(); main.Close(); }
     });
 
+    [Fact]
+    public void TheSavedCardsPictureStaysInsideItsRoundedCorners() => OnUiThread(() =>
+    {
+        var card = (ReceiveCard)Activator.CreateInstance(typeof(ReceiveCard), nonPublic: true)!;
+        var red = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null,
+            Enumerable.Repeat(new byte[] { 0, 0, 255, 255 }, 4).SelectMany(p => p).ToArray(), 8);
+        red.Freeze();
+        ((ImageBrush)card.FindName("SavedThumb")).ImageSource = red;
+        // The saved card, as it shows once files are in.
+        ((FrameworkElement)card.FindName("Pill")).Visibility = Visibility.Collapsed;
+        ((FrameworkElement)card.FindName("Actions")).Visibility = Visibility.Visible;
+        card.Left = -10_000; card.Top = -10_000;
+        card.Show();
+        card.UpdateLayout();
+        try
+        {
+            const int size = 84;
+            var tile = Find<Border>(card).First(border => border.Width == size && border.Height == size);
+            var shot = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
+            var visual = new DrawingVisual();
+            using (var draw = visual.RenderOpen()) draw.DrawRectangle(new VisualBrush(tile) { Stretch = Stretch.None }, null, new Rect(0, 0, size, size));
+            shot.Render(visual);
+            Assert.True(Red(shot, size / 2, size / 2), "the picture is drawn in the middle");
+            const int near = 3, last = size - 1 - near;
+            foreach (var (x, y) in new[] { (near, near), (last, near), (near, last), (last, last) })
+                Assert.False(Red(shot, x, y), $"the picture pokes out of the corner at {x},{y}");
+        }
+        finally { card.Close(); }
+    });
+
     private static bool Red(BitmapSource shot, int x, int y)
     {
         var pixel = new byte[4];

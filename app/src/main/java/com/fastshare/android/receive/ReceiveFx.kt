@@ -66,8 +66,8 @@ data class FxState(
     }
 
     /** Every file is saved to the gallery (Pictures or Movies), by the same rule that picks the folder; a sent folder never is. */
-    val savedToGallery get() = files.isNotEmpty() && !fromFolder &&
-        files.all { com.fastshare.android.model.SaveFolder.forName(it.name, it.mime) != com.fastshare.android.model.SaveFolder.Target.DOWNLOADS }
+    val savedToGallery get() = !fromFolder &&
+        com.fastshare.android.model.SaveFolder.allInGallery(files.map { com.fastshare.android.model.SaveFolder.forName(it.name, it.mime) })
 
     val fraction get() = if (total <= 0) 0f else (completed.toFloat() / total).coerceIn(0f, 1f)
     val current get() = files.getOrNull(index)

@@ -123,7 +123,8 @@ fun FsChip(label: String, icon: ChipIcon, modifier: Modifier = Modifier, tint: C
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         ChipGlyph(icon, chipGlyphColor(tint))
-        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+        // One line always: a chip too long for its row wraps to the next row (FlowRow); only one wider than the whole row ends in "…".
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 

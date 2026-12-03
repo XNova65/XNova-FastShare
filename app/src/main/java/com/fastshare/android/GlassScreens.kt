@@ -24,6 +24,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -72,7 +77,9 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private val Muted = Color(0xFF9BA1B2)
+// Readable (4.5:1) on veiled glass even over the bright horizon of the backdrop; see GlassContrast.
+private val Muted = Color(com.fastshare.android.model.GlassContrast.MUTED_ON_GLASS)
+private val Veil = Color(com.fastshare.android.model.GlassContrast.VEIL_ALPHA shl 24)
 private val Good = Color(0xFF4FD18B)
 private val Accent = Color(0xFFAFC6FF)
 
@@ -80,7 +87,7 @@ private val Accent = Color(0xFFAFC6FF)
 private fun GlassCard(modifier: Modifier = Modifier, radius: Int = 24, veil: Boolean = false, content: @Composable () -> Unit) {
     // [veil]: a light dark layer for cards with small text, so it stays readable over the bright part of the wallpaper.
     val shape = RoundedCornerShape(radius.dp)
-    Column(modifier.fillMaxWidth().glass(shape).then(if (veil) Modifier.background(Color(0x40000000), shape) else Modifier)) { content() }
+    Column(modifier.fillMaxWidth().glass(shape).then(if (veil) Modifier.background(Veil, shape) else Modifier)) { content() }
 }
 
 fun groupBytes(bytes: Long): String {
@@ -171,7 +178,7 @@ private fun HistorySearchField(query: String, onQuery: (String) -> Unit) {
             modifier = Modifier.weight(1f),
             decorationBox = { inner ->
                 Box(contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) Text("Search files or devices", color = Muted, fontSize = 15.sp)
+                    if (query.isEmpty()) Text("Search files or devices", color = Muted, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     inner()
                 }
             },
@@ -194,24 +201,34 @@ private fun HistorySearchField(query: String, onQuery: (String) -> Unit) {
 /** 07 · History, in the app's glass style, with search (26 · 11). */
 @Composable
 fun HistoryTab(state: UiState) {
+    val side = com.fastshare.android.LocalScreenLayout.current.sideMarginDp.dp
     var filter by rememberSaveable { mutableStateOf(Filter.All) }
     var query by rememberSaveable { mutableStateOf("") }
     val shown = remember(state.history, query, filter) { History.filter(state.history, query, filter) }
     // A lazy list: only the rows on screen are built (and load their previews), not all 200 at once.
     androidx.compose.foundation.lazy.LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
+        // On a wide window the side margins grow to centre a column of at most 600 dp; the whole width still scrolls.
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = side, end = side, top = 8.dp, bottom = 20.dp),
     ) {
       item(key = "header") {
        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         HistorySearchField(query) { query = it }
-        Row(Modifier.fillMaxWidth().height(44.dp).glass(CircleShape).padding(4.dp)) {
-            Filter.entries.forEach { f ->
-                val fill by animateColorAsState(if (f == filter) Color.White else Color.Transparent, label = "seg")
-                Box(
-                    Modifier.weight(1f).height(36.dp).clip(CircleShape).background(fill).clickable { filter = f },
-                    contentAlignment = Alignment.Center,
-                ) { Text(f.label, color = if (f == filter) Color(0xFF101318) else Color(0xD9FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+        // Each filter takes a quarter of the row; with large text they grow to fit their label and the row scrolls sideways.
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 44.dp).glass(CircleShape)) {
+            val quarter = (maxWidth - 8.dp) / Filter.entries.size
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(4.dp)) {
+                Filter.entries.forEach { f ->
+                    val fill by animateColorAsState(if (f == filter) Color.White else Color.Transparent, label = "seg")
+                    Box(
+                        Modifier.widthIn(min = quarter).heightIn(min = 36.dp).clip(CircleShape).background(fill).clickable { filter = f }
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(f.label, color = if (f == filter) Color(0xFF101318) else Color(0xD9FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, softWrap = false)
+                    }
+                }
             }
         }
         val searching = query.isNotBlank() || filter != Filter.All
@@ -221,7 +238,7 @@ fun HistoryTab(state: UiState) {
             color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp),
         )
         if (shown.isEmpty()) {
-            GlassCard {
+            GlassCard(veil = true) {
                 Text(
                     when {
                         state.history.isNotEmpty() -> "No transfers match."
@@ -240,7 +257,9 @@ fun HistoryTab(state: UiState) {
             // One card per day, built a row at a time: only rows on screen are created.
             items(entries.size, key = { "e-$day-$it-${entries[it].time}" }) { i ->
                 val first = i == 0; val last = i == entries.lastIndex
-                Box(Modifier.fillMaxWidth().glassSlice(first, last)
+                val shape = RoundedCornerShape(topStart = if (first) 24.dp else 0.dp, topEnd = if (first) 24.dp else 0.dp,
+                    bottomStart = if (last) 24.dp else 0.dp, bottomEnd = if (last) 24.dp else 0.dp)
+                Box(Modifier.fillMaxWidth().glassSlice(first, last).background(Veil, shape)
                     .padding(start = 16.dp, end = 16.dp, top = if (first) 13.dp else 3.dp, bottom = if (last) 13.dp else 3.dp)) {
                     HistoryRow(entries[i], short = false)
                 }
@@ -265,7 +284,7 @@ fun IncomingSheet(offer: IncomingOffer?, canTrust: Boolean, onAccept: () -> Unit
     AnimatedVisibility(offer != null, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)).clickable(remember { MutableInteractionSource() }, null) {})
     }
-    Box(Modifier.fillMaxSize().navigationBarsPadding(), contentAlignment = Alignment.BottomCenter) {
+    Box(Modifier.fillMaxSize().windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing), contentAlignment = Alignment.BottomCenter) {
         AnimatedVisibility(
             offer != null,
             enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessLow)) { it } + fadeIn(tween(120)),
@@ -290,38 +309,42 @@ fun IncomingSheet(offer: IncomingOffer?, canTrust: Boolean, onAccept: () -> Unit
             }
             val riskyNote = com.fastshare.android.model.RiskyFiles.note(current.files.map { it.name })
             Column(
-                Modifier.fillMaxWidth().padding(12.dp).glass(RoundedCornerShape(34.dp), strength = 1.6f).padding(horizontal = 20.dp),
+                Modifier.widthIn(max = com.fastshare.android.model.ScreenLayout.SHEET_MAX_DP.dp).fillMaxWidth().padding(12.dp)
+                    .glass(RoundedCornerShape(34.dp), strength = 1.6f).padding(horizontal = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Spacer(Modifier.height(12.dp))
-                Box(Modifier.size(40.dp, 5.dp).clip(CircleShape).background(Color(0x40FFFFFF)))
-                Spacer(Modifier.height(18.dp))
-                SenderBadge(senderIsPhone)
-                Spacer(Modifier.height(14.dp))
-                Text("${current.senderName} wants to share", fontWeight = FontWeight.SemiBold, fontSize = 22.sp, textAlign = TextAlign.Center)
-                // Double Snap: sent with a snap, and this phone catches snaps.
-                if (current.sentWithSnap && onSnapCatch != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text("Your turn. Snap twice to catch.", color = Color(0xFFCDB8FF), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, textAlign = TextAlign.Center)
-                }
-                Spacer(Modifier.height(6.dp))
-                val count = if (rows.size == 1) "1 item" else "${rows.size} items"
-                val total = groupBytes(current.files.sumOf { it.size })
-                Text(if (current.paired) "$count · $total · to ${com.fastshare.android.model.SaveFolder.describe(current.files)}" else "Not paired · $count · $total",
-                    color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(18.dp))
-                PreviewRow(rows.take(4).map { r ->
-                    PreviewRowTile(r.name, r.mime, r.folder, if (r.folder) null else pictures[r.name],
-                        if (!r.folder && com.fastshare.android.model.RiskyFiles.isRisky(r.name)) com.fastshare.android.model.RiskyFiles.label(r.name) else null)
-                })
-                if (riskyNote != null) {
+                // Who and what scroll when the window is short; Decline and Accept stay in view under them.
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Spacer(Modifier.height(12.dp))
+                    Box(Modifier.size(40.dp, 5.dp).clip(CircleShape).background(Color(0x40FFFFFF)))
+                    Spacer(Modifier.height(18.dp))
+                    SenderBadge(senderIsPhone)
                     Spacer(Modifier.height(14.dp))
-                    Text(riskyNote, color = Color(0xFFFFF1DC), fontSize = 13.sp, lineHeight = 18.sp,
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x33F5A524))
-                            .border(1.dp, ChipAmber.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp))
+                    Text("${current.senderName} wants to share", fontWeight = FontWeight.SemiBold, fontSize = 22.sp, textAlign = TextAlign.Center)
+                    // Double Snap: sent with a snap, and this phone catches snaps.
+                    if (current.sentWithSnap && onSnapCatch != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("Your turn. Snap twice to catch.", color = Color(0xFFCDB8FF), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, textAlign = TextAlign.Center)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    val count = if (rows.size == 1) "1 item" else "${rows.size} items"
+                    val total = groupBytes(current.files.sumOf { it.size })
+                    Text(if (current.paired) "$count · $total · to ${com.fastshare.android.model.SaveFolder.describe(current.files)}" else "Not paired · $count · $total",
+                        color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(18.dp))
+                    PreviewRow(rows.take(4).map { r ->
+                        PreviewRowTile(r.name, r.mime, r.folder, if (r.folder) null else pictures[r.name],
+                            if (!r.folder && com.fastshare.android.model.RiskyFiles.isRisky(r.name)) com.fastshare.android.model.RiskyFiles.label(r.name) else null)
+                    })
+                    if (riskyNote != null) {
+                        Spacer(Modifier.height(14.dp))
+                        Text(riskyNote, color = Color(0xFFFFF1DC), fontSize = 13.sp, lineHeight = 18.sp,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x33F5A524))
+                                .border(1.dp, ChipAmber.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp))
+                    }
+                    Spacer(Modifier.height(18.dp))
                 }
-                Spacer(Modifier.height(18.dp))
                 if (current.sentWithSnap && onSnapCatch != null) {
                     // The camera only starts when this is tapped, never on its own.
                     Button(onClick = onSnapCatch, modifier = Modifier.fillMaxWidth().height(54.dp), shape = FsShape.Round,

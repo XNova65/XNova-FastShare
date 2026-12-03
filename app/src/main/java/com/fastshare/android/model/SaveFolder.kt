@@ -40,6 +40,13 @@ object SaveFolder {
     fun forFile(name: String, mime: String?, folder: String?): Target =
         if (folder.isNullOrBlank()) forName(name, mime) else Target.DOWNLOADS
 
+    /** Every one of [targets] is in the gallery (Pictures or Movies). */
+    @JvmName("allTargetsInGallery")
+    fun allInGallery(targets: List<Target>): Boolean = targets.isNotEmpty() && targets.none { it == Target.DOWNLOADS }
+
+    /** The whole batch goes to the gallery: photos and videos only, none of them inside a sent folder. */
+    fun allInGallery(files: List<OfferedFile>): Boolean = allInGallery(files.map { forFile(it.name, it.mimeType, it.folder) })
+
     /** Where a batch will be saved, in words, for the offer screen. */
     fun describe(files: List<OfferedFile>): String {
         val media = files.count { forFile(it.name, it.mimeType, it.folder) != Target.DOWNLOADS }

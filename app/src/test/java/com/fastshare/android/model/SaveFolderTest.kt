@@ -62,6 +62,15 @@ class SaveFolderTest {
     }
 
     @Test
+    fun aBatchIsAllInTheGalleryOnlyWhenEveryFileIsAPhotoOrVideoOutsideAFolder() {
+        fun file(name: String, folder: String? = null) = OfferedFile("0".repeat(32), name, 1, "application/octet-stream", folder)
+        assertEquals(true, SaveFolder.allInGallery(listOf(file("a.jpg"), file("b.mp4"))))
+        assertEquals(false, SaveFolder.allInGallery(listOf(file("a.jpg"), file("b.pdf"))))
+        assertEquals(false, SaveFolder.allInGallery(listOf(file("a.jpg", "Trip"))))
+        assertEquals(false, SaveFolder.allInGallery(emptyList<OfferedFile>()))
+    }
+
+    @Test
     fun theLibraryNeedsAMatchingType() {
         assertEquals("image/jpeg", SaveFolder.mimeFor("a.jpg", "application/octet-stream", SaveFolder.Target.PICTURES))
         assertEquals("image/heic", SaveFolder.mimeFor("a.HEIC", "", SaveFolder.Target.PICTURES))

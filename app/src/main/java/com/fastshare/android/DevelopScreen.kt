@@ -45,6 +45,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.composed
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -245,8 +253,13 @@ fun DevelopScreen(state: UiState, onStop: () -> Unit, onDone: () -> Unit, onAdd:
             Linking(peer, status, added, addAction, onStop)
             return@Box
         }
+        val layout = LocalScreenLayout.current
+        val roomy = layout.roomy
+        // The file's picture is drawn smaller (scaled, once laid out) on a short or very narrow window, so the title,
+        // numbers and buttons stay near it instead of a screen's scroll away.
+        val stageScale = if (layout.short) 0.55f else ((layout.widthDp - 40) / 300f).coerceIn(0.6f, 1f)
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
+            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).scrollsUnless(roomy).padding(horizontal = 20.dp).contentColumn(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(16.dp))
@@ -258,12 +271,14 @@ fun DevelopScreen(state: UiState, onStop: () -> Unit, onDone: () -> Unit, onAdd:
                 },
                 accent, peerIsPhone,
             )
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(if (layout.short) 12.dp else 24.dp))
+            val stageHeight = if (done && items.size > 1) 268.dp else 232.dp
             Box(
-                Modifier.fillMaxWidth().height(if (done && items.size > 1) 268.dp else 232.dp)
+                Modifier.fillMaxWidth().height(stageHeight * stageScale)
                     .onGloballyPositioned { ringCenter = it.boundsInRoot().center },
                 contentAlignment = Alignment.Center,
             ) {
+              Box(Modifier.requiredHeight(stageHeight).then(if (stageScale < 1f) Modifier.requiredWidth(300.dp) else Modifier).graphicsLayer { scaleX = stageScale; scaleY = stageScale }, contentAlignment = Alignment.Center) {
                 when {
                     done && items.size > 1 -> FanStack(items, receiving)
                     current != null -> AnimatedContent(index, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "file") {
@@ -276,13 +291,14 @@ fun DevelopScreen(state: UiState, onStop: () -> Unit, onDone: () -> Unit, onAdd:
                     }
                 }
                 if (done && items.size <= 1) DoneOutline(Modifier.size(228.dp))
+              }
             }
             Spacer(Modifier.height(20.dp))
             AnimatedContent(if (done) "done" else current?.name.orEmpty(), label = "title") { key ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     if (key == "done") {
-                        Text(state.doneTitle.orEmpty(), color = DText, fontSize = 30.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                        Text("Every file passed its integrity check", color = DMuted, fontSize = 14.sp)
+                        Text(state.doneTitle.orEmpty(), color = DText, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        Text("Every file passed its integrity check", color = DMuted, fontSize = 14.sp, textAlign = TextAlign.Center)
                     } else {
                         Text(current?.name.orEmpty(), color = DText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val where = current?.folder?.let { " · in $it" }.orEmpty()
@@ -304,11 +320,14 @@ fun DevelopScreen(state: UiState, onStop: () -> Unit, onDone: () -> Unit, onAdd:
                 Text("${bytes(completed)} of ${bytes(total)}", color = DText.copy(alpha = 0.8f), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             }
             Spacer(Modifier.height(16.dp))
-            if (items.size > 1) Queue(items, index, fileFraction, done, receiving, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+            // A short window scrolls the whole view, so the list gets a height of its own instead of the rest of the screen.
+            if (items.size > 1) Queue(items, index, fileFraction, done, receiving, if (roomy) Modifier.weight(1f) else Modifier.heightIn(max = 260.dp))
+            else FlexGap(roomy)
             Spacer(Modifier.height(12.dp))
             if (done) {
                 AddedLine(added)
-                if (receiving) DevelopButton("Open Downloads", primary = true, onOpenDownloads)
+                if (receiving) DevelopButton(if (com.fastshare.android.model.SaveFolder.allInGallery(state.incomingFiles)) "Open in Gallery" else "Open Downloads",
+                    primary = true, onOpenDownloads)
                 DevelopButton(if (receiving) "Done" else "Send more", primary = !receiving, onDone)
             } else {
                 AddedLine(added)
@@ -434,14 +453,14 @@ private fun LiquidPill(
 @Composable
 private fun Summary(summary: String?, total: Long) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        val parts = summary?.removePrefix("Average ")?.split(" · ").orEmpty()
-        // Too quick to time (a few small files): say so rather than show dashes.
-        listOf((parts.getOrNull(0) ?: "Instant") to "Average", (parts.getOrNull(1) ?: "Under 1 s") to "Time", bytes(total) to "Size").forEach { (value, label) ->
+        // Too quick to time (a few small files): "Under 1 s" and no speed, rather than "0.0 MB/s" or dashes.
+        val parts = com.fastshare.android.model.DoneSummary.parts(summary)
+        listOfNotNull(parts.speed?.let { it to "Average" }, parts.time to "Time", bytes(total) to "Size").forEach { (value, label) ->
             Column(
                 Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(DPanel).border(1.dp, DHigh, RoundedCornerShape(18.dp)).padding(vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(value ?: "—", color = DText, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(value, color = DText, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 Text(label, color = DMuted, fontSize = 12.sp)
             }
         }
@@ -840,11 +859,12 @@ private fun Linking(peer: String?, status: String, added: String?, onAdd: (() ->
         else -> 0
     }
     val spin = rememberInfiniteTransition(label = "linking").animateFloat(0f, 360f, infiniteRepeatable(tween(1_200, easing = LinearEasing)), label = "spin")
+    val roomy = LocalScreenLayout.current.roomy
     Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).scrollsUnless(roomy).padding(horizontal = 20.dp).contentColumn(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.weight(1f))
+        FlexGap(roomy)
         Box(Modifier.size(112.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
                 drawArc(DHigh, 0f, 360f, false, style = Stroke(4.dp.toPx()))
@@ -889,7 +909,7 @@ private fun Linking(peer: String?, status: String, added: String?, onAdd: (() ->
                 }
             }
         }
-        Spacer(Modifier.weight(1f))
+        FlexGap(roomy)
         AddedLine(added)
         StopRow("Cancel", onAdd, onCancel)
         Spacer(Modifier.height(12.dp))
@@ -903,13 +923,14 @@ private fun Fallback(peer: String?, otherIsPhone: Boolean, onContinue: () -> Uni
     // Fully solid: with a see-through panel the transfer screen behind (speed, file name, progress) showed through the tips
     // and the two texts overlapped.
     Box(Modifier.fillMaxSize().background(Color(0xFF070910)).clickable(remember { MutableInteractionSource() }, null) {}) {
+        val roomy = LocalScreenLayout.current.roomy
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
+            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).scrollsUnless(roomy).padding(horizontal = 20.dp).contentColumn(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(16.dp))
             LinkPill("Same Wi-Fi · ${peer ?: "nearby device"}", amber)
-            Spacer(Modifier.weight(1f))
+            FlexGap(roomy)
             Box(Modifier.size(68.dp).clip(CircleShape).background(amber.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(30.dp)) {
                     val w = size.width
@@ -943,9 +964,18 @@ private fun Fallback(peer: String?, otherIsPhone: Boolean, onContinue: () -> Uni
                     Text(it, color = DMuted, fontSize = 13.sp)
                 }
             }
-            Spacer(Modifier.weight(1f))
+            FlexGap(roomy)
             DevelopButton("Continue", primary = true, onContinue)
             Spacer(Modifier.height(12.dp))
         }
     }
 }
+
+/** Takes the free height on a roomy window; on a short one (which scrolls instead) a fixed gap. */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.FlexGap(roomy: Boolean, gap: androidx.compose.ui.unit.Dp = 16.dp) =
+    Spacer(if (roomy) Modifier.weight(1f) else Modifier.height(gap))
+
+/** Scrolls when the window (or the text size) leaves no room to fit everything. */
+private fun Modifier.scrollsUnless(roomy: Boolean): Modifier =
+    if (roomy) this else composed { verticalScroll(androidx.compose.foundation.rememberScrollState()) }
