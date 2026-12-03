@@ -54,6 +54,15 @@ class AddedFiles<F, D>(private val key: (F) -> Any) {
         return true
     }
 
+    /**
+     * The files the running part really sends, in place of those [finish] handed out (photos swapped for copies without
+     * location, some left out), so what is kept chosen afterwards is what was sent. Nothing changes when no send is running.
+     */
+    @Synchronized
+    fun replaceRunning(files: List<F>) {
+        if (devices != null) running = files
+    }
+
     /** The running send ended: [done] are the devices that have all of it. Null when none was running. */
     @Synchronized
     fun finish(done: Collection<D>, stopped: Boolean): Next<F, D>? {

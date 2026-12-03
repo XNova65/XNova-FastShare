@@ -132,4 +132,19 @@ class AddedFilesTest {
         assertEquals(AddedFiles.Join.Joined, added.addIf(listOf("c")) { true })
         assertEquals(1, added.waiting)
     }
+
+    @Test
+    fun whatAFollowUpReallySentIsWhatStaysChosenWhenItFails() {
+        added.begin(listOf("a"), listOf("pc"))
+        added.add(listOf("photo", "doc"))
+        assertEquals(Next.FollowUp(listOf("photo", "doc"), listOf("pc")), added.finish(listOf("pc"), stopped = false))
+        added.replaceRunning(listOf("photo copy", "doc"))
+        assertEquals(Next.Ended(listOf("photo copy", "doc")), added.finish(emptyList(), stopped = false))
+    }
+
+    @Test
+    fun replacingWithNoSendRunningChangesNothing() {
+        added.replaceRunning(listOf("x"))
+        assertNull(added.finish(listOf("pc"), stopped = false))
+    }
 }

@@ -1913,6 +1913,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         firstProgressNanos = 0L
         stopFlag = java.util.concurrent.atomic.AtomicBoolean(false)
         addedLeftOut = 0
+        addedNoLocation = 0
         beginSend(state.selectedFiles, listOf(receiver))
         // The results of an earlier send to several give way, so this device's own progress shows.
         _state.update { it.copy(addedCount = addedFiles.waiting, addedNotice = null, turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…", multiSend = null, sendingByTap = viaTap, tapHolding = false) }
@@ -1950,11 +1951,26 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     /** How many added files this send had to leave out. */
     @Volatile private var addedLeftOut = 0
 
-    private fun noteLeftOut(count: Int) {
-        if (count <= 0) return
+    private fun noteLeftOut(count: Int, noLocation: Int = 0) {
+        if (count <= 0 && noLocation <= 0) return
         addedLeftOut += count
-        _state.update { it.copy(addedNotice = com.fastshare.android.model.AddedFilesCopy.leftOut(addedLeftOut)) }
+        addedNoLocation += noLocation
+        val notice = listOfNotNull(com.fastshare.android.model.AddedFilesCopy.leftOut(addedLeftOut),
+            if (addedNoLocation > 0) com.fastshare.android.model.PhotoPrivacy.leftOutNotice(addedNoLocation) else null).joinToString(". ")
+        _state.update { it.copy(addedNotice = notice) }
     }
+
+    /** Added photos left out of this send because their location could not be removed. */
+    @Volatile private var addedNoLocation = 0
+
+    /**
+     * Files added to a running send follow the switch as it is when their part starts: with it on, their photos are cleaned
+     * first, on the selection thread like any choice. Photos that can't be cleaned are left out (and counted).
+     */
+    private fun addedWithoutLocation(context: Context, files: List<SelectedFile>): Pair<List<SelectedFile>, Int> =
+        com.fastshare.android.model.PhotoPrivacy.beforeSending(files, _state.value.removeLocation, { locationCopies.needsCleaning(listOf(it)) }) { batch ->
+            selectionWorker.submit<Pair<List<SelectedFile>, Int>> { withoutLocation(context, batch) }.get()
+        }
 
     /** Whether the files being sent to one device all arrived. */
     @Volatile private var sentWell = false
@@ -1983,9 +1999,14 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     private fun nextAdded(context: Context, done: Collection<String>, stopped: Boolean): com.fastshare.android.transfer.AddedFiles.Next.FollowUp<SelectedFile, String>? {
         var next = addedFiles.finish(done, stopped)
         while (next is com.fastshare.android.transfer.AddedFiles.Next.FollowUp) {
-            val (files, lost) = com.fastshare.android.model.SelectionCheck.readableOnly(next.files) { canRead(context, it) }
-            noteLeftOut(lost)
-            if (files.isNotEmpty()) return next.copy(files = files)
+            val (readable, lost) = com.fastshare.android.model.SelectionCheck.readableOnly(next.files) { canRead(context, it) }
+            val (files, noLocation) = addedWithoutLocation(context, readable)
+            noteLeftOut(lost, noLocation)
+            if (files.isNotEmpty()) {
+                // What stays chosen if this part does not get through is what it sent: the copies, not the originals.
+                if (files != next.files) addedFiles.replaceRunning(files)
+                return next.copy(files = files)
+            }
             _state.update { it.copy(selectedFiles = emptyList()) }
             next = addedFiles.finish(next.devices, stopped = false)
         }
@@ -2622,6 +2643,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         multiSend = run
         sentShown = null
         addedLeftOut = 0
+        addedNoLocation = 0
         beginSend(state.selectedFiles, targets)
         _state.update {
             it.copy(addedCount = addedFiles.waiting, addedNotice = null, multiSend = com.fastshare.android.model.MultiSendState(targets.map { t -> t.deviceId }, eachBytes = it.selectedFiles.sumOf { f -> f.size }),

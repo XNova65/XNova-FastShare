@@ -222,6 +222,20 @@ object PhotoPrivacy {
         else -> listOf("android.permission.READ_EXTERNAL_STORAGE")
     }
 
+    /**
+     * The one rule for every send: a photo leaves the phone uncleaned only if the switch is off at the moment it is sent.
+     * With [switchOn], files that [needsCleaning] are [clean]ed first (photos swapped for copies, those that can't be
+     * cleaned left out); if cleaning fails outright, every file that still needs it is left out, never sent unchecked.
+     * Returns the files to send and how many were left out for their location.
+     */
+    fun <F> beforeSending(files: List<F>, switchOn: Boolean, needsCleaning: (F) -> Boolean, clean: (List<F>) -> Pair<List<F>, Int>): Pair<List<F>, Int> {
+        if (!switchOn || files.none(needsCleaning)) return files to 0
+        return runCatching { clean(files) }.getOrElse {
+            val kept = files.filterNot(needsCleaning)
+            kept to files.size - kept.size
+        }
+    }
+
     /** A photo that still had its location after cleaning is never sent: this says so. */
     fun leftOutNotice(count: Int): String =
         if (count == 1) "Couldn't remove location from 1 photo, so it was left out."

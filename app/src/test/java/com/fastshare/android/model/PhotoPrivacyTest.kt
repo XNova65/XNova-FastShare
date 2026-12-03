@@ -78,4 +78,37 @@ class PhotoPrivacyTest {
         assertEquals("Couldn't remove location from 1 photo, so it was left out.", PhotoPrivacy.leftOutNotice(1))
         assertEquals("Couldn't remove location from 3 photos, so they were left out.", PhotoPrivacy.leftOutNotice(3))
     }
+
+    // The rule for every send, files added to a running one included: uncleaned photos go only with the switch off then.
+    private val photos = listOf("a.jpg", "notes.txt", "b.jpg")
+    private fun needs(name: String) = name.endsWith(".jpg")
+
+    @Test
+    fun withTheSwitchOffWhenSentPhotosGoAsTheyAre() {
+        var cleaned = false
+        assertEquals(photos to 0, PhotoPrivacy.beforeSending(photos, switchOn = false, needsCleaning = ::needs) { cleaned = true; it to 0 })
+        assertFalse(cleaned)
+    }
+
+    @Test
+    fun withTheSwitchOnWhenSentPhotosAreCleanedFirstAndThoseThatCantBeAreLeftOut() {
+        val result = PhotoPrivacy.beforeSending(photos, switchOn = true, needsCleaning = ::needs) { files ->
+            files.filter { it != "b.jpg" }.map { if (needs(it)) "$it (copy)" else it } to 1
+        }
+        assertEquals(listOf("a.jpg (copy)", "notes.txt") to 1, result)
+    }
+
+    @Test
+    fun nothingToCleanMeansNoCleaning() {
+        var cleaned = false
+        val plain = listOf("notes.txt")
+        assertEquals(plain to 0, PhotoPrivacy.beforeSending(plain, switchOn = true, needsCleaning = ::needs) { cleaned = true; it to 0 })
+        assertFalse(cleaned)
+    }
+
+    @Test
+    fun whenCleaningFailsOutrightEveryPhotoThatNeedsItIsLeftOutNeverSentUnchecked() {
+        val result = PhotoPrivacy.beforeSending(photos, switchOn = true, needsCleaning = ::needs) { throw java.io.IOException("worker gone") }
+        assertEquals(listOf("notes.txt") to 2, result)
+    }
 }
