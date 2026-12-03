@@ -54,6 +54,15 @@ class ScreenLayoutTest {
     }
 
     @Test
+    fun sideBySideButtonsStackOnlyWhenTheirLabelsWouldBeCut() {
+        assertFalse(ScreenLayout.from(360f, 780f).stackButtons)
+        assertFalse(ScreenLayout.from(320f, 568f).stackButtons)
+        assertFalse(ScreenLayout.from(360f, 780f, fontScale = 1.3f).stackButtons)
+        assertTrue(ScreenLayout.from(320f, 568f, fontScale = 2f).stackButtons)
+        assertTrue(ScreenLayout.from(220f, 400f).stackButtons)
+    }
+
+    @Test
     fun aSmallSquareWindowIsShortButTooNarrowForTheHeroBeside() {
         val layout = ScreenLayout.from(300f, 300f)
         assertTrue(layout.thinBottomBar)

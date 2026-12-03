@@ -448,7 +448,9 @@ internal fun ThisPhoneSection(state: UiState, controller: TransferController) {
     val custom = remember(state.deviceName) { com.fastshare.android.DeviceName.custom(context) != null }
     Section("This phone", "How you appear on other devices.") {
         // The photo button goes under the picture rather than squeeze to one letter a line in a very narrow window.
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val stacked = LocalScreenLayout.current.stackButtons
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            maxItemsInEachRow = if (stacked) 1 else Int.MAX_VALUE) {
             Box(
                 Modifier.size(72.dp).clip(androidx.compose.foundation.shape.CircleShape).background(colors.primaryContainer),
                 contentAlignment = Alignment.Center,
@@ -461,7 +463,7 @@ internal fun ThisPhoneSection(state: UiState, controller: TransferController) {
                 FilledTonalButton(onClick = {
                     photoFailed = false
                     pick.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) { Text(if (photo != null) "Change photo" else "Choose photo", maxLines = 1, softWrap = false) }
+                }) { Text(if (photo != null) "Change photo" else "Choose photo", textAlign = TextAlign.Center) }
                 if (photo != null) TextButton(onClick = { photoFailed = false; controller.clearProfilePhoto() }) { Text("Remove photo") }
             }
         }

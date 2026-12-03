@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
@@ -91,6 +94,25 @@ fun ChevronGlyph(modifier: Modifier = Modifier, color: Color = Color.White, size
         drawLine(color, Offset(w * 0.36f, h * 0.2f), Offset(w * 0.68f, h * 0.5f), line, StrokeCap.Round)
         drawLine(color, Offset(w * 0.68f, h * 0.5f), Offset(w * 0.36f, h * 0.8f), line, StrokeCap.Round)
     }
+}
+
+/**
+ * One line of text that shrinks (down to [minSize]) rather than be cut when its space is too small: the app name and tab
+ * labels in a tiny window with large text. Where it fits, it is drawn at [size] like any other text.
+ */
+@Composable
+fun FitText(text: String, size: androidx.compose.ui.unit.TextUnit, modifier: Modifier = Modifier, color: Color = Color.Unspecified,
+            weight: FontWeight? = null, minSize: androidx.compose.ui.unit.TextUnit = 8.sp) {
+    var shown by androidx.compose.runtime.remember(text, size) { androidx.compose.runtime.mutableStateOf(size) }
+    var ready by androidx.compose.runtime.remember(text, size) { androidx.compose.runtime.mutableStateOf(false) }
+    Text(
+        text, modifier.drawWithContent { if (ready) drawContent() }, color = color, fontSize = shown, fontWeight = weight,
+        maxLines = 1, softWrap = false,
+        onTextLayout = { layout ->
+            if (layout.didOverflowWidth && shown.value > minSize.value) shown = (shown.value * 0.9f).coerceAtLeast(minSize.value).sp
+            else ready = true
+        },
+    )
 }
 
 /** The small picture on a status chip: who can send to this phone right now, or what needs doing. */

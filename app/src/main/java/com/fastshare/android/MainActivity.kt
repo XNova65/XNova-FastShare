@@ -500,7 +500,7 @@ private fun TabBar(tab: Int, onTab: (Int) -> Unit, layout: ScreenLayout) {
                         Box(Modifier.clip(CircleShape).background(if (selected) Color.White else Color.Transparent).padding(horizontal = 12.dp, vertical = 2.dp)) {
                             Icon(TabGlyphs[i], null, Modifier.size(18.dp), tint = tint)
                         }
-                        Text(name, color = if (selected) Color.White else colors.onSurfaceVariant, fontSize = 11.sp, fontWeight = weight, maxLines = 1, softWrap = false)
+                        FitText(name, 11.sp, color = if (selected) Color.White else colors.onSurfaceVariant, weight = weight)
                     }
                 }
             }
@@ -543,8 +543,8 @@ private fun TopBar(onQr: () -> Unit, onSettings: () -> Unit, narrow: Boolean, mo
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text("FastShare", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
-                fontSize = if (narrow) 18.sp else MaterialTheme.typography.headlineSmall.fontSize)
+            if (narrow) FitText("FastShare", 18.sp, weight = FontWeight.Bold)
+            else Text("FastShare", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             Text("Visible as ${DeviceName.value}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         FilledTonalIconButton(onClick = onQr) { Icon(Glyphs.Qr, "Scan a code", Modifier.size(20.dp)) }

@@ -353,18 +353,31 @@ fun IncomingSheet(offer: IncomingOffer?, canTrust: Boolean, onAccept: () -> Unit
                     }
                     Spacer(Modifier.height(12.dp))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextButton(onClick = onReject, modifier = Modifier.weight(1f).height(54.dp).glass(FsShape.Round), shape = FsShape.Round) {
-                        Text("Decline", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Color.White)
+                val decline: @Composable (Modifier) -> Unit = { m ->
+                    TextButton(onClick = onReject, modifier = m.heightIn(min = 54.dp).glass(FsShape.Round), shape = FsShape.Round) {
+                        Text("Decline", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Color.White, maxLines = 1, softWrap = false)
                     }
-                    Button(onClick = onAccept, modifier = Modifier.weight(1f).height(54.dp), shape = FsShape.Round,
+                }
+                val accept: @Composable (Modifier) -> Unit = { m ->
+                    Button(onClick = onAccept, modifier = m.heightIn(min = 54.dp), shape = FsShape.Round,
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF101318))) {
-                        Text("Accept", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                        Text("Accept", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, softWrap = false)
                     }
+                }
+                // Side by side as designed; stacked, Accept on top, when large text or a narrow window would cut the labels.
+                if (com.fastshare.android.LocalScreenLayout.current.stackButtons) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        accept(Modifier.fillMaxWidth())
+                        decline(Modifier.fillMaxWidth())
+                    }
+                } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    decline(Modifier.weight(1f))
+                    accept(Modifier.weight(1f))
                 }
                 if (canTrust) {
                     TextButton(onClick = onAlways, modifier = Modifier.padding(top = 4.dp)) {
-                        Text("Always accept from ${current.senderName}", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Always accept from ${current.senderName}", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                     }
                 }
                 // Only for a device that isn't paired: a paired one is removed from My devices instead.

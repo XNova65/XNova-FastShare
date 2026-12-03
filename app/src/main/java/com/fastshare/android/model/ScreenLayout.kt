@@ -22,6 +22,9 @@ data class ScreenLayout(val widthDp: Int, val heightDp: Int, val fontScale: Floa
     /** So narrow (for its text size) that the top bar drops the app icon to keep the name on one line. */
     val narrow: Boolean = widthDp / fontScale.coerceAtLeast(1f) < 260f
 
+    /** Two buttons that normally sit side by side go one above the other, so neither label is cut. */
+    val stackButtons: Boolean = widthDp / fontScale.coerceAtLeast(1f) < 260f
+
     /** A thin bottom bar, icon and label on one line, so a short window keeps room for content. */
     val thinBottomBar: Boolean get() = short
 
