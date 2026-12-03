@@ -8,6 +8,12 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
@@ -98,8 +104,8 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
     // Same backdrop as the main screen, so this reads as another sheet of glass, not a new app.
     BackdropLayer()
     Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxSize().windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing)
+            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).contentColumn(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -193,7 +199,20 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
             if (overlay) {
                 var usage by remember { mutableStateOf(com.fastshare.android.receive.HomeDetector.hasUsageAccess(context)) }
                 LaunchedEffect(Unit) { while (true) { usage = com.fastshare.android.receive.HomeDetector.hasUsageAccess(context); kotlinx.coroutines.delay(1_000) } }
-                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                // From Android 13 an app installed outside a store can't be given Usage access until "restricted settings" are
+                // allowed for it in App info. Say how, step by step (Penpot 32 · B); "Not now" leaves the plain Allow button.
+                var notNow by rememberSaveable { mutableStateOf(false) }
+                val restricted = remember { com.fastshare.android.receive.HomeDetector.restrictedSettingsApply(context) }
+                if (!usage && !notNow && restricted) UsageAccessSteps(
+                    onOpenAppInfo = {
+                        runCatching {
+                            context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    },
+                    onOpenUsageAccess = { runCatching { context.startActivity(com.fastshare.android.receive.HomeDetector.usageAccessIntent(context)) } },
+                    onNotNow = { notNow = true },
+                ) else Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
                         Text("Full effect on the home screen", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                         Text(if (usage) "On. With no app open, files develop on screen as they arrive." else
@@ -449,6 +468,7 @@ private fun DoubleSnapSection() {
 
 
 /** The name and photo other devices see for this phone. The photo only goes to devices this phone is paired with. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun ThisPhoneSection(state: UiState, controller: TransferController) {
     val context = LocalContext.current
@@ -477,7 +497,10 @@ internal fun ThisPhoneSection(state: UiState, controller: TransferController) {
     }
     val custom = remember(state.deviceName) { com.fastshare.android.DeviceName.custom(context) != null }
     Section("This phone", "How you appear on other devices.") {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        // The photo button goes under the picture rather than squeeze to one letter a line in a very narrow window.
+        val stacked = LocalScreenLayout.current.stackButtons
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            maxItemsInEachRow = if (stacked) 1 else Int.MAX_VALUE) {
             Box(
                 Modifier.size(72.dp).clip(androidx.compose.foundation.shape.CircleShape).background(colors.primaryContainer),
                 contentAlignment = Alignment.Center,
@@ -486,11 +509,11 @@ internal fun ThisPhoneSection(state: UiState, controller: TransferController) {
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                 else Text(name.trim().take(1).uppercase().ifEmpty { "?" }, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = colors.onPrimaryContainer)
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.align(Alignment.CenterVertically), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FilledTonalButton(onClick = {
                     photoFailed = false
                     pick.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) { Text(if (photo != null) "Change photo" else "Choose photo") }
+                }) { Text(if (photo != null) "Change photo" else "Choose photo", textAlign = TextAlign.Center) }
                 if (photo != null) TextButton(onClick = { photoFailed = false; controller.clearProfilePhoto() }) { Text("Remove photo") }
             }
         }
@@ -509,5 +532,40 @@ internal fun ThisPhoneSection(state: UiState, controller: TransferController) {
             Button(onClick = { controller.setDeviceName(name) }, enabled = name.isNotBlank() && name.trim() != state.deviceName) { Text("Save name") }
             if (custom) TextButton(onClick = { controller.setDeviceName("") }) { Text("Use the phone's own name") }
         }
+    }
+}
+
+/** Penpot 32 · B: the three taps that let Android give an app from outside a store Usage access. */
+@Composable
+private fun UsageAccessSteps(onOpenAppInfo: () -> Unit, onOpenUsageAccess: () -> Unit, onNotNow: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0x1AFFFFFF)).border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(24.dp))
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Full effect on the home screen", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            Text("Android blocks this for apps from outside a store. Three taps, once.", color = muted, fontSize = 13.sp)
+        }
+        @Composable
+        fun Step(number: Int, title: String, detail: String, onDetail: (() -> Unit)? = null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0xFFB79BFF)), contentAlignment = Alignment.Center) {
+                    Text("$number", color = Color(0xFF14101F), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    if (onDetail == null) Text(detail, color = muted, fontSize = 13.sp)
+                    else Text(detail, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onDetail))
+                }
+            }
+        }
+        Step(1, "Open App info", "Tap the button below")
+        Step(2, "Tap the three dots", "Choose Allow restricted settings")
+        Step(3, "Come back", "Then turn on Usage access", onOpenUsageAccess)
+        FsPillButton("Open App info", onOpenAppInfo, Modifier.fillMaxWidth())
+        TextButton(onClick = onNotNow, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Not now", color = muted) }
     }
 }

@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.layout
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
@@ -93,6 +97,33 @@ fun ChevronGlyph(modifier: Modifier = Modifier, color: Color = Color.White, size
     }
 }
 
+/**
+ * One line of text that shrinks (down to [minSize]) rather than be cut when its space is too small: the app name and tab
+ * labels in a tiny window with large text. Where it fits, it is drawn at [size] like any other text.
+ */
+@Composable
+fun FitText(text: String, size: androidx.compose.ui.unit.TextUnit, modifier: Modifier = Modifier, color: Color = Color.Unspecified,
+            weight: FontWeight? = null, minSize: androidx.compose.ui.unit.TextUnit = 8.sp) {
+    // Starts again from [size] whenever the space changes, so it grows back when the window gets wider.
+    var room by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+    var shown by androidx.compose.runtime.remember(text, size, room) { androidx.compose.runtime.mutableStateOf(size) }
+    var ready by androidx.compose.runtime.remember(text, size, room) { androidx.compose.runtime.mutableStateOf(false) }
+    Text(
+        text,
+        modifier.layout { measurable, constraints ->
+            if (constraints.maxWidth != room) room = constraints.maxWidth
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+        }.drawWithContent { if (ready) drawContent() },
+        color = color, fontSize = shown, fontWeight = weight,
+        maxLines = 1, softWrap = false,
+        onTextLayout = { layout ->
+            if (layout.didOverflowWidth && shown.value > minSize.value) shown = (shown.value * 0.9f).coerceAtLeast(minSize.value).sp
+            else ready = true
+        },
+    )
+}
+
 /** The small picture on a status chip: who can send to this phone right now, or what needs doing. */
 enum class ChipIcon { Anyone, MyDevices, Timer, Warning }
 
@@ -123,7 +154,8 @@ fun FsChip(label: String, icon: ChipIcon, modifier: Modifier = Modifier, tint: C
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         ChipGlyph(icon, chipGlyphColor(tint))
-        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+        // One line always: a chip too long for its row wraps to the next row (FlowRow); only one wider than the whole row ends in "…".
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 

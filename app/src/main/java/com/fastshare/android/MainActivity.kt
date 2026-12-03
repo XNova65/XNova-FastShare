@@ -69,6 +69,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import com.fastshare.android.model.ScreenLayout
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -358,8 +370,11 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
     MaterialTheme(colorScheme = colors, typography = Typography()) {
         GlassBackdrop(state.selectedFiles) {
         Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize()) {
-                TopBar(onQr = { cameraPermission.launch(Manifest.permission.CAMERA) }, onSettings = { showSettings = true })
+            val layout = LocalScreenLayout.current
+            // Sideways, the camera cutout and the button bar sit at the sides: keep content clear of them, and of the keyboard.
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).imePadding()) {
+                TopBar(onQr = { cameraPermission.launch(Manifest.permission.CAMERA) }, onSettings = { showSettings = true },
+                    narrow = layout.narrow, modifier = Modifier.align(Alignment.CenterHorizontally))
                 AnimatedContent(
                     targetState = tab,
                     modifier = Modifier.weight(1f),
@@ -377,18 +392,7 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
                         else -> HistoryTab(state)
                     }
                 }
-                NavigationBar(
-                    modifier = Modifier.glass(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)),
-                    containerColor = Color.Transparent, tonalElevation = 0.dp,
-                ) {
-                    val itemColors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                        selectedIconColor = Color(0xFF101830), selectedTextColor = Color.White,
-                        indicatorColor = Color.White, unselectedIconColor = colors.onSurfaceVariant, unselectedTextColor = colors.onSurfaceVariant,
-                    )
-                    NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Glyphs.Send, null) }, label = { Text("Send") }, colors = itemColors)
-                    NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Glyphs.Receive, null) }, label = { Text("Receive") }, colors = itemColors)
-                    NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Glyphs.Clock, null) }, label = { Text("History") }, colors = itemColors)
-                }
+                TabBar(tab, { tab = it }, layout)
             }
             val context = LocalContext.current
             AnimatedVisibility(showsDevelop(state), enter = fadeIn(tween(320)), exit = fadeOut(tween(260))) {
@@ -396,7 +400,7 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
                     state, onStop = { AppLog.i("Phase: Stop pressed on the transfer screen"); controller.stopTransfer() }, onDone = controller::dismissDone,
                     onAdd = { picker.launch(arrayOf("*/*")) },
                     onOpenDownloads = {
-                        context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        openReceivedPlace(context, com.fastshare.android.model.SaveFolder.allInGallery(state.incomingFiles))
                         controller.dismissDone()
                     },
                 )
@@ -460,20 +464,91 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
     }
 }
 
+private val TabNames = listOf("Send", "Receive", "History")
+private val TabGlyphs = listOf(Glyphs.Send, Glyphs.Receive, Glyphs.Clock)
+
+/**
+ * The three tabs. As always on a phone; floating under the content column on a wide window; and thin (icon and label on
+ * one line) on a short one, so a phone held sideways keeps room for content.
+ */
 @Composable
-private fun TopBar(onQr: () -> Unit, onSettings: () -> Unit) {
+private fun TabBar(tab: Int, onTab: (Int) -> Unit, layout: ScreenLayout) {
+    val colors = MaterialTheme.colorScheme
+    if (layout.thinBottomBar) {
+        Row(
+            Modifier.fillMaxWidth().glass(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).navigationBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 4.dp).selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TabNames.forEachIndexed { i, name ->
+                val selected = tab == i
+                Box(
+                    Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
+                        .selectable(selected, role = androidx.compose.ui.semantics.Role.Tab) { onTab(i) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val tint = if (selected) Color(0xFF101830) else colors.onSurfaceVariant
+                    val weight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    if (layout.thinBarSideBySide) Row(
+                        Modifier.clip(CircleShape).background(if (selected) Color.White else Color.Transparent).padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(TabGlyphs[i], null, Modifier.size(18.dp), tint = tint)
+                        Text(name, color = tint, fontSize = 13.sp, fontWeight = weight, maxLines = 1, softWrap = false)
+                    } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        // Too narrow for icon and label side by side: the label goes under a small icon, still in a thin bar.
+                        Box(Modifier.clip(CircleShape).background(if (selected) Color.White else Color.Transparent).padding(horizontal = 12.dp, vertical = 2.dp)) {
+                            Icon(TabGlyphs[i], null, Modifier.size(18.dp), tint = tint)
+                        }
+                        FitText(name, 11.sp, color = if (selected) Color.White else colors.onSurfaceVariant, weight = weight)
+                    }
+                }
+            }
+        }
+        return
+    }
+    val floating = layout.floatingBottomBar
+    Box(Modifier.fillMaxWidth().then(if (floating) Modifier.navigationBarsPadding().padding(bottom = 12.dp) else Modifier), contentAlignment = Alignment.Center) {
+        NavigationBar(
+            modifier = if (floating) Modifier.widthIn(max = (ScreenLayout.CONTENT_MAX_DP + 32).dp).padding(horizontal = 16.dp).glass(RoundedCornerShape(28.dp))
+                else Modifier.glass(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)),
+            containerColor = Color.Transparent, tonalElevation = 0.dp,
+            windowInsets = if (floating) WindowInsets(0) else androidx.compose.material3.NavigationBarDefaults.windowInsets,
+        ) {
+            val itemColors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                selectedIconColor = Color(0xFF101830), selectedTextColor = Color.White,
+                indicatorColor = Color.White, unselectedIconColor = colors.onSurfaceVariant, unselectedTextColor = colors.onSurfaceVariant,
+            )
+            TabNames.forEachIndexed { i, name ->
+                NavigationBarItem(selected = tab == i, onClick = { onTab(i) }, icon = { Icon(TabGlyphs[i], null) },
+                    label = { Text(name, maxLines = 1, softWrap = false) }, colors = itemColors)
+            }
+        }
+    }
+}
+
+/** The content column: centred, and at most [ScreenLayout.CONTENT_MAX_DP] wide however wide the window. */
+fun Modifier.contentColumn(): Modifier = wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = ScreenLayout.CONTENT_MAX_DP.dp)
+
+@Composable
+private fun TopBar(onQr: () -> Unit, onSettings: () -> Unit, narrow: Boolean, modifier: Modifier = Modifier) {
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+        modifier.widthIn(max = (ScreenLayout.CONTENT_MAX_DP + 32).dp).fillMaxWidth().statusBarsPadding()
+            .padding(start = if (narrow) 16.dp else 20.dp, end = if (narrow) 8.dp else 16.dp, top = 12.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AppIcon(Modifier.size(36.dp))
-        Spacer(Modifier.width(12.dp))
+        // So narrow (for the text size) that the icon would squeeze the name: the name keeps the room.
+        if (!narrow) {
+            AppIcon(Modifier.size(36.dp))
+            Spacer(Modifier.width(12.dp))
+        }
         Column(Modifier.weight(1f)) {
-            Text("FastShare", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Visible as ${DeviceName.value}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            if (narrow) FitText("FastShare", 18.sp, weight = FontWeight.Bold)
+            else Text("FastShare", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            Text("Visible as ${DeviceName.value}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         FilledTonalIconButton(onClick = onQr) { Icon(Glyphs.Qr, "Scan a code", Modifier.size(20.dp)) }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(if (narrow) 0.dp else 8.dp))
         FilledTonalIconButton(onClick = onSettings) { Icon(Glyphs.Settings, "Settings and my devices", Modifier.size(20.dp)) }
     }
 }
@@ -486,7 +561,7 @@ private fun Card(modifier: Modifier = Modifier, radius: Int = 24, content: @Comp
 @Composable
 private fun SendTab(state: UiState, controller: TransferController, onPick: () -> Unit, onPickFolder: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).contentColumn(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         FilesCard(state.selectedFiles, enabled = !state.busy && state.doneTitle == null, onPick, controller::clearSelection,
@@ -595,7 +670,8 @@ private fun FilesCard(
         Crossfade(files.isEmpty(), label = "files") { empty ->
             Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (empty) {
-                    Box(
+                    // So narrow (for the text size) that the box would squeeze "Choose files" into broken words: the words keep the room.
+                    if (!LocalScreenLayout.current.narrow) Box(
                         Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center,
                     ) { Icon(Glyphs.Add, null, tint = MaterialTheme.colorScheme.onPrimaryContainer) }
@@ -1052,6 +1128,7 @@ private fun ErrorLine(error: String?) {
 /** Which panel the hero card's chips have open under it. */
 private enum class ReceivePanel { None, Setup, Pick, Open }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll: () -> Unit, pickAsked: Boolean, onPickShown: () -> Unit) {
     val context = LocalContext.current
@@ -1063,7 +1140,7 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
     val windowLeft = rememberWindowRemaining(state)
     val receiveChoice = ReceiveChoice.current(state.onlyMyDevices, controller.receiveWindow)
     val windowTotal = remember(state.receiveOpenUntil) { (state.receiveOpenUntil - System.currentTimeMillis()).coerceAtLeast(1L) }
-    var panel by remember { mutableStateOf(ReceivePanel.None) }
+    var panel by rememberSaveable { mutableStateOf(ReceivePanel.None) }
     LaunchedEffect(pickAsked) {
         if (pickAsked) {
             panel = if (windowLeft > 0L) ReceivePanel.Open else ReceivePanel.Pick
@@ -1071,33 +1148,40 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
         }
     }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).contentColumn(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Card(radius = 28) {
-            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                DeviceAvatar(Glyphs.Phone, 104, transfer?.fraction, connecting, done)
-                val title = when {
-                    done -> state.doneTitle.orEmpty()
-                    transfer != null -> "Receiving · ${(transfer.fraction * 100).toInt()}%"
-                    connecting -> state.turboStatus ?: "Connecting…"
-                    else -> "Ready to receive"
-                }
+            val layout = LocalScreenLayout.current
+            val title = when {
+                done -> state.doneTitle.orEmpty()
+                transfer != null -> "Receiving · ${(transfer.fraction * 100).toInt()}%"
+                connecting -> state.turboStatus ?: "Connecting…"
+                else -> "Ready to receive"
+            }
+            val body = when {
+                done -> listOfNotNull(state.turboSummary, "Saved to your FastShare folders.").joinToString(". ")
+                transfer != null -> "From ${state.lastSender ?: "nearby device"}. You can leave the app; this keeps going."
+                connecting -> "Linking directly to your PC."
+                else -> if (state.backgroundEnabled) "Visible as ${DeviceName.value}. Your devices can send even when FastShare is closed."
+                    else "Visible to nearby devices as ${DeviceName.value} while FastShare is open."
+            }
+            // Sideways there's width but little height: the icon goes beside the text, which then reads from the left.
+            val beside = layout.heroBeside
+            val align = if (beside) TextAlign.Start else TextAlign.Center
+            val words: @Composable () -> Unit = {
                 AnimatedContent(title.substringBefore(" ·"), transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) }, label = "title") {
-                    Text(title.takeIf { t -> t.startsWith(it) } ?: it, fontWeight = FontWeight.Bold, fontSize = 22.sp, textAlign = TextAlign.Center)
+                    Text(title.takeIf { t -> t.startsWith(it) } ?: it, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp, textAlign = align)
                 }
-                val body = when {
-                    done -> listOfNotNull(state.turboSummary, "Saved to your FastShare folders.").joinToString(". ")
-                    transfer != null -> "From ${state.lastSender ?: "nearby device"}. You can leave the app; this keeps going."
-                    connecting -> "Linking directly to your PC."
-                    else -> if (state.backgroundEnabled) "Visible as ${DeviceName.value}. Your devices can send even when FastShare is closed."
-                        else "Visible to nearby devices as ${DeviceName.value} while FastShare is open."
-                }
-                Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
+                Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 20.sp, textAlign = align)
                 if (transfer == null && !done && !connecting) {
                     // Status chips like the style guide: a small icon, white when all is well, amber when something needs doing.
+                    // They wrap to a new line rather than squeeze, and each label stays on one line.
                     val showSetup = setup.needsAttention
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, if (beside) Alignment.Start else Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         if (windowLeft > 0L) FsChip("Open to anyone · ${countdownText(windowLeft)}", chipIconFor(windowOpen = true, choice = receiveChoice)) {
                             panel = if (panel == ReceivePanel.Open) ReceivePanel.None else ReceivePanel.Open
                         } else FsChip(if (receiveChoice == ReceiveChoice.Always) "Open to anyone · always" else "Only your devices", chipIconFor(windowOpen = false, choice = receiveChoice)) {
@@ -1107,6 +1191,18 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
                             panel = if (panel == ReceivePanel.Setup) ReceivePanel.None else ReceivePanel.Setup
                         }
                     }
+                }
+            }
+            if (beside) {
+                Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    DeviceAvatar(Glyphs.Phone, 72, transfer?.fraction, connecting, done)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { words() }
+                }
+            } else {
+                Column(Modifier.fillMaxWidth().padding(if (layout.short) 18.dp else 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    DeviceAvatar(Glyphs.Phone, if (layout.short) 72 else 104, transfer?.fraction, connecting, done)
+                    words()
                 }
             }
         }
@@ -1120,9 +1216,8 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
         Spacer(Modifier.weight(1f))
         when {
             done -> {
-                MainButton("View downloads") {
-                    context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
+                val inGallery = com.fastshare.android.model.SaveFolder.allInGallery(state.incomingFiles)
+                MainButton(if (inGallery) "Open in Gallery" else "View downloads") { openReceivedPlace(context, inGallery) }
                 QuietButton("Done", controller::dismissDone)
             }
             transfer != null || connecting -> QuietButton("Cancel", controller::stopTransfer)
@@ -1168,3 +1263,12 @@ private fun timeLeft(transfer: TransferProgress): String? {
 }
 
 private fun formatBytes(bytes: Long): String = com.fastshare.android.model.Sizes.format(bytes)
+
+/** Where the received files went: the gallery app when every one of them is a photo or video there, else Downloads. */
+internal fun openReceivedPlace(context: android.content.Context, inGallery: Boolean) {
+    if (inGallery) {
+        val gallery = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(gallery) }.isSuccess) return
+    }
+    runCatching { context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}

@@ -384,7 +384,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         // Average = size / time with the same units the screen shows (Sizes), so the three numbers always agree.
         val average = if (nanos > 0) com.fastshare.android.model.Sizes.averageMegabytesPerSecond(expected, bytes, nanos / 1e9) else 0.0
         val summary = if (firstProgressNanos != 0L && nanos > 0 && bytes > 0) {
-            String.format(Locale.US, "Average %.1f MB/s · %.1f s", average, nanos / 1e9)
+            com.fastshare.android.model.DoneSummary.text(average, nanos / 1e9, bytes = maxOf(bytes, expected))
         } else null
         // Files were added to this send: it carries on with them instead of showing its result.
         val goesOn = !message.startsWith("Received ") && (addedFiles.waiting ?: 0) > 0 && !stopFlag.get()

@@ -81,6 +81,9 @@ class Backdrop(val sharp: ImageBitmap, val frosted: ImageBitmap) {
 
 val LocalBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
+/** How the app lays itself out in the current window: decided once, at the root, from the window's size. */
+val LocalScreenLayout = androidx.compose.runtime.compositionLocalOf { com.fastshare.android.model.ScreenLayout(400, 800) }
+
 /**
  * Full-screen backdrop behind every screen: the first photo being shared when there is one, so the
  * glass floats over real content, otherwise a dusk scene drawn once at start. Blurring is done once
@@ -116,12 +119,15 @@ fun GlassBackdrop(files: List<SelectedFile>, content: @Composable () -> Unit) {
     val backdrop = chosen ?: fallback
     BoxWithConstraints(Modifier.fillMaxSize()) {
         backdrop.rootSize = IntSize(constraints.maxWidth, constraints.maxHeight)
+        // The window's size, measured here anyway: every screen adapts to it, live as the window changes.
+        val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        val layout = remember(maxWidth, maxHeight, fontScale) { com.fastshare.android.model.ScreenLayout.from(maxWidth.value, maxHeight.value, fontScale) }
         Crossfade(backdrop, animationSpec = tween(450), label = "backdrop") { shown ->
             // The scrim that keeps white text readable is already painted into the picture (see makeBackdrop):
             // one full-screen layer instead of two, which weaker phone GPUs feel on every frame.
             Image(shown.sharp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
-        CompositionLocalProvider(LocalBackdrop provides backdrop, androidx.compose.material3.LocalContentColor provides Color(0xFFF5F6F8)) { content() }
+        CompositionLocalProvider(LocalBackdrop provides backdrop, LocalScreenLayout provides layout, androidx.compose.material3.LocalContentColor provides Color(0xFFF5F6F8)) { content() }
     }
 }
 
@@ -232,16 +238,55 @@ private fun cropFor(image: ImageBitmap, target: IntSize): Pair<IntOffset, IntSiz
 }
 
 private fun makeBackdrop(source: Bitmap): Backdrop {
-    // Two passes of shrink-and-grow give a smooth blur without per-frame work.
-    val small = Bitmap.createScaledBitmap(source, 36, (36f * source.height / source.width).toInt().coerceAtLeast(2), true)
-    val mid = Bitmap.createScaledBitmap(small, 144, (144f * source.height / source.width).toInt().coerceAtLeast(2), true)
-    val frosted = Bitmap.createScaledBitmap(mid, 360, (360f * source.height / source.width).toInt().coerceAtLeast(2), true)
+    // Blurred once, here, never per frame: halved step by step (so every pixel counts, no skipped rows that show as
+    // blocks), softened with a few box-blur passes while tiny, then grown back smoothly.
+    val small = boxBlurred(halvedTo(source, 72), radius = 2, passes = 3)
+    val frosted = Bitmap.createScaledBitmap(small, 360, (360f * source.height / source.width).toInt().coerceAtLeast(2), true)
     // A bright picture (a white document, snow, the sky) would turn the glass nearly white and hide the white
     // text on it: dim it down to the brightness of an ordinary photo. Dark pictures are left as they are.
     val dim = (MAX_BACKDROP_LIGHT / averageLight(small)).coerceAtMost(1f)
     val sharp = withScrim(if (dim >= 0.98f) source else dimmed(source, dim))
     // The glass's 18% darkening is baked into the frosted copy, so panels don't draw it every frame.
     return Backdrop(sharp.asImageBitmap(), dimmed(frosted, (if (dim >= 0.98f) 1f else dim) * (1f - GLASS_DARKEN)).asImageBitmap())
+}
+
+/** [source] halved again and again (each step averages 2x2 pixels) and then scaled to [width] pixels wide. */
+private fun halvedTo(source: Bitmap, width: Int): Bitmap {
+    var image = source
+    while (image.width / 2 >= width) {
+        val half = Bitmap.createScaledBitmap(image, image.width / 2, (image.height / 2).coerceAtLeast(2), true)
+        if (image !== source) image.recycle() // each step is needed only for the next: keep the peak memory low
+        image = half
+    }
+    val out = Bitmap.createScaledBitmap(image, width, (width.toFloat() * source.height / source.width).toInt().coerceAtLeast(2), true)
+    if (image !== source && image !== out) image.recycle()
+    return out
+}
+
+/** A soft blur of a small bitmap: [passes] box blurs of [radius] pixels across, then down (three come close to a Gaussian). */
+private fun boxBlurred(source: Bitmap, radius: Int, passes: Int): Bitmap {
+    val w = source.width; val h = source.height
+    val pixels = IntArray(w * h).also { source.getPixels(it, 0, w, 0, 0, w, h) }
+    val spare = IntArray(w * h)
+    fun blur(from: IntArray, to: IntArray, length: Int, lines: Int, step: Int, lineStep: Int) {
+        val span = 2 * radius + 1
+        for (line in 0 until lines) {
+            val base = line * lineStep
+            for (i in 0 until length) {
+                var r = 0; var g = 0; var b = 0
+                for (k in -radius..radius) {
+                    val p = from[base + (i + k).coerceIn(0, length - 1) * step]
+                    r += (p shr 16) and 0xFF; g += (p shr 8) and 0xFF; b += p and 0xFF
+                }
+                to[base + i * step] = (0xFF shl 24) or ((r / span) shl 16) or ((g / span) shl 8) or (b / span)
+            }
+        }
+    }
+    repeat(passes) {
+        blur(pixels, spare, length = w, lines = h, step = 1, lineStep = w)
+        blur(spare, pixels, length = h, lines = w, step = w, lineStep = 1)
+    }
+    return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(pixels, 0, w, 0, 0, w, h) }
 }
 
 /** How much the glass darkens what shows through it. */

@@ -54,7 +54,8 @@
                 </Border>
                 <DockPanel Margin="14">
                     <Border DockPanel.Dock="Left" Width="84" Height="84" CornerRadius="16" BorderBrush="#45D38A" BorderThickness="2" Background="#1FFFFFFF" ClipToBounds="True">
-                        <Image x:Name="SavedThumb" Stretch="UniformToFill" />
+                        <!-- The picture is the background of a rounded border, so it follows the corners instead of poking out square. -->
+                        <Border CornerRadius="14" RenderOptions.BitmapScalingMode="HighQuality"><Border.Background><ImageBrush x:Name="SavedThumb" Stretch="UniformToFill" /></Border.Background></Border>
                     </Border>
                     <Button DockPanel.Dock="Right" VerticalAlignment="Top" Style="{StaticResource CloseButton}" Click="Close_Click" ToolTip="Close">
                         <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="8" Height="8" />

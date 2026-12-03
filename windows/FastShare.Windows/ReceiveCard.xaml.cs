@@ -99,9 +99,9 @@ public partial class ReceiveCard : Window
         var name = summary.FirstSavedPath is { } path ? Path.GetFileName(path) : "files";
         card.SavedTitle.Text = summary.FileCount == 1 ? name : $"{summary.FileCount} {Noun(paths.Select(Path.GetFileName).OfType<string>().ToArray())}";
         card.SavedDetail.Text = $"{summary.SenderName} · {MainWindow.FormatBytes(summary.TotalBytes)} · checked";
-        card.SavedThumb.Source = null;
+        card.SavedThumb.ImageSource = null;
         if (summary.FirstSavedPath is { } first)
-            _ = Ui.Thumbnails.GetAsync(first, 200).ContinueWith(task => card.Dispatcher.InvokeAsync(() => card.SavedThumb.Source = task.Result), TaskScheduler.Default);
+            _ = Ui.Thumbnails.GetAsync(first, 200).ContinueWith(task => card.Dispatcher.InvokeAsync(() => card.SavedThumb.ImageSource = task.Result), TaskScheduler.Default);
         card.Pill.Visibility = Visibility.Collapsed;
         card.Actions.Visibility = Visibility.Visible;
         // The saved card settles in with a small spring, as on the phone.
