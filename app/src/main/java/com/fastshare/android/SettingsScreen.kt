@@ -244,6 +244,13 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
                 }
             }
         }
+        // 27 · 1b / 1c: off by default, so photos and videos go without where they were taken.
+        Section("Privacy", null) {
+            SwitchRow("Send location with photos and videos",
+                if (state.sendLocation) "On: photos and videos go with where they were taken"
+                else "Off: where they were taken is removed before sending",
+                state.sendLocation, controller::setSendLocation)
+        }
         WallpaperSection()
         DoubleSnapSection()
         com.fastshare.android.update.UpdatesSection()

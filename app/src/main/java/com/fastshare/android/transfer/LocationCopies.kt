@@ -9,13 +9,14 @@ import com.fastshare.android.model.JpegCut
 import com.fastshare.android.model.JpegInfo
 import com.fastshare.android.model.PhotoPrivacy
 import com.fastshare.android.model.SelectedFile
+import com.fastshare.android.model.VideoLocation
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.UUID
 
 /**
- * "Remove location from photos": a photo is sent from a private copy with its GPS data taken out. The original is never
- * changed. A copy lives only while its photo is chosen, and every copy left over is deleted when the app starts.
+ * "Send location with photos and videos" off (the default): a photo or video is sent from a private copy with its
+ * location taken out. The original is never changed. A copy lives only while its photo is chosen, and every copy left over is deleted when the app starts.
  * Fails closed: a photo whose details can't be read, or that still has a location after cleaning, is left out.
  * Making and deleting copies happens on one thread (the controller's selection worker), so a copy is never deleted
  * before it is in the selection.
@@ -54,7 +55,7 @@ class LocationCopies {
         return Cleaned(out, leftOut)
     }
 
-    /** The originals in place of their copies (the switch was turned off). The copies are deleted later, by [deleteUnused]. */
+    /** The originals in place of their copies ("Send location with photos and videos" was turned on). The copies are deleted later, by [deleteUnused]. */
     fun restore(files: List<SelectedFile>): List<SelectedFile> = files.map { originals[it.uri] ?: it }
 
     /** Deletes every copy that is not in [inUse]: once photos are sent, cleared or swapped, their copies go. */
@@ -87,7 +88,7 @@ class LocationCopies {
         requireNotNull(context.contentResolver.openInputStream(uri)).use(PhotoPrivacy::scanMetadata)
 
     /** A photo's bytes read at given places through one open file (a few small seeks, not the whole photo). */
-    private class ChannelPhoto(private val channel: java.nio.channels.FileChannel, private val open: (Long) -> java.io.InputStream?) : JpegInfo.Photo {
+    private class ChannelPhoto(private val channel: java.nio.channels.FileChannel, private val open: (Long) -> java.io.InputStream?) : JpegInfo.Photo, VideoLocation.Source {
         override val size: Long = channel.size()
         override fun readAt(position: Long, count: Int): ByteArray? {
             if (position < 0 || count < 0 || position + count > size) return null
@@ -126,7 +127,61 @@ class LocationCopies {
         }
     }
 
+    /**
+     * A video: its details boxes are read through the original (never the media), and only a video with a location is
+     * copied. The copy is streamed, then only its details boxes are patched in place and checked again. A video that
+     * can't be walked, or still has a location after, is left out.
+     */
+    private fun cleanVideo(context: Context, file: SelectedFile): SelectedFile? {
+        val before = withPhoto(context, file.uri) { photo -> (photo as? ChannelPhoto)?.let(VideoLocation::plan) }
+        if (before != null) {
+            if (before.malformed) return null
+            if (before.patches.isEmpty()) {
+                checked.add(file.uri)
+                return file
+            }
+        }
+        val directory = File(root(context), UUID.randomUUID().toString()).apply { mkdirs() }
+        val copy = File(directory, file.name.substringAfterLast('/').ifEmpty { "video" })
+        try {
+            requireNotNull(context.contentResolver.openInputStream(file.uri)).use { from ->
+                copy.outputStream().use { to -> from.copyTo(to, 1024 * 1024) }
+            }
+            var hadLocation = false
+            val clean = RandomAccessFile(copy, "rw").use { raf ->
+                val video = ChannelPhoto(raf.channel) { null }
+                val plan = VideoLocation.plan(video)
+                if (plan.malformed) return@use false
+                hadLocation = plan.patches.isNotEmpty()
+                plan.patches.forEach { patch ->
+                    raf.seek(patch.position)
+                    raf.write(patch.bytes)
+                }
+                // Checked again from the copy itself: a copy that still has a location is never sent.
+                val after = VideoLocation.plan(ChannelPhoto(raf.channel) { null })
+                !after.malformed && after.patches.isEmpty()
+            }
+            if (!clean) {
+                directory.deleteRecursively()
+                return null
+            }
+            if (!hadLocation) {
+                // Only when the original couldn't be read in place: it had no location after all, so it goes as it is.
+                directory.deleteRecursively()
+                checked.add(file.uri)
+                return file
+            }
+        } catch (error: Throwable) {
+            directory.deleteRecursively()
+            throw error
+        }
+        val cleaned = file.copy(uri = Uri.fromFile(copy), size = copy.length(), sizeKnown = true)
+        originals[cleaned.uri] = file
+        return cleaned
+    }
+
     private fun cleanOne(context: Context, file: SelectedFile): SelectedFile? {
+        if (VideoLocation.isVideo(file.name, file.mimeType)) return cleanVideo(context, file)
         if (!PhotoPrivacy.canRead(file.name, file.mimeType, Build.VERSION.SDK_INT)) return null
         val exif = readExif(context, file.uri)
         val bytes = scan(context, file.uri)

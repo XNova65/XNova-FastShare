@@ -152,11 +152,11 @@ data class UiState(
     /** Tap to Share: a phone that isn't paired was touched; "Send to <name>?" waits for the person. */
     val tapConfirm: NearbyReceiver? = null,
     /**
-     * "Include location" on the Send tab, as in Quick Share: off unless ticked for this send. Off, chosen photos go as
-     * copies without location; ticked, they go untouched. Back to off when the send finishes or the selection is cleared.
+     * "Send location with photos and videos" in Settings (saved, off by default). Off, chosen photos and videos go as
+     * copies without location; on, they go untouched.
      */
-    val includeLocation: Boolean = false,
-    /** The chosen photos are being swapped for copies without location (or back); a send waits for it. */
+    val sendLocation: Boolean = false,
+    /** The chosen photos and videos are being swapped for copies without location (or back); a send waits for it. */
     val cleaningPhotos: Boolean = false,
     /** A contact picked to send, shown with its parts to tick before choosing a device. */
     val contactDraft: ContactCard? = null,

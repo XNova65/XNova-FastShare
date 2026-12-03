@@ -50,27 +50,21 @@ class PhotoPrivacyTest {
     }
 
     @Test
-    fun folderNoticeSaysPhotosKeepTheirLocation() {
-        assertEquals("Photos in a folder keep their location.", PhotoPrivacy.FOLDER_NOTICE)
+    fun folderNoticeSaysPhotosAndVideosKeepTheirLocation() {
+        assertEquals("Photos and videos in a folder keep their location.", PhotoPrivacy.FOLDER_NOTICE)
     }
 
     @Test
-    fun theLocationTickShowsOnlyForChosenPhotos() {
-        val photo = PhotoPrivacy.Chosen("IMG_1.jpg", "image/jpeg", inFolder = false)
-        val heic = PhotoPrivacy.Chosen("IMG_2.heic", "", inFolder = false)
-        val video = PhotoPrivacy.Chosen("clip.mp4", "video/mp4", inFolder = false)
-        val folderPhoto = PhotoPrivacy.Chosen("IMG_3.jpg", "image/jpeg", inFolder = true)
-        assertTrue(PhotoPrivacy.showsLocationTick(listOf(video, photo)))
-        assertTrue(PhotoPrivacy.showsLocationTick(listOf(heic)))
-        assertFalse(PhotoPrivacy.showsLocationTick(listOf(video)))
-        // Photos in a folder go as they are, so the tick would change nothing.
-        assertFalse(PhotoPrivacy.showsLocationTick(listOf(folderPhoto, video)))
-        assertFalse(PhotoPrivacy.showsLocationTick(emptyList()))
+    fun videosLoseTheirLocationToo() {
+        assertTrue(PhotoPrivacy.isCleanable("clip.mp4", "video/mp4"))
+        assertTrue(PhotoPrivacy.isCleanable("clip.mov", ""))
+        assertTrue(PhotoPrivacy.isCleanable("clip", "video/3gpp"))
+        assertFalse("videos are not blanked like HEIC", PhotoPrivacy.blanksInPlace("clip.mp4", "video/mp4"))
     }
 
     @Test
     fun otherFilesAreSentAsTheyAre() {
-        assertFalse(PhotoPrivacy.isCleanable("clip.mp4", "video/mp4"))
+        assertFalse(PhotoPrivacy.isCleanable("clip.mkv", "video/x-matroska"))
         assertFalse(PhotoPrivacy.isCleanable("anim.gif", "image/gif"))
         assertFalse(PhotoPrivacy.isCleanable("report.pdf", "application/pdf"))
         assertFalse(PhotoPrivacy.isCleanable("Ada.vcf", "text/x-vcard"))
@@ -89,8 +83,8 @@ class PhotoPrivacyTest {
 
     @Test
     fun cleanCopyNoticeCountsPhotos() {
-        assertEquals("Couldn't remove location from 1 photo, so it was left out.", PhotoPrivacy.leftOutNotice(1))
-        assertEquals("Couldn't remove location from 3 photos, so they were left out.", PhotoPrivacy.leftOutNotice(3))
+        assertEquals("Couldn't remove location from 1 photo or video, so it was left out.", PhotoPrivacy.leftOutNotice(1))
+        assertEquals("Couldn't remove location from 3 photos or videos, so they were left out.", PhotoPrivacy.leftOutNotice(3))
     }
 
     // The rule for every send, files added to a running one included: uncleaned photos go only with the switch off then.
