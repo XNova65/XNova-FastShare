@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Build
 import androidx.exifinterface.media.ExifInterface
 import com.fastshare.android.AppLog
+import com.fastshare.android.model.JpegCut
+import com.fastshare.android.model.JpegInfo
 import com.fastshare.android.model.PhotoPrivacy
 import com.fastshare.android.model.SelectedFile
 import java.io.File
@@ -84,18 +86,45 @@ class LocationCopies {
     private fun scan(context: Context, uri: Uri): PhotoPrivacy.Scan =
         requireNotNull(context.contentResolver.openInputStream(uri)).use(PhotoPrivacy::scanMetadata)
 
-    /** The file's last bytes, read with one seek; empty when the provider can't seek (then it counts as a trailer). */
-    private fun lastBytes(context: Context, uri: Uri, count: Int = 16): ByteArray = runCatching {
-        context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
-            java.io.FileInputStream(fd.fileDescriptor).channel.use { channel ->
-                val size = channel.size()
-                val buffer = java.nio.ByteBuffer.allocate(minOf(count.toLong(), size).toInt())
-                channel.position(size - buffer.capacity())
-                while (buffer.hasRemaining() && channel.read(buffer) >= 0) Unit
-                buffer.array().copyOf(buffer.position())
+    /** A photo's bytes read at given places through one open file (a few small seeks, not the whole photo). */
+    private class ChannelPhoto(private val channel: java.nio.channels.FileChannel, private val open: (Long) -> java.io.InputStream?) : JpegInfo.Photo {
+        override val size: Long = channel.size()
+        override fun readAt(position: Long, count: Int): ByteArray? {
+            if (position < 0 || count < 0 || position + count > size) return null
+            val buffer = java.nio.ByteBuffer.allocate(count)
+            var at = position
+            while (buffer.hasRemaining()) {
+                val n = channel.read(buffer, at)
+                if (n < 0) return null
+                at += n
+            }
+            return buffer.array()
+        }
+        override fun openAt(position: Long): java.io.InputStream? = open(position)
+    }
+
+    /** Runs [block] with random access to the photo, or with null when the provider can't give it (then it is cut). */
+    private fun <T> withPhoto(context: Context, uri: Uri, block: (JpegInfo.Photo?) -> T): T {
+        val fd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull() ?: return block(null)
+        return fd.use {
+            java.io.FileInputStream(it.fileDescriptor).channel.use { channel ->
+                block(ChannelPhoto(channel) { position -> context.contentResolver.openInputStream(uri)?.also { s -> skipFully(s, position) } })
             }
         }
-    }.getOrNull() ?: ByteArray(0)
+    }
+
+    private fun withFile(file: File, block: (JpegInfo.Photo) -> Boolean): Boolean =
+        RandomAccessFile(file, "r").use { raf -> block(ChannelPhoto(raf.channel) { position -> file.inputStream().also { skipFully(it, position) } }) }
+
+    private fun skipFully(input: java.io.InputStream, count: Long) {
+        var left = count
+        while (left > 0) {
+            val skipped = input.skip(left)
+            if (skipped > 0) { left -= skipped; continue }
+            if (input.read() < 0) throw java.io.EOFException()
+            left--
+        }
+    }
 
     private fun cleanOne(context: Context, file: SelectedFile): SelectedFile? {
         if (!PhotoPrivacy.canRead(file.name, file.mimeType, Build.VERSION.SDK_INT)) return null
@@ -104,11 +133,13 @@ class LocationCopies {
         // A header that couldn't be walked, or an EXIF block the phone couldn't read, might hide a location: never sent.
         if (bytes.malformed) return null
         if (bytes.exifMarker && !parsed(exif)) return null
-        // Parts after the main image (a Motion Photo's video, a second image, a trailer) can say where it was taken too.
-        // A JPEG is cut at the end of its main image; other kinds can't be cut, so they are left out.
-        val extraParts = bytes.motion || (bytes.jpeg && PhotoPrivacy.hasTrailer(lastBytes(context, file.uri)))
-        if (extraParts && !bytes.jpeg) return null
-        if (!hasLocation(exif) && !bytes.xmpLocation && !extraParts) {
+        // A video inside a HEIC, WebP or PNG can't be taken out: left out.
+        if (!bytes.jpeg && bytes.video) return null
+        val mainLocation = hasLocation(exif) || bytes.xmpLocation || bytes.exifGps
+        // A JPEG is cut to its main image only when something else in it (a video, another image with a location, an
+        // unknown trailer) or its own location calls for it. A plain or Ultra HDR photo without location goes as it is.
+        val cut = bytes.jpeg && withPhoto(context, file.uri) { photo -> photo == null || JpegInfo.needsCut(bytes, mainLocation, photo) }
+        if (!mainLocation && !cut) {
             checked.add(file.uri)
             return file
         }
@@ -117,21 +148,27 @@ class LocationCopies {
         try {
             val copied = requireNotNull(context.contentResolver.openInputStream(file.uri)).use { from ->
                 copy.outputStream().use { to ->
-                    if (extraParts) com.fastshare.android.model.JpegCut.cut(from, to) else { from.copyTo(to, 1024 * 1024); true }
+                    if (bytes.jpeg) JpegCut.cut(from, to) != null else { from.copyTo(to, 1024 * 1024); true }
                 }
             }
             if (!copied) {
                 directory.deleteRecursively()
                 return null
             }
-            removeLocation(copy, file, dropXmp = bytes.xmpLocation)
-            // Checked again from the file itself, all of it: a copy that still has a location is never sent.
-            // Cutting and dropping XMP also drop Motion Photo and Ultra HDR parts, so such a photo arrives as a plain still.
+            // The cut has already left out a JPEG's XMP; other kinds lose their XMP only when it holds a location.
+            removeLocation(copy, file, dropXmp = !bytes.jpeg && bytes.xmpLocation)
+            // Checked again from the copy itself: a copy that still has a location, a video or other parts is never sent.
+            // Cutting a JPEG also drops its Motion Photo video and Ultra HDR gain map, so it arrives as a plain still.
             val after = ExifInterface(copy.path)
-            val afterBytes = copy.inputStream().use(PhotoPrivacy::scan)
-            val endsAtImage = !extraParts || copy.inputStream().use(com.fastshare.android.model.JpegCut::endOfImage) == copy.length()
-            if (hasLocation(after) || afterBytes.xmpLocation || afterBytes.motion || !endsAtImage ||
-                (afterBytes.exifMarker && !parsed(after))) {
+            val clean = if (bytes.jpeg) {
+                val a = copy.inputStream().use(PhotoPrivacy::scanMetadata)
+                !a.malformed && !a.exifGps && !a.xmpLocation && !a.video && a.secondaryImages.isEmpty() && !a.mpfBroken &&
+                    !(a.exifMarker && !parsed(after)) && withFile(copy) { JpegInfo.trailer(it) == JpegInfo.Trailer.None }
+            } else {
+                val a = copy.inputStream().use(PhotoPrivacy::scan)
+                !a.xmpLocation && !a.video && !(a.exifMarker && !parsed(after))
+            }
+            if (!clean || hasLocation(after)) {
                 directory.deleteRecursively()
                 return null
             }

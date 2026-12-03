@@ -10,18 +10,29 @@ import java.io.OutputStream
  * Cuts a JPEG at the end of its main image. A Motion Photo's video, a second image (MPF, Ultra HDR) and a Samsung
  * trailer all sit after that end, and any of them can say where the photo was taken; the cut copy is a plain still.
  * XMP (which describes those parts, and can hold a location as text) and the MPF index are left out too.
- * Pure, so it is easy to test. A file whose structure doesn't add up is not cut (false): it is never sent half-checked.
+ * Pure, so it is easy to test. A file whose structure doesn't add up is not cut (null): it is never sent half-checked.
  */
 object JpegCut {
     private const val XMP_ID = "http://ns.adobe.com/xap/1.0/"
     private const val XMP_EXTENDED_ID = "http://ns.adobe.com/xmp/extension/"
 
-    /** Writes the main image of [input] to [output]; false when the file is not a JPEG or is broken. */
-    fun cut(input: InputStream, output: OutputStream): Boolean {
-        val out = BufferedOutputStream(output, 64 * 1024)
+    /**
+     * Writes the main image of [input] to [output] and returns how many bytes were written (the cut ends with the end
+     * marker); null when the file is not a JPEG or is broken.
+     */
+    fun cut(input: InputStream, output: OutputStream): Long? {
+        val counted = Counting(output)
+        val out = BufferedOutputStream(counted, 64 * 1024)
         val ok = walk(BufferedInputStream(input, 64 * 1024), out)
         out.flush()
-        return ok != null
+        return if (ok != null) counted.written else null
+    }
+
+    private class Counting(val out: OutputStream) : OutputStream() {
+        var written = 0L
+        override fun write(b: Int) { out.write(b); written++ }
+        override fun write(b: ByteArray, off: Int, len: Int) { out.write(b, off, len); written += len }
+        override fun flush() = out.flush()
     }
 
     /** Where the main image ends (just after its end marker), or null when the file is broken. */

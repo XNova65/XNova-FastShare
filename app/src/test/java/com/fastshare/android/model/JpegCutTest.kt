@@ -36,7 +36,9 @@ class JpegCutTest {
 
     private fun cut(input: ByteArray): ByteArray? {
         val out = ByteArrayOutputStream()
-        return if (JpegCut.cut(input.inputStream(), out)) out.toByteArray() else null
+        val end = JpegCut.cut(input.inputStream(), out) ?: return null
+        assertEquals(out.size().toLong(), end)
+        return out.toByteArray()
     }
 
     @Test
@@ -84,25 +86,18 @@ class JpegCutTest {
         val photo = motionPhoto()
         val scan = PhotoPrivacy.scanMetadata(photo.inputStream())
         assertTrue(scan.jpeg)
-        assertTrue(scan.motion)
+        assertTrue(scan.video)
         assertTrue(scan.xmpLocation)
         assertFalse(scan.malformed)
         val onlyMpf = PhotoPrivacy.scanMetadata((soi + exif + mpf + dqt + sos + scanData + eoi).inputStream())
-        assertTrue(onlyMpf.motion)
+        assertTrue(onlyMpf.mpfBroken)
+        assertFalse(onlyMpf.video)
         val plain = PhotoPrivacy.scanMetadata((soi + exif + dqt + sos + scanData + eoi).inputStream())
-        assertFalse(plain.motion || plain.malformed)
+        assertFalse(plain.video || plain.malformed || plain.mpfBroken)
         // A length that jumps past the end: the header walk can't be trusted.
         val broken = PhotoPrivacy.scanMetadata((soi + bytes(0xFF, 0xE1, 0x7F, 0xFF) + ByteArray(10)).inputStream())
         assertTrue(broken.malformed)
         val tooShort = PhotoPrivacy.scanMetadata((soi + bytes(0xFF, 0xE1, 0x00, 0x01) + dqt + sos + eoi).inputStream())
         assertTrue(tooShort.malformed)
-    }
-
-    @Test
-    fun theLastBytesShowATrailer() {
-        assertFalse(PhotoPrivacy.hasTrailer(ByteArray(14) + eoi))
-        assertTrue(PhotoPrivacy.hasTrailer(ByteArray(12) + "SEFT".toByteArray()))
-        assertTrue(PhotoPrivacy.hasTrailer(ByteArray(16) { 7 }))
-        assertTrue(PhotoPrivacy.hasTrailer(ByteArray(0)))
     }
 }
