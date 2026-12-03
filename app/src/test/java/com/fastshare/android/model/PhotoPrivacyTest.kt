@@ -1,0 +1,81 @@
+package com.fastshare.android.model
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PhotoPrivacyTest {
+    @Test
+    fun jpegHeicAndPngPhotosAreCleaned() {
+        assertTrue(PhotoPrivacy.isCleanable("IMG_1.jpg", "image/jpeg"))
+        assertTrue(PhotoPrivacy.isCleanable("IMG_1.JPEG", ""))
+        assertTrue(PhotoPrivacy.isCleanable("IMG_2.heic", "application/octet-stream"))
+        assertTrue(PhotoPrivacy.isCleanable("photo", "image/heif"))
+        assertTrue(PhotoPrivacy.isCleanable("shot.png", "image/png"))
+    }
+
+    @Test
+    fun webpAndDngAreCleanedToo() {
+        assertTrue(PhotoPrivacy.isCleanable("a.webp", "image/webp"))
+        assertTrue(PhotoPrivacy.isCleanable("RAW_1.dng", "image/x-adobe-dng"))
+        assertTrue(PhotoPrivacy.isCleanable("raw", "image/x-adobe-dng"))
+    }
+
+    @Test
+    fun heicAndDngAreBlankedInPlaceAndOnlyFromAndroid9ForHeic() {
+        assertTrue(PhotoPrivacy.blanksInPlace("a.heic", "image/heic"))
+        assertTrue(PhotoPrivacy.blanksInPlace("a.dng", ""))
+        assertFalse(PhotoPrivacy.blanksInPlace("a.jpg", "image/jpeg"))
+        assertFalse(PhotoPrivacy.blanksInPlace("a.webp", "image/webp"))
+        assertFalse(PhotoPrivacy.canRead("a.heic", "image/heic", sdk = 27))
+        assertTrue(PhotoPrivacy.canRead("a.heic", "image/heic", sdk = 28))
+        assertTrue(PhotoPrivacy.canRead("a.jpg", "image/jpeg", sdk = 26))
+    }
+
+    @Test
+    fun scanFindsExifAndXmpLocationAcrossChunkEdges() {
+        val pad = ByteArray(70_000) { 7 }
+        val xmp = "<x:xmpmeta><rdf:Description exif:GPSLatitude=\"51,30.5N\"/></x:xmpmeta>".toByteArray()
+        val withXmp = PhotoPrivacy.scan((pad + xmp + pad).inputStream())
+        assertTrue(withXmp.xmpLocation)
+        assertFalse(withXmp.exifMarker)
+        val exif = PhotoPrivacy.scan((pad.copyOf(65_534) + "Exif".toByteArray() + byteArrayOf(0, 0) + pad).inputStream())
+        assertTrue(exif.exifMarker)
+        assertFalse(exif.xmpLocation)
+        val element = PhotoPrivacy.scan("<exif:GPSLongitude>0,7.5W</exif:GPSLongitude>".toByteArray().inputStream())
+        assertTrue(element.xmpLocation)
+        val nothing = PhotoPrivacy.scan(pad.inputStream())
+        assertFalse(nothing.exifMarker || nothing.xmpLocation)
+    }
+
+    @Test
+    fun folderNoticeSaysPhotosKeepTheirLocation() {
+        assertEquals("Photos in a folder keep their location.", PhotoPrivacy.FOLDER_NOTICE)
+    }
+
+    @Test
+    fun otherFilesAreSentAsTheyAre() {
+        assertFalse(PhotoPrivacy.isCleanable("clip.mp4", "video/mp4"))
+        assertFalse(PhotoPrivacy.isCleanable("anim.gif", "image/gif"))
+        assertFalse(PhotoPrivacy.isCleanable("report.pdf", "application/pdf"))
+        assertFalse(PhotoPrivacy.isCleanable("Ada.vcf", "text/x-vcard"))
+    }
+
+    @Test
+    fun recentPhotosPermissionByAndroidVersion() {
+        assertEquals(listOf("android.permission.READ_EXTERNAL_STORAGE"), PhotoPrivacy.recentPhotosPermissions(26))
+        assertEquals(listOf("android.permission.READ_EXTERNAL_STORAGE"), PhotoPrivacy.recentPhotosPermissions(32))
+        assertEquals(listOf("android.permission.READ_MEDIA_IMAGES"), PhotoPrivacy.recentPhotosPermissions(33))
+        assertEquals(
+            listOf("android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"),
+            PhotoPrivacy.recentPhotosPermissions(34),
+        )
+    }
+
+    @Test
+    fun cleanCopyNoticeCountsPhotos() {
+        assertEquals("Couldn't remove location from 1 photo, so it was left out.", PhotoPrivacy.leftOutNotice(1))
+        assertEquals("Couldn't remove location from 3 photos, so they were left out.", PhotoPrivacy.leftOutNotice(3))
+    }
+}

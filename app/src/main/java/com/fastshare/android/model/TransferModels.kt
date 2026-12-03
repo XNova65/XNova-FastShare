@@ -151,6 +151,16 @@ data class UiState(
     val sendingByTap: Boolean = false,
     /** Tap to Share: a phone that isn't paired was touched; "Send to <name>?" waits for the person. */
     val tapConfirm: NearbyReceiver? = null,
+    /** "Remove location from photos" on the Send tab (on unless turned off, and remembered). */
+    val removeLocation: Boolean = true,
+    /** The chosen photos are being swapped for copies without location (or back); a send waits for it. */
+    val cleaningPhotos: Boolean = false,
+    /** A contact picked to send, shown with its parts to tick before choosing a device. */
+    val contactDraft: ContactCard? = null,
+    /** False when only the picked contact's name could be read (Contacts access not given). */
+    val contactDraftComplete: Boolean = true,
+    /** The contact that just arrived, shown with "Save contact" on the Received screen. */
+    val receivedContact: ContactCard? = null,
 ) {
     /** True while files are moving or a link is being set up. */
     val busy: Boolean get() = sending || turboActive || transfer != null || receivingSoon || multiSend?.running == true
