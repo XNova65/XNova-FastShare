@@ -175,6 +175,9 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
                     if (usage) Text("On", color = successTone(), fontWeight = FontWeight.SemiBold)
                     else FilledTonalButton(onClick = { runCatching { context.startActivity(com.fastshare.android.receive.HomeDetector.usageAccessIntent(context)) } }) { Text("Allow") }
                 }
+                var receivedCard by remember { mutableStateOf(com.fastshare.android.receive.ReceivedDropCard.enabled(context)) }
+                SwitchRow("Show a card when files arrive", "Over other apps, a card drops in from the top with Open and Share once files are saved.",
+                    receivedCard) { receivedCard = it; com.fastshare.android.receive.ReceivedDropCard.setEnabled(context, it) }
             }
             SwitchRow("Only my devices", "Refuse files from anything that isn't paired, without asking.",
                 state.onlyMyDevices, controller::setOnlyMyDevices)

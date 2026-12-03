@@ -24,7 +24,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class FxPhase { ARRIVING, RECEIVING, DONE, FAILED }
-enum class FxMode { STAGE, BAR }
+/** CARD: over another app, once the bar has shown it is done, the received card takes over from it. */
+enum class FxMode { STAGE, BAR, CARD }
 
 data class FxFile(val name: String, val size: Long, val mime: String, val kind: FileKind)
 
@@ -92,6 +93,7 @@ object ReceiveFx {
     private var stage: OverlayWindow? = null
     private var bar: OverlayWindow? = null
     private var edge: OverlayWindow? = null
+    private var card: OverlayWindow? = null
     private var developing: Job? = null
     private var startedAt = 0L
     private var app: Context? = null
@@ -129,7 +131,8 @@ object ReceiveFx {
             tone = Content.toneOf(files.firstOrNull()?.kind ?: FileKind.OTHER),
             trusted = trusted, senderIsPhone = senderIsPhone, direct = direct,
         )
-        main.post { showWindows(appContext, mode) }
+        // A received card still up from the last transfer makes way for this one's bar.
+        main.post { card?.close(); card = null; showWindows(appContext, mode) }
         FxHaptics.incoming(appContext)
         startDeveloping(appContext)
     }
@@ -194,6 +197,69 @@ object ReceiveFx {
             FxHaptics.success(appContext)
             main.removeCallbacks(autoHide)
             main.postDelayed(autoHide, if (_state.value.mode == FxMode.STAGE) 8_000 else 6_000)
+            // Over another app the bar shows it is done as always, then steps aside for the received card.
+            if (_state.value.mode == FxMode.BAR && surface(appContext) == ReceivedSurface.DROP_CARD) {
+                val session = _state.value.session
+                delay(BAR_DONE_MS)
+                if (stillDoneInBar(session) && surface(appContext) == ReceivedSurface.DROP_CARD) showCard(appContext, session)
+            }
+        }
+    }
+
+    /** Where the end of this receive shows; the home screen is handled before this is asked. */
+    private fun surface(context: Context) = ReceivedSurface.choose(
+        cardOn = ReceivedDropCard.enabled(context),
+        overlayAllowed = Settings.canDrawOverlays(context),
+        locked = !HomeDetector.inUse(context),
+        onHome = false,
+        appInFront = com.fastshare.android.TransferController.shared.appVisible,
+    )
+
+    private fun stillDoneInBar(session: Long) =
+        _state.value.let { it.visible && it.session == session && it.phase == FxPhase.DONE && it.mode == FxMode.BAR }
+
+    /** The bar slides away with its own exit, and once it has gone the card drops in: one of them at a time. Main thread. */
+    private fun showCard(context: Context, session: Long) {
+        main.removeCallbacks(autoHide)
+        _state.update { it.copy(mode = FxMode.CARD, expanded = false) }
+        main.postDelayed({
+            val now = _state.value
+            if (!now.visible || now.session != session || now.mode != FxMode.CARD) return@postDelayed
+            bar?.close(); bar = null; edge?.close(); edge = null
+            val window = card ?: ReceivedDropCard.window(context).also { card = it }
+            val up = window.show()
+            AppLog.i("Received card: ${if (up) "dropped from the top" else "could not be shown"}")
+            if (up) main.postDelayed(autoHide, CARD_IDLE_MS)
+            else { card = null; dismiss() }
+        }, BAR_EXIT_MS)
+    }
+
+    /** The received card was let go without being swiped away: it leaves after [CARD_IDLE_MS] untouched. */
+    fun cardIdle() {
+        main.removeCallbacks(autoHide)
+        if (_state.value.visible && _state.value.mode == FxMode.CARD) main.postDelayed(autoHide, CARD_IDLE_MS)
+    }
+
+    /** The received card's Open: one file opens straight away, several open FastShare's received view. */
+    fun openReceived(context: Context) {
+        if (ReceivedSurface.opensInApp(_state.value.files.size)) openApp(context) else open(context)
+    }
+
+    /** The received card's Share: the Android share sheet with every saved file. */
+    fun share(context: Context) {
+        val now = _state.value
+        val appContext = context.applicationContext
+        dismiss()
+        scope.launch {
+            val found = Previews.findSaved(appContext, now.files.map { it.name })
+            val uris = now.files.mapNotNull { found[it.name] }.ifEmpty { listOfNotNull(now.savedUri) }
+            if (uris.isEmpty()) { AppLog.w("Couldn't find the received files to share"); return@launch }
+            val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+                else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            send.setType(ReceivedSurface.shareType(now.files.map { it.mime })).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            send.clipData = android.content.ClipData.newRawUri(null, uris[0]).apply { uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) } }
+            val chooser = Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            main.post { runCatching { appContext.startActivity(chooser) }.onFailure { AppLog.w("Couldn't share the received files", it) } }
         }
     }
 
@@ -213,6 +279,11 @@ object ReceiveFx {
 
     private const val ARRIVING_MS = 750L
     private const val SWEEP_MS = 1_050L
+    /** How long the bar shows it is done before the received card takes over. */
+    private const val BAR_DONE_MS = 1_800L
+    /** The bar's exit (240 ms) and the edge light's fade (300 ms) have played before the card drops in. */
+    private const val BAR_EXIT_MS = 320L
+    private const val CARD_IDLE_MS = 6_000L
 
     /** Reads what actually arrived (pictures, words, cells, entries) so it's ready when "Saved" appears. */
     private fun loadContent(appContext: Context, savedUri: Uri?) {
@@ -266,8 +337,8 @@ object ReceiveFx {
         // Let the exit animation play before the windows go.
         main.postDelayed({
             if (_state.value.visible) return@postDelayed
-            stage?.close(); bar?.close(); edge?.close()
-            stage = null; bar = null; edge = null
+            stage?.close(); bar?.close(); edge?.close(); card?.close()
+            stage = null; bar = null; edge = null; card = null
         }, 350)
     }
 
