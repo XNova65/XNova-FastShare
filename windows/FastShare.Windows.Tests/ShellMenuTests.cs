@@ -1,4 +1,5 @@
 using System.IO;
+using System.Threading;
 using FastShare.Windows.Background;
 using FastShare.Windows.Networking;
 using Xunit;
@@ -254,8 +255,17 @@ public sealed class ShellMenuTests : IDisposable
     public void AnUnpairedOrMissingDeviceMeansChooseAndAnIdleWindowSendsNow()
     {
         Assert.Equal(ShellPick.Choose, ShellMenu.Decide(null, paired: false, busy: false, null, false));
-        Assert.Equal(ShellPick.Choose, ShellMenu.Decide(Phone, paired: false, busy: true, Phone, false));
+        Assert.Equal(ShellPick.Choose, ShellMenu.Decide(Phone, paired: false, busy: false, null, false));
         Assert.Equal(ShellPick.SendNow, ShellMenu.Decide(Phone, paired: true, busy: false, null, false));
+    }
+
+    [Fact]
+    public void ADeviceNoLongerPairedWaitsInsteadOfJoiningTheSendRunning()
+    {
+        // A device was picked, so its files must not join a send to any device, even the one with the same id.
+        Assert.Equal(ShellPick.Hold, ShellMenu.Decide(Phone, paired: false, busy: true, sendingTo: Phone, sendingToSeveral: false));
+        Assert.Equal(ShellPick.Hold, ShellMenu.Decide(Laptop, paired: false, busy: true, sendingTo: Phone, sendingToSeveral: false));
+        Assert.Equal(ShellPick.Hold, ShellMenu.Decide(Laptop, paired: false, busy: true, sendingTo: null, sendingToSeveral: true));
     }
 
     [Fact]
@@ -267,4 +277,45 @@ public sealed class ShellMenuTests : IDisposable
         SendTo.Apply(_root, Exe, enabled: false);
         Assert.False(File.Exists(shortcut));
     }
+}
+
+/// <summary>The window's side: files picked in the right-click menu for one device never go to another.</summary>
+[Collection("MainWindow")]
+public sealed class ShellMenuWindowTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("fastshare-shell-window-").FullName;
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
+    }
+
+    private static void OnUiThread(Action action)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() => { try { action(); } catch (Exception error) { failure = error; } });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null) throw failure;
+    }
+
+    [Fact]
+    public void FilesPickedForBWhileTheFileDialogForAIsOpenWaitAndNeverGoToA() => OnUiThread(() =>
+    {
+        var file = Path.Combine(_root, "for-b.txt");
+        File.WriteAllText(file, "b");
+        var window = new MainWindow();
+        var a = new NearbyPeer(new string('a', 32), "Device A", "192.168.0.10", 47000, new string('a', 32), new string('a', 64));
+        // Clicking device A with nothing chosen opens the file dialog and waits for files for A.
+        window.WaitingForFiles = new DeviceRow(a, "Device A", "My device", System.Windows.Media.Brushes.White);
+        Assert.True(window.ShellBusy);
+
+        window.SelectFromShell([file], new string('b', 64));
+
+        // B's files were not made A's selection (which would send them to A); they wait for their turn.
+        Assert.Empty(window.SelectedFiles);
+        Assert.Equal(1, window.HeldShellSends);
+        Assert.NotNull(window.WaitingForFiles);
+    });
 }

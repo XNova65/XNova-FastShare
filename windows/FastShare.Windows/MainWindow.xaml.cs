@@ -1311,7 +1311,7 @@ public partial class MainWindow : Window
     {
         SendNav.IsChecked = true;
         var paired = fingerprint is not null && _host?.Trust.Get(fingerprint) is not null;
-        switch (ShellMenu.Decide(fingerprint, paired, _transferStop is not null || _added.Running, _sendingTo, _several is not null))
+        switch (ShellMenu.Decide(fingerprint, paired, ShellBusy, _sendingTo, _several is not null))
         {
             case ShellPick.Hold:
                 _heldShellSends.Enqueue((paths, fingerprint!));
@@ -1335,13 +1335,23 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// A send is running, or the file dialog opened by clicking a device is up (the files chosen there go to that
+    /// device, so files picked for another device must not become the selection meanwhile).
+    /// </summary>
+    internal bool ShellBusy => _transferStop is not null || _added.Running || _waitingForFiles is not null;
+
+    internal DeviceRow? WaitingForFiles { get => _waitingForFiles; set => _waitingForFiles = value; }
+
+    internal int HeldShellSends => _heldShellSends.Count;
+
     private readonly Queue<(string[] Paths, string Fingerprint)> _heldShellSends = new();
     private readonly DispatcherTimer _heldShellTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
 
     /// <summary>The send in progress has finished: files picked meanwhile for another device go now, one batch at a time.</summary>
     private void SendHeldShellFiles(object? sender, EventArgs e)
     {
-        if (_transferStop is not null || _added.Running) return;
+        if (ShellBusy) return;
         if (_heldShellSends.Count == 0)
         {
             _heldShellTimer.Stop();

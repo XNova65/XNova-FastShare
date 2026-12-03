@@ -101,9 +101,11 @@ public static class ShellMenu
     /// </summary>
     public static ShellPick Decide(string? target, bool paired, bool busy, string? sendingTo, bool sendingToSeveral)
     {
-        if (target is null || !paired) return ShellPick.Choose;
-        if (!busy) return ShellPick.SendNow;
-        return !sendingToSeveral && sendingTo == target ? ShellPick.AddToRunning : ShellPick.Hold;
+        // No device picked ("Anyone nearby…"): ready to choose, or added to the send running, as before.
+        if (target is null) return ShellPick.Choose;
+        // A device was picked, so these never join a send unless it goes to that same paired device.
+        if (busy) return paired && !sendingToSeveral && sendingTo == target ? ShellPick.AddToRunning : ShellPick.Hold;
+        return paired ? ShellPick.SendNow : ShellPick.Choose;
     }
 
     /// <summary>The paths after "--send" on the command line.</summary>
