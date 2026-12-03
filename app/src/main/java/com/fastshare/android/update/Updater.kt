@@ -127,8 +127,11 @@ object Updater {
                 apk.sha256?.let { expected ->
                     if (sha256(file) != expected) { file.delete(); throw IOException("The download was damaged. Try again.") }
                 }
-                // The compile profile is optional: without it the update installs exactly as before.
-                val profile = Releases.profileFor(release, Build.VERSION.SDK_INT)?.let { asset ->
+                // The compile profile is optional: without it the update installs exactly as before. A version whose install
+                // with the profile failed here goes without it.
+                val failedWithProfile = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PROFILE_FAILED, null)
+                val profile = Releases.profileFor(release, Build.VERSION.SDK_INT)
+                    ?.takeIf { ProfileFallback.sendProfile(release.version, failedWithProfile) }?.let { asset ->
                     val dm = File(file.parentFile, "FastShare-${release.version}.dm")
                     runCatching {
                         download(asset, dm) {}
@@ -136,7 +139,7 @@ object Updater {
                         dm
                     }.onFailure { AppLog.w("Update compile profile skipped", it); dm.delete() }.getOrNull()
                 }
-                startInstall(app, file, profile)
+                startInstall(app, file, release.version, profile)
                 _state.value = UpdateState.Available(release)
             } catch (error: IOException) {
                 AppLog.w("Update download failed", error)
@@ -192,7 +195,40 @@ object Updater {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun startInstall(context: Context, apk: File, profile: File? = null) {
+    private const val PROFILE_FAILED = "profileFailedFor"
+    private const val EXTRA_APK = "apk"
+    private const val EXTRA_PROFILE = "profile"
+    private const val EXTRA_VERSION = "version"
+
+    /**
+     * The installer's answer to an install that failed. If it carried the compile profile, Android (or the phone maker's
+     * build) may have rejected the pair: the APK goes again on its own, once, and this version never sends the profile again.
+     * Otherwise the failure is shown in Settings. True when it was tried again.
+     */
+    internal fun installFailed(context: Context, intent: Intent, status: Int): Boolean {
+        val app = context.applicationContext
+        val apk = intent.getStringExtra(EXTRA_APK)?.let(::File)
+        val profile = intent.getStringExtra(EXTRA_PROFILE)?.let(::File)
+        val version = intent.getStringExtra(EXTRA_VERSION)
+        val retry = ProfileFallback.retryWithoutProfile(status, hadProfile = profile != null) && apk != null && apk.exists() && version != null
+        profile?.delete()
+        if (!retry) {
+            if (status != ProfileFallback.STATUS_FAILURE_ABORTED) _state.value = UpdateState.Failed("Android couldn't install the update.", null)
+            return false
+        }
+        AppLog.w("Update with its compile profile was refused; installing the APK alone")
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(PROFILE_FAILED, version).apply()
+        Thread({
+            runCatching { startInstall(app, apk!!, version!!, profile = null) }
+                .onFailure {
+                    AppLog.w("Update without its profile couldn't start", it)
+                    _state.value = UpdateState.Failed("Android couldn't install the update.", null)
+                }
+        }, "FastShare-UpdateRetry").apply { isDaemon = true }.start()
+        return true
+    }
+
+    private fun startInstall(context: Context, apk: File, version: String, profile: File? = null) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
@@ -204,7 +240,10 @@ object Updater {
             // Named like the APK, the profile makes Android compile the app at install (it shows as "install-dm").
             profile?.let { dm -> session.openWrite("FastShare.dm", 0, dm.length()).use { out -> dm.inputStream().use { it.copyTo(out) }; session.fsync(out) } }
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
-            val result = PendingIntent.getBroadcast(context, id, Intent(context, InstallResultReceiver::class.java), flags)
+            // What was installed, so a refused profile can be dropped and the APK tried again on its own.
+            val answer = Intent(context, InstallResultReceiver::class.java).putExtra(EXTRA_APK, apk.path).putExtra(EXTRA_VERSION, version)
+            profile?.let { answer.putExtra(EXTRA_PROFILE, it.path) }
+            val result = PendingIntent.getBroadcast(context, id, answer, flags)
             session.commit(result.intentSender)
         }
         AppLog.i("Update handed to the installer")
@@ -232,7 +271,7 @@ object Updater {
 /** Android's answer from the installer: shows its confirmation screen, and reports failures. */
 class InstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+        when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
@@ -240,7 +279,10 @@ class InstallResultReceiver : BroadcastReceiver() {
                 confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let(context::startActivity)
             }
             PackageInstaller.STATUS_SUCCESS -> AppLog.i("Update installed")
-            else -> AppLog.w("Update install ended: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+            else -> {
+                AppLog.w("Update install ended ($status): ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+                Updater.installFailed(context, intent, status)
+            }
         }
     }
 }
