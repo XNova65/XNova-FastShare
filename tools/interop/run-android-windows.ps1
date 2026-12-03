@@ -9,7 +9,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $workspace = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$localDotnet = "C:\Users\sampa\.dotnet10\dotnet.exe"
+$localDotnet = (Join-Path $env:USERPROFILE ".dotnet10\dotnet.exe")
 $dotnetCommand = Get-Command dotnet -ErrorAction SilentlyContinue
 $dotnet = if (Test-Path -LiteralPath $localDotnet) { $localDotnet } elseif ($dotnetCommand) { $dotnetCommand.Source } else { throw "The .NET SDK is not installed." }
 $adb = (Get-Command adb -ErrorAction Stop).Source

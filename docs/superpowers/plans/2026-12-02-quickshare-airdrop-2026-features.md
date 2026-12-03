@@ -14,7 +14,7 @@
 
 - Commits authored only by XNova65 (`300161868+XNova65@users.noreply.github.com`), no Co-Authored-By lines.
 - Work on `xnova-main`. Do not touch `try-android-updates` (AGP 9 update, still unmerged).
-- No owner's name or `C:\Users\sampa` in code, tests, docs or screenshots. Placeholder device names: "Studio PC", "Galaxy M35".
+- No owner's name or a personal home folder path in code, tests, docs or screenshots. Placeholder device names: "Studio PC", "Galaxy M35".
 - Protocol stays backward compatible: new fields optional; old peers ignore them.
 - Copy is short plain English, sentence case, no exclamation marks.
 - Not in scope: sharing passwords/Wi-Fi networks, blurring sensitive images, iPhone, cloud links.
