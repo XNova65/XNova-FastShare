@@ -414,6 +414,14 @@
                             </StackPanel>
                         </CheckBox>
                         <Border Height="1" Background="#1AFFFFFF" />
+                        <!-- Lock this PC from a paired phone. Strangers never can, whatever this says. -->
+                        <CheckBox x:Name="PhonesLockCheck" Style="{StaticResource GlassSwitch}" Margin="0,12" Click="PhonesLock_Click">
+                            <StackPanel>
+                                <TextBlock Text="Let my phones lock this PC" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="A paired phone can lock Windows from FastShare. Only paired phones, and you'll see which one did it." Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,0" />
+                            </StackPanel>
+                        </CheckBox>
+                        <Border Height="1" Background="#1AFFFFFF" />
                         <!-- Who can send without being paired: only my devices, anyone for a while, or anyone until switched off. -->
                         <StackPanel Margin="0,12,0,12">
                             <TextBlock Text="Who can send to this PC" FontSize="15" FontWeight="SemiBold" />

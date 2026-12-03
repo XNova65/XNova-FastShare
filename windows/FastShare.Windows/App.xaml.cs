@@ -101,6 +101,9 @@ public partial class App : Application
         // corner card and the tray balloon, as before.
         _toasts = Toasts.TryCreate(Updates.Shared.AppId);
         if (_toasts is not null) _toasts.Clicked += action => Dispatcher.InvokeAsync(() => OnToastClicked(action));
+        // A paired phone locked this PC: say so, so it is never a mystery (it waits in the notification centre for sign-in).
+        host.LockedByPhone += phone => Dispatcher.InvokeAsync(() =>
+            ShowNotice($"Locked by {phone} using FastShare", "Turn this off in FastShare Settings.", null, plain: true));
         DateTime? receiveStarted = null;
         host.ReceiveStarted += offer => { receiveStarted = DateTime.Now; Dispatcher.InvokeAsync(() => BeginReceive(offer)); };
         // A receive that ends without its files ends the corner card too (it used to stay on "starting").

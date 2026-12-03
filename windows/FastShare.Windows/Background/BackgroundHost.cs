@@ -41,6 +41,8 @@ public sealed class AppSettings
     public bool CopyReceivedText { get; set; } = true;
     /// <summary>Upload and download speed of this PC in two small lines on the taskbar. Off by default.</summary>
     public bool ShowNetSpeed { get; set; }
+    /// <summary>A paired phone may lock this PC (Lock this PC on the phone). On by default; strangers never can.</summary>
+    public bool LetPhonesLockPc { get; set; } = true;
 
     public static AppSettings Load(string path)
     {
@@ -103,6 +105,8 @@ public sealed class BackgroundHost : IAsyncDisposable
         Pull = new PullShare(() => Settings.SharedFolders,
             () => Settings.SharedFolders.Where(folder => !Settings.ReadOnlyFolders.Contains(folder, StringComparer.OrdinalIgnoreCase)).ToList()) { Send = SendPulledAsync, Thumbnail = (path, size) => Ui.Thumbnails.JpegAsync(path, size) };
         Policy = new ReceivePolicy { OnlyMyDevices = Settings.OnlyMyDevices };
+        PcLock = new PcLockGate(new WorkstationLocker(), () => Settings.LetPhonesLockPc, () => _sessionLocked);
+        PcLock.Locked += device => LockedByPhone?.Invoke(device.Name);
         // A folder chosen earlier, if it's still there (an unplugged drive falls back to Downloads).
         if (Settings.SaveFolder is { } saved && Directory.Exists(saved)) Downloads = saved;
         _progress.ProgressChanged += (_, value) => ProgressChanged?.Invoke(value);
@@ -200,6 +204,21 @@ public sealed class BackgroundHost : IAsyncDisposable
 
     /// <summary>Folders shared with paired phones for "Pull from PC". Empty until the person adds one.</summary>
     public PullShare Pull { get; }
+
+    /// <summary>Lock the PC from a paired phone: who may, and how often.</summary>
+    public PcLockGate PcLock { get; }
+
+    /// <summary>A paired phone just locked this PC; its name.</summary>
+    public event Action<string>? LockedByPhone;
+
+    // Whether Windows shows the lock screen, so a phone never locks a locked PC again. Only Windows' own events set it.
+    private volatile bool _sessionLocked;
+
+    private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason == SessionSwitchReason.SessionLock) _sessionLocked = true;
+        else if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.SessionLogon) _sessionLocked = false;
+    }
 
     /// <summary>A paired phone asked for files from a shared folder: send them like any other transfer.</summary>
     private Task SendPulledAsync(TrustedDevice device, IReadOnlyList<string> files, IReadOnlyDictionary<string, string> folders) =>
@@ -303,6 +322,7 @@ public sealed class BackgroundHost : IAsyncDisposable
         WatchDebugSends();
 #endif
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
         await TurboHotspot.RecoverAsync().ConfigureAwait(false);
         RemoveStalePartials();
         ApplyBluetooth();
@@ -453,7 +473,7 @@ public sealed class BackgroundHost : IAsyncDisposable
                 received: summary => Received?.Invoke(summary),
                 started: offer => ReceiveStarted?.Invoke(offer),
                 pull: Pull, displayName: Name, ownAvatar: DeviceProfile.OwnBytes, photoPublic: () => Settings.PhotoPublic,
-        mediaToLibraries: () => Settings.MediaToLibraries);
+        mediaToLibraries: () => Settings.MediaToLibraries, pcLock: PcLock);
             try
             {
                 _session = await server.StartAsync().ConfigureAwait(false);
@@ -556,6 +576,7 @@ public sealed class BackgroundHost : IAsyncDisposable
     {
         _disposed = true;
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
         _ble?.Dispose();
         if (_turboHost is not null) await _turboHost.StopAsync().ConfigureAwait(false);
         await StopReceiverAsync().ConfigureAwait(false);

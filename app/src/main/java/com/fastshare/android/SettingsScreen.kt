@@ -56,6 +56,13 @@ import androidx.compose.ui.graphics.Color
 import com.fastshare.android.model.UiState
 import com.fastshare.android.network.Pairing
 import com.fastshare.android.network.TrustedDevice
+import com.fastshare.android.network.PcLockClient
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 
 /** My devices, Add a device, and background settings. */
@@ -66,6 +73,10 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
     var removing by remember { mutableStateOf<TrustedDevice?>(null) }
     // Pull from PC: browsing a paired PC's shared folders takes over this screen until Back.
     var browsing by remember { mutableStateOf<TrustedDevice?>(null) }
+    // Lock this PC: which PC is being asked (by fingerprint), and where the answer shows.
+    var locking by remember { mutableStateOf<String?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     browsing?.let { device ->
         PcFoldersScreen(state, controller, device, onClose = { browsing = null })
         return
@@ -114,6 +125,23 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
                         Spacer(Modifier.width(8.dp))
                     }
                     FilledTonalButton(onClick = { removing = device }) { Text("Remove") }
+                }
+                // Lock this PC: any paired PC, here or not; one that isn't here says so.
+                val live = state.nearbyReceivers.firstOrNull { it.certificateFingerprint == device.fingerprint }
+                if (device.platform != "android" && live?.isPhone != true) {
+                    LockPcRow(device, locking = locking == device.fingerprint) {
+                        locking = device.fingerprint
+                        scope.launch {
+                            val outcome = withContext(Dispatchers.IO) {
+                                PcLockClient.lock(live?.address ?: device.address, live?.port ?: device.port, device.fingerprint)
+                            }
+                            AppLog.i("Lock this PC: $outcome")
+                            locking = null
+                            val (line, detail) = PcLockClient.message(outcome, device.name)
+                            snackbar.currentSnackbarData?.dismiss()
+                            snackbar.showSnackbar(if (detail == null) line else "$line\n$detail")
+                        }
+                    }
                 }
             }
         }
@@ -203,6 +231,9 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
         AboutSection()
         Spacer(Modifier.heightIn(min = 24.dp))
     }
+    Box(Modifier.fillMaxSize().navigationBarsPadding().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
+        SnackbarHost(snackbar)
+    }
 
     removing?.let { device ->
         AlertDialog(
@@ -213,6 +244,21 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
             confirmButton = { TextButton(onClick = { controller.unpair(device); removing = null }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Keep") } },
         )
+    }
+}
+
+/** "Lock this PC — Locks Windows right now", under a paired PC in My devices. */
+@Composable
+private fun LockPcRow(device: TrustedDevice, locking: Boolean, onLock: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = 12.dp)) {
+            Text("Lock this PC", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            Text("Locks Windows right now", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        }
+        FilledTonalButton(onClick = onLock, enabled = !locking,
+            modifier = Modifier.semantics { contentDescription = "Lock ${device.name}" }) {
+            Text(if (locking) "Locking…" else "Lock")
+        }
     }
 }
 

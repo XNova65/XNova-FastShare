@@ -63,3 +63,23 @@ public sealed record CancelledMessage(string Type, string SessionId);
 public sealed record CompleteMessage(string Type, string SessionId, int CompletedFileCount);
 
 public sealed record ErrorMessage(string Type, string Code, string Message);
+
+/// <summary>A paired phone asks this PC to lock Windows now (<c>{"type":"lockPc"}</c>). Older PCs close the connection.</summary>
+public sealed record LockPcRequestMessage(string Type);
+
+/// <summary>
+/// The PC's answer to <see cref="LockPcRequestMessage"/>: <paramref name="Locked"/> is true when the PC is locked now
+/// (<paramref name="Reason"/> "alreadyLocked" if it already was); otherwise <paramref name="Reason"/> says why not.
+/// </summary>
+public sealed record LockPcResultMessage(string Type, bool Locked,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null);
+
+/// <summary>The words a <see cref="LockPcResultMessage"/> uses for its reason.</summary>
+public static class LockPcReason
+{
+    public const string NotPaired = "notPaired";
+    public const string Off = "off";
+    public const string TooSoon = "tooSoon";
+    public const string AlreadyLocked = "alreadyLocked";
+    public const string Failed = "failed";
+}
