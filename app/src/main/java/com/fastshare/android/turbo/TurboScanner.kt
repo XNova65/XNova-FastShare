@@ -36,8 +36,11 @@ fun TurboScanner(modifier: Modifier = Modifier, onOffer: (TurboOffer) -> Unit) {
         // A fresh analysis thread and buffers for each setup, so a new lifecycle owner gets a live executor.
         val analyzerExecutor = Executors.newSingleThreadExecutor()
         val frame = FrameBuffer()
+        // Set when the scanner closes; a camera that becomes ready after that is never bound.
+        val disposed = AtomicBoolean(false)
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener({
+            if (disposed.get()) return@addListener
             val provider = providerFuture.get()
             val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
             // FastShare's own QR reader works on the luminance plane. 16:9 at 1280x720 gives the PC's code about
@@ -62,6 +65,7 @@ fun TurboScanner(modifier: Modifier = Modifier, onOffer: (TurboOffer) -> Unit) {
             provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
         }, ContextCompat.getMainExecutor(context))
         onDispose {
+            disposed.set(true)
             if (providerFuture.isDone) runCatching { providerFuture.get().unbindAll() }
             analyzerExecutor.shutdown()
         }
