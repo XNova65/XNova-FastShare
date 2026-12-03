@@ -72,6 +72,34 @@ public sealed class ClipboardShortcutTests
     }
 
     [Fact]
+    public void TheDropDownOffersOffFirstThenOnlyTheSafeKeys()
+    {
+        Assert.Equal(
+            [("", "Off"), ("CtrlShiftF12", "Ctrl+Shift+F12"), ("CtrlShiftF9", "Ctrl+Shift+F9"), ("CtrlShiftInsert", "Ctrl+Shift+Insert")],
+            ClipboardShortcut.Menu.Select(item => (item.Id, item.Label)));
+        // Every entry but Off is a shortcut that would be registered; Off registers nothing.
+        Assert.Null(ClipboardShortcut.ToRegister(ClipboardShortcut.Menu[0].Id));
+        Assert.All(ClipboardShortcut.Menu.Skip(1), item => Assert.NotNull(ClipboardShortcut.ToRegister(item.Id)));
+    }
+
+    [Fact]
+    public void TheDropDownShowsOffForAnythingNotOffered()
+    {
+        Assert.Equal(0, ClipboardShortcut.MenuIndex(null));
+        Assert.Equal(0, ClipboardShortcut.MenuIndex("CtrlAltC"));
+        Assert.Equal(1, ClipboardShortcut.MenuIndex("CtrlShiftF12"));
+        Assert.Equal(3, ClipboardShortcut.MenuIndex("CtrlShiftInsert"));
+    }
+
+    [Fact]
+    public void TheSettingsRowSaysWhatItDoes()
+    {
+        Assert.Equal("Clipboard shortcut", ClipboardShortcut.Title);
+        Assert.Equal("Press it anywhere on the PC to send what you copied to your phone. Off unless you pick one.", ClipboardShortcut.Detail);
+        Assert.Equal("Only safe keys are offered: never Ctrl+Alt or Win.", ClipboardShortcut.SafeNote);
+    }
+
+    [Fact]
     public void CtrlAltAndWinCombinationsAreNotSafe()
     {
         Assert.False(ClipboardShortcut.IsSafe(Hotkey.ModControl | Hotkey.ModAlt));

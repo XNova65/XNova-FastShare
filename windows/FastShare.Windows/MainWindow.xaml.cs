@@ -1257,8 +1257,12 @@ public partial class MainWindow : Window
     {
         if (_host is not { } host) return;
         var saved = ClipboardShortcut.ToRegister(host.Settings.ClipboardShortcut);
-        foreach (var choice in ClipboardShortcutChoices.Children.OfType<System.Windows.Controls.RadioButton>())
-            choice.IsChecked = string.Equals(choice.Tag as string, saved?.Id ?? "", StringComparison.Ordinal);
+        _showingClipboardShortcut = true;
+        try
+        {
+            ClipboardShortcutChoices.SelectedIndex = ClipboardShortcut.MenuIndex(host.Settings.ClipboardShortcut);
+        }
+        finally { _showingClipboardShortcut = false; }
         var hotkey = (Application.Current as App)?.ClipboardHotkey;
         ClipboardKeysText.Text = saved is null ? "Off"
             : hotkey?.Available == true ? $"On: {hotkey.Keys}" : $"{saved.Keys} is unavailable: another app uses it";
@@ -1284,10 +1288,14 @@ public partial class MainWindow : Window
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AppLog.Warn("Couldn't save settings", error); }
     }
 
-    /// <summary>Settings → Clipboard → shortcut: saved, and registered (or let go) at once.</summary>
-    private void ClipboardShortcut_Click(object sender, RoutedEventArgs e)
+    /// <summary>True while <see cref="ShowClipboardSettings"/> sets the drop-down, so that isn't taken as a pick.</summary>
+    private bool _showingClipboardShortcut;
+
+    /// <summary>Settings → Clipboard shortcut: the pick is saved, and registered (or let go) at once.</summary>
+    private void ClipboardShortcut_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if (_host is not { } host || sender is not FrameworkElement { Tag: string id }) return;
+        if (_showingClipboardShortcut || _host is not { } host || ClipboardShortcutChoices.SelectedItem is not ClipboardShortcut.MenuItem { Id: var id }) return;
+        if (string.Equals(ClipboardShortcut.ToRegister(host.Settings.ClipboardShortcut)?.Id ?? "", id, StringComparison.Ordinal)) return;
         host.Settings.ClipboardShortcut = ClipboardShortcut.ToRegister(id)?.Id;
         AppLog.Info($"Send clipboard shortcut: {ClipboardShortcut.ToRegister(host.Settings.ClipboardShortcut)?.Keys ?? "off"}");
         try { host.Settings.Save(); }

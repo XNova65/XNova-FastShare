@@ -18,7 +18,7 @@ namespace FastShare.Windows.Tests;
 public sealed class WindowShotsTests
 {
     private static readonly (int Width, int Height)[] Sizes = [(1280, 800), (1000, 700), (760, 620), (420, 620), (380, 420)];
-    private static readonly string[] Views = ["send", "chosen", "transfer", "done", "history", "devices", "settings"];
+    private static readonly string[] Views = ["send", "chosen", "transfer", "done", "history", "devices", "settings", "shortcut"];
 
     /// <summary>Skipped unless FASTSHARE_SHOTS names a folder for the pictures.</summary>
     private sealed class ShotsFactAttribute : FactAttribute
@@ -139,6 +139,13 @@ public sealed class WindowShotsTests
             case "history": Check("HistoryNav"); break;
             case "devices": Check("DevicesNav"); break;
             case "settings": Check("SettingsNav"); break;
+            case "shortcut":
+                // Settings, scrolled to the Clipboard shortcut card (design 27).
+                Check("SettingsNav");
+                main.UpdateLayout();
+                var card = (FrameworkElement)main.FindName("ClipboardShortcutCard");
+                card.BringIntoView(new Rect(0, 0, card.ActualWidth, card.ActualHeight + 60));
+                break;
         }
     }
 

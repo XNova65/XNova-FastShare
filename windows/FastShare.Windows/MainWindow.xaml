@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:FastShare.Windows.Ui"
+        xmlns:bg="clr-namespace:FastShare.Windows.Background"
         Title="FastShare" Height="800" Width="1280" MinHeight="420" MinWidth="380"
         Background="#16121F" WindowStartupLocation="CenterScreen" Icon="FastShare.ico"
         AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop" DragEnter="Window_DragEnter" DragLeave="Window_DragLeave">
@@ -488,26 +489,36 @@
                     </CheckBox>
                 </Border>
 
-                <!-- Clipboard both ways: a shortcut sends what you copied; text from a phone lands on this PC's clipboard. -->
+                <!-- Design 27 · Clipboard shortcut: a card with a drop-down, Off by default. None of the keys uses Ctrl+Alt, which
+                     Windows also reports for AltGr (letters like ć), or Win. -->
+                <Border x:Name="ClipboardShortcutCard" Style="{StaticResource GlassPanel}" Padding="24,18" Margin="0,14,0,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.ColumnSpan="2">
+                            <TextBlock Text="{x:Static bg:ClipboardShortcut.Title}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Text="{x:Static bg:ClipboardShortcut.Detail}" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,12,12,0">
+                            <TextBlock x:Name="ClipboardKeysText" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Mint}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="ClipboardTargetText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ComboBox x:Name="ClipboardShortcutChoices" Grid.Row="1" Grid.Column="1" Style="{StaticResource GlassComboBox}" Margin="0,12,0,0" ItemsSource="{x:Static bg:ClipboardShortcut.Menu}" SelectedIndex="0"
+                                  VerticalAlignment="Top" AutomationProperties.Name="{x:Static bg:ClipboardShortcut.Title}" SelectionChanged="ClipboardShortcut_Changed" />
+                    </Grid>
+                </Border>
+                <TextBlock Text="{x:Static bg:ClipboardShortcut.SafeNote}" Style="{StaticResource OnSceneMuted}" FontSize="12" Margin="24,8,0,0" TextWrapping="Wrap" />
+
+                <!-- Clipboard the other way: text from a phone lands on this PC's clipboard. -->
                 <Border Style="{StaticResource GlassPanel}" Padding="24,8" Margin="0,14,0,0">
                     <StackPanel>
                         <TextBlock Text="Clipboard" FontSize="15" FontWeight="SemiBold" Margin="0,12,0,0" />
-                        <StackPanel Margin="0,10,0,12">
-                            <TextBlock Text="Send what you copied to your phone" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
-                            <TextBlock Text="Pick a shortcut to press anywhere in Windows. Off until you pick one; while it's on, other apps can't use those keys." Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,10" TextWrapping="Wrap" />
-                            <!-- Off by default. None of these uses Ctrl+Alt, which Windows also reports for AltGr (letters like ć). -->
-                            <Border Background="{StaticResource Glass}" CornerRadius="20" Padding="4" HorizontalAlignment="Left">
-                                <WrapPanel x:Name="ClipboardShortcutChoices">
-                                    <RadioButton x:Name="ClipboardShortcutOff" Tag="" GroupName="ClipboardShortcut" Content="Off" Style="{StaticResource SegmentButton}" Click="ClipboardShortcut_Click" />
-                                    <RadioButton Tag="CtrlShiftF12" GroupName="ClipboardShortcut" Content="Ctrl+Shift+F12" Style="{StaticResource SegmentButton}" Click="ClipboardShortcut_Click" />
-                                    <RadioButton Tag="CtrlShiftF9" GroupName="ClipboardShortcut" Content="Ctrl+Shift+F9" Style="{StaticResource SegmentButton}" Click="ClipboardShortcut_Click" />
-                                    <RadioButton Tag="CtrlShiftInsert" GroupName="ClipboardShortcut" Content="Ctrl+Shift+Insert" Style="{StaticResource SegmentButton}" Click="ClipboardShortcut_Click" />
-                                </WrapPanel>
-                            </Border>
-                            <TextBlock x:Name="ClipboardKeysText" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Mint}" Margin="0,3,0,0" TextWrapping="Wrap" />
-                            <TextBlock x:Name="ClipboardTargetText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
-                        </StackPanel>
-                        <Border Height="1" Background="#1AFFFFFF" />
                         <CheckBox x:Name="CopyReceivedTextCheck" Style="{StaticResource GlassSwitch}" Margin="0,12" Click="CopyReceivedText_Click">
                             <StackPanel>
                                 <TextBlock Text="Copy what my phone sends" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
