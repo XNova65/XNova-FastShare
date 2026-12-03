@@ -138,6 +138,14 @@ data class UiState(
     val addedCount: Int? = null,
     /** Added files that had to be left out of the last send; stays until the next choice of files or send. */
     val addedNotice: String? = null,
+    /** "Remove location from photos" on the Send tab (on unless turned off, and remembered). */
+    val removeLocation: Boolean = true,
+    /** A contact picked to send, shown with its parts to tick before choosing a device. */
+    val contactDraft: ContactCard? = null,
+    /** False when only the picked contact's name could be read (Contacts access not given). */
+    val contactDraftComplete: Boolean = true,
+    /** The contact that just arrived, shown with "Save contact" on the Received screen. */
+    val receivedContact: ContactCard? = null,
 ) {
     /** True while files are moving or a link is being set up. */
     val busy: Boolean get() = sending || turboActive || transfer != null || receivingSoon || multiSend?.running == true

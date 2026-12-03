@@ -473,13 +473,22 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val choosing = !state.busy && state.multiSend?.running != true
+        // 26 · 11: the newest photos, a tap chooses or unchooses one.
+        RecentPhotosStrip(state.selectedFiles.takeIf { state.doneTitle == null }.orEmpty(), enabled = choosing, controller::originalUri, controller::toggleRecentPhoto)
         FilesCard(state.selectedFiles, enabled = !state.busy && state.doneTitle == null, onPick, controller::clearSelection,
             controller::removeSelected, controller::removeSelectedFolder)
+        state.contactDraft?.let { ContactDraftCard(it, state.contactDraftComplete, controller) }
         AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy) {
             androidx.compose.material3.TextButton(onClick = onPickFolder, modifier = Modifier.fillMaxWidth()) {
                 Text("Send a whole folder instead", color = MaterialTheme.colorScheme.primary)
             }
         }
+        val pickContact = rememberContactPicker(controller)
+        AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy && state.contactDraft == null) {
+            SendContactButton(pickContact)
+        }
+        RemoveLocationRow(state.removeLocation, enabled = choosing, onChange = controller::setRemoveLocation)
         AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy && state.trustedDevices.isNotEmpty()) {
             // The app has focus here, so it may read the clipboard; the text goes to the paired device last sent to.
             val context = LocalContext.current
@@ -1068,6 +1077,8 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
             }
         }
         DetailsCard(transfer, state.viaDirectLink)
+        // A contact that just arrived: its card, with Save contact.
+        if (done) state.receivedContact?.let { ReceivedContactCard(it, controller::dismissReceivedContact) }
         // What a chip in the hero card opens, right under it.
         AnimatedVisibility(panel == ReceivePanel.Setup && setup.needsAttention) { SetupPanel(setup) { panel = ReceivePanel.None } }
         AnimatedVisibility(panel == ReceivePanel.Pick && windowLeft == 0L) { WindowPickPanel(receiveChoice, controller) { panel = ReceivePanel.None } }

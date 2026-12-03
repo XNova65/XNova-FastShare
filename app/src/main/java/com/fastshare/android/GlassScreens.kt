@@ -108,9 +108,15 @@ private fun dayLabel(time: Long, short: Boolean = false): String {
 private fun HistoryRow(entry: HistoryEntry, short: Boolean) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val uri = remember(entry.firstUri) { entry.firstUri?.let(android.net.Uri::parse) }
+    // A received contact opens as its card, with Save contact.
+    val contact = entry.received && entry.folder == null && entry.count == 1 &&
+        com.fastshare.android.model.VCard.isContactFile(entry.firstName, entry.firstMime)
+    var showContact by remember { mutableStateOf(false) }
+    if (showContact) com.fastshare.android.ReceivedContactDialog(entry.firstName) { showContact = false }
     // Tap to open the file (a whole folder opens the FastShare downloads).
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable {
             if (entry.folder != null) com.fastshare.android.FileOpen.showDownloads(context)
+            else if (contact) showContact = true
             else com.fastshare.android.FileOpen.open(context, entry.firstName, entry.firstMime, uri)
         }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

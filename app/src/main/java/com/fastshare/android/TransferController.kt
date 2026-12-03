@@ -400,7 +400,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                     firstName = files.first().first.first, firstMime = files.first().first.third, count = files.size, bytes = total,
                     speed = seconds?.let { (average * 1e6).toLong() }?.takeIf { bytes > 0 },
                     folder = files.first().second?.substringBefore('/'),
-                    firstUri = if (received) null else now.selectedFiles.firstOrNull()?.uri?.toString(),
+                    firstUri = if (received) null else now.selectedFiles.firstOrNull()?.uri?.let(locationCopies::originalUri)?.toString(),
                 ))
             }.getOrNull()
         }
@@ -460,8 +460,12 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             it.copy(trustedDevices = store.all, backgroundEnabled = prefs.getBoolean("background", true),
                 onlyMyDevices = prefs.getBoolean("onlyMine", false), useBluetooth = prefs.getBoolean("bluetooth", true),
                 linkMode = com.fastshare.android.model.LinkMode.of(prefs.getString("linkMode", null)),
-                history = com.fastshare.android.model.HistoryStore.load(app))
+                history = com.fastshare.android.model.HistoryStore.load(app),
+                removeLocation = prefs.getBoolean("removeLocation", true))
         }
+        // Photo copies and contact cards from an earlier run are never chosen any more.
+        com.fastshare.android.transfer.LocationCopies.deleteAll(app)
+        com.fastshare.android.transfer.ContactFiles.deleteAll(app)
         ble = com.fastshare.android.turbo.BleLinkService(app)
         watchNetwork(app)
         watchBluetooth(app)
@@ -784,6 +788,14 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         if (fileCount == 1 && firstSaved != null && com.fastshare.android.model.TextShare.isTextFile(firstName, totalBytes)) {
             copyReceivedText(context, firstSaved, senderName)
         }
+        // A contact card: shown with "Save contact" on the Received screen. A big file is not read as one.
+        if (fileCount == 1 && firstSaved != null && com.fastshare.android.model.VCard.isContactFile(firstName, firstMime) &&
+            totalBytes in 1..com.fastshare.android.model.VCard.MAX_BYTES) {
+            Thread({
+                val card = com.fastshare.android.transfer.ContactFiles.readSaved(context, firstSaved)
+                if (card != null) _state.update { it.copy(receivedContact = card) }
+            }, "FastShare-ReadContact").start()
+        }
         if (appVisible) Haptics.done(context)
         else {
             TransferService.notifyReceived(context, senderName, fileCount, totalBytes, firstSaved, firstName, firstMime)
@@ -1010,18 +1022,24 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 }.isFailure && uri.scheme == "content"
             }
             if (addedFiles.waiting != null) sharedGrants.hold(fleeting).forEach { SharedFilesService.hold(context, it) }
-            val selected = uris.mapNotNull { uri ->
+            val readable = uris.mapNotNull { uri ->
                 runCatching {
                     resolveSize(context, selectedFile(context, uri))
                 }.onFailure { AppLog.w("Couldn't read a chosen file", it) }.getOrNull()
             }
+            val (selected, noLocationLeftOut) = withoutLocation(context, readable)
+            val unreadable = uris.size - readable.size
+            val notice = listOfNotNull(
+                if (unreadable > 0) "FastShare couldn't read $unreadable of the chosen files." else null,
+                if (noLocationLeftOut > 0) com.fastshare.android.model.PhotoPrivacy.leftOutNotice(noLocationLeftOut) else null,
+            ).joinToString(" ").ifEmpty { null }
             if (selected.isEmpty()) {
                 pickerCancelled()
                 if (addedFiles.waiting != null) noteLeftOut(uris.size)
+                else if (noLocationLeftOut > 0) _state.update { it.copy(error = notice) }
             }
             else {
-                val chosen = applySelection(selected, notice = if (selected.size < uris.size)
-                    "FastShare couldn't read ${uris.size - selected.size} of the chosen files." else null, target = target)
+                val chosen = applySelection(selected, notice = notice, target = target)
                 if (chosen && target != null) sendWhenFound(context, target, selected, share)
             }
         }, "FastShare-Select").start()
@@ -1162,6 +1180,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         }
         // New files go straight in, even from the "Sent" screen: no need to tap Done or reopen the app first.
         _state.update { it.copy(selectedFiles = selected, error = notice, addedNotice = null, transfer = null, doneTitle = null, turboSummary = null, activeDeviceId = null) }
+        dropUnusedCopies()
         val tapped = pendingReceiver
         if (tapped != null && selected.isNotEmpty()) {
             pendingReceiver = null
@@ -1186,11 +1205,13 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
 
     fun clearSelection() {
         _state.update { it.copy(selectedFiles = emptyList(), transfer = null, addedNotice = null) }
+        dropUnusedCopies()
     }
 
     /** Takes one wrongly chosen file out of the selection. */
     fun removeSelected(uri: android.net.Uri) {
         _state.update { s -> s.copy(selectedFiles = s.selectedFiles.filterNot { it.uri == uri }) }
+        dropUnusedCopies()
     }
 
     /** Takes a whole chosen folder (by its top-level name) out of the selection. */
@@ -1281,7 +1302,117 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     }
 
     fun dismissDone() {
-        _state.update { it.copy(doneTitle = null, turboSummary = null, transfer = null, selectedFiles = emptyList(), error = null, activeDeviceId = null) }
+        _state.update { it.copy(doneTitle = null, turboSummary = null, transfer = null, selectedFiles = emptyList(), error = null, activeDeviceId = null,
+            receivedContact = null) }
+        dropUnusedCopies()
+    }
+
+    /** Copies of photos without their location, made while "Remove location from photos" is on. */
+    private val locationCopies = com.fastshare.android.transfer.LocationCopies()
+
+    /** The address of the photo the user chose, for a file that is a copy without its location. */
+    fun originalUri(uri: Uri): Uri = locationCopies.originalUri(uri)
+
+    /** [files] with each photo swapped for a copy without its location when the switch is on, and how many had to be left out. */
+    private fun withoutLocation(context: Context, files: List<SelectedFile>): Pair<List<SelectedFile>, Int> {
+        if (!_state.value.removeLocation) return files to 0
+        val cleaned = locationCopies.clean(context, files)
+        return cleaned.files to cleaned.leftOut
+    }
+
+    /** Copies whose photo is no longer chosen (sent and cleared, removed or replaced) are deleted. Never during a send. */
+    private fun dropUnusedCopies() {
+        val s = _state.value
+        if (s.busy) return
+        locationCopies.deleteUnused(s.selectedFiles.map { it.uri })
+    }
+
+    /** The "Remove location from photos" switch. Photos already chosen follow it at once. */
+    fun setRemoveLocation(enabled: Boolean) {
+        val context = appContext ?: return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("removeLocation", enabled).apply()
+        _state.update { it.copy(removeLocation = enabled) }
+        if (_state.value.busy || _state.value.selectedFiles.isEmpty()) return
+        Thread({
+            val files = _state.value.selectedFiles
+            val (next, leftOut) = if (enabled) withoutLocation(context, files) else locationCopies.restore(files) to 0
+            _state.update {
+                if (it.selectedFiles != files || it.busy) it
+                else it.copy(selectedFiles = next, error = if (leftOut > 0) com.fastshare.android.model.PhotoPrivacy.leftOutNotice(leftOut) else it.error)
+            }
+            dropUnusedCopies()
+        }, "FastShare-Location").start()
+    }
+
+    /** A tap on a photo in the recent photos strip: chooses it, or takes it out again. */
+    fun toggleRecentPhoto(uri: Uri) {
+        val context = appContext ?: return
+        val s = _state.value
+        if (s.busy) return
+        s.selectedFiles.firstOrNull { originalUri(it.uri) == uri }?.let { removeSelected(it.uri); return }
+        Thread({
+            val file = runCatching { resolveSize(context, selectedFile(context, uri)) }
+                .onFailure { AppLog.w("Couldn't read a recent photo", it) }.getOrNull()
+            if (file == null) {
+                _state.update { it.copy(error = "FastShare couldn't read that photo.") }
+                return@Thread
+            }
+            val (cleaned, leftOut) = withoutLocation(context, listOf(file))
+            if (leftOut > 0) {
+                _state.update { it.copy(error = com.fastshare.android.model.PhotoPrivacy.leftOutNotice(leftOut)) }
+                return@Thread
+            }
+            // Added to what is chosen already (a finished send's files are not kept).
+            val current = _state.value.let { if (it.doneTitle != null) emptyList() else it.selectedFiles }
+            if (current.any { originalUri(it.uri) == uri }) {
+                locationCopies.deleteUnused(current.map { it.uri })
+                return@Thread
+            }
+            applySelection(current + cleaned)
+        }, "FastShare-RecentPhoto").start()
+    }
+
+    /** The contact picked last, read again once Contacts access is given. */
+    @Volatile private var lastContactUri: Uri? = null
+
+    /** Reads the contact picked in Contacts and shows it, ready to choose what to send. */
+    fun pickedContact(uri: Uri) {
+        val context = appContext ?: return
+        lastContactUri = uri
+        Thread({
+            val picked = runCatching { com.fastshare.android.transfer.ContactFiles.read(context, uri) }
+                .onFailure { AppLog.w("Couldn't read the picked contact", it) }.getOrNull()
+            if (picked == null) _state.update { it.copy(error = "FastShare couldn't read that contact.") }
+            else _state.update { it.copy(contactDraft = picked.card, contactDraftComplete = picked.complete, error = null) }
+        }, "FastShare-Contact").start()
+    }
+
+    fun rereadContact() {
+        lastContactUri?.let(::pickedContact)
+    }
+
+    fun dismissContact() {
+        _state.update { it.copy(contactDraft = null, contactDraftComplete = true) }
+    }
+
+    /** Writes the picked contact's ticked parts as a .vcf and chooses it, so a device can be tapped next. */
+    fun chooseContact(fields: com.fastshare.android.model.ContactFields) {
+        val context = appContext ?: return
+        val card = _state.value.contactDraft ?: return
+        Thread({
+            val file = runCatching { com.fastshare.android.transfer.ContactFiles.write(context, card, fields) }
+                .onFailure { AppLog.w("Couldn't write the contact card", it) }.getOrNull()
+            if (file == null) {
+                _state.update { it.copy(error = "FastShare couldn't make the contact card.") }
+                return@Thread
+            }
+            _state.update { it.copy(contactDraft = null, contactDraftComplete = true) }
+            selectUris(listOf(Uri.fromFile(file)))
+        }, "FastShare-ContactCard").start()
+    }
+
+    fun dismissReceivedContact() {
+        _state.update { it.copy(receivedContact = null) }
     }
 
     /** Tap to send: uses the direct link when the PC can open one, otherwise the shared Wi-Fi. */

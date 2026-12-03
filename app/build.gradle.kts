@@ -97,6 +97,8 @@ dependencies {
     // Double Snap (optional, off by default): hand tracking on the device, and the phone's own lock for the owner check.
     implementation("com.google.mediapipe:tasks-vision:0.10.14")
     implementation("androidx.biometric:biometric:1.1.0")
+    // Remove location from photos: the GPS data is taken out of a private copy before it is sent.
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
