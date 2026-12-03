@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:FastShare.Windows.Ui"
-        Title="FastShare" Height="800" Width="1280" MinHeight="600" MinWidth="980"
+        Title="FastShare" Height="800" Width="1280" MinHeight="420" MinWidth="380"
         Background="#16121F" WindowStartupLocation="CenterScreen" Icon="FastShare.ico"
         AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop" DragEnter="Window_DragEnter" DragLeave="Window_DragLeave">
     <Window.Resources>
@@ -11,20 +11,25 @@
     <!-- The dusk scene (set in code) is the background; every panel is frosted glass over it, as on the phone. -->
     <Grid x:Name="Root">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="256" />
+            <ColumnDefinition x:Name="SidebarColumn" Width="256" />
             <ColumnDefinition />
             <ColumnDefinition x:Name="PreviewColumn" Width="0" />
         </Grid.ColumnDefinitions>
+        <!-- The second row holds the bottom bar of a narrow window (Ui/WindowLayout.cs); it is empty otherwise. -->
+        <Grid.RowDefinitions>
+            <RowDefinition />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
 
-        <!-- Sidebar -->
-        <Border Style="{StaticResource GlassPanel}" Margin="14,14,0,14" Padding="12,20,12,18">
+        <!-- Sidebar; a 72-wide icon rail when the window is medium width (Penpot "34 · PC · Medium window"). -->
+        <Border x:Name="Sidebar" Style="{StaticResource GlassPanel}" Margin="14,14,0,14" Padding="12,20,12,18">
             <DockPanel>
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="10,0,0,22">
-                    <Image Source="Assets/app-icon.png" Width="30" Height="30" Margin="0,0,10,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" />
-                    <TextBlock Text="FastShare" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <StackPanel x:Name="SidebarHeader" DockPanel.Dock="Top" Orientation="Horizontal" Margin="10,0,0,22">
+                    <Image x:Name="SidebarLogo" Source="Assets/app-icon.png" Width="30" Height="30" Margin="0,0,10,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock x:Name="SidebarTitle" Text="FastShare" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </StackPanel>
-                <StackPanel DockPanel.Dock="Bottom" Margin="10,0,0,0">
-                    <StackPanel Orientation="Horizontal">
+                <StackPanel x:Name="SidebarFooter" DockPanel.Dock="Bottom" Margin="10,0,0,0">
+                    <StackPanel x:Name="ReadyRow" Orientation="Horizontal" ToolTip="{Binding Text, ElementName=ReadyText}">
                         <!-- Reachable on the network: Wi-Fi arcs, coloured when ready, grey when not. -->
                         <Path x:Name="ReadyDot" Width="14" Height="12" Stretch="None" VerticalAlignment="Center" Stroke="{StaticResource Mint}" StrokeThickness="1.6"
                               StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M1.5,4.5 A8,8 0 0 1 12.5,4.5 M3.8,7.2 A4.8,4.8 0 0 1 10.2,7.2 M6.3,10.4 A0.7,0.7 0 1 0 7.7,10.4 A0.7,0.7 0 1 0 6.3,10.4" />
@@ -59,14 +64,15 @@
                     <StackPanel HorizontalAlignment="Center">
                         <TextBlock Text="Drop files or folders here" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
                         <TextBlock x:Name="SelectedFilesSummary" Text="Any type and any size" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,5,0,16" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                            <Button x:Name="ChooseFilesButton" Style="{StaticResource PrimaryButton}" Content="Choose files" Click="ChooseFiles_Click" />
-                            <Button x:Name="ChooseFolderButton" Style="{StaticResource QuietButton}" Content="Choose folder" Margin="10,0,0,0" Click="ChooseFolder_Click" />
+                        <!-- Wraps onto a second line in a narrow window; the -5/+5 margins keep the one-line look exactly as before. -->
+                        <WrapPanel HorizontalAlignment="Center" Margin="-5,-4">
+                            <Button x:Name="ChooseFilesButton" Style="{StaticResource PrimaryButton}" Content="Choose files" Margin="5,4" Click="ChooseFiles_Click" />
+                            <Button x:Name="ChooseFolderButton" Style="{StaticResource QuietButton}" Content="Choose folder" Margin="5,4" Click="ChooseFolder_Click" />
                             <!-- Text or a link from the clipboard, sent like any file; a phone gets it ready to copy. -->
-                            <Button x:Name="SendClipboardButton" Style="{StaticResource QuietButton}" Content="Send clipboard" Margin="10,0,0,0" Click="SendClipboard_Click" ToolTip="Send the text or link you copied" />
+                            <Button x:Name="SendClipboardButton" Style="{StaticResource QuietButton}" Content="Send clipboard" Margin="5,4" Click="SendClipboard_Click" ToolTip="Send the text or link you copied" />
                             <!-- Picked the wrong files: start again. -->
-                            <Button x:Name="ClearSelectionButton" Style="{StaticResource QuietButton}" Content="Clear" Margin="10,0,0,0" Visibility="Collapsed" Click="ClearSelection_Click" ToolTip="Remove all chosen files" />
-                        </StackPanel>
+                            <Button x:Name="ClearSelectionButton" Style="{StaticResource QuietButton}" Content="Clear" Margin="5,4" Visibility="Collapsed" Click="ClearSelection_Click" ToolTip="Remove all chosen files" />
+                        </WrapPanel>
                     </StackPanel>
                 </Border>
 
@@ -164,7 +170,9 @@
         </ScrollViewer>
 
         <!-- Sending / receiving: the file being moved, large, with the liquid pill (as on the phone). -->
-        <Grid x:Name="TransferView" Grid.Column="1" Margin="14,14,16,14" Visibility="Collapsed">
+        <!-- Fixed to the window when wide, as before; narrower, it fills the window and scrolls when the window is short. -->
+        <ScrollViewer x:Name="TransferView" Grid.Column="1" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled" Focusable="False" Visibility="Collapsed">
+        <Grid x:Name="TransferGrid" Margin="14,14,16,14">
             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
             <Border Style="{StaticResource GlassPanel}" CornerRadius="17" Padding="14,8" HorizontalAlignment="Center" Margin="0,4,0,14">
                 <StackPanel Orientation="Horizontal">
@@ -172,16 +180,19 @@
                     <TextBlock x:Name="TransferPillText" FontSize="13" FontWeight="SemiBold" Margin="8,0,0,0" />
                 </StackPanel>
             </Border>
-            <Border Grid.Row="1" Style="{StaticResource GlassPanel}" Padding="28,24">
+            <Border x:Name="TransferCard" Grid.Row="1" Style="{StaticResource GlassPanel}" Padding="28,24">
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                     <!-- Penpot board 30: the phone's ring and circle of grains around the file (TransferStage), the file inside. -->
-                    <Grid Width="440" Height="340" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <!-- Full size when wide, as before; scaled down to fit a smaller window. -->
+                    <Viewbox x:Name="NowStageBox" Stretch="None" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Grid Width="440" Height="340">
                         <ui:TransferStage x:Name="NowStage" IsHitTestVisible="False" />
                         <Border x:Name="NowFrame" CornerRadius="22" ClipToBounds="True" HorizontalAlignment="Center" VerticalAlignment="Center" Width="128" Height="128">
                             <Image x:Name="NowImage" Stretch="Uniform" />
                         </Border>
                     </Grid>
+                    </Viewbox>
                     <StackPanel Grid.Row="1" Margin="0,18,0,0">
                         <TextBlock x:Name="NowName" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <TextBlock x:Name="NowDetail" Foreground="{StaticResource Muted}" FontSize="13" HorizontalAlignment="Center" Margin="0,4,0,0" />
@@ -219,9 +230,10 @@
                 <!-- Files added to this send: "2 just added · they go next". -->
                 <TextBlock x:Name="AddedText" Style="{StaticResource OnScene}" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,10" Visibility="Collapsed" />
                 <Button x:Name="CancelButton" Style="{StaticResource DangerButton}" Content="Cancel" Width="130" Click="CancelButton_Click" />
-                <TextBlock Style="{StaticResource OnSceneMuted}" Text="You can close this window. The transfer keeps going." FontSize="12" Margin="0,10,0,0" HorizontalAlignment="Center" />
+                <TextBlock Style="{StaticResource OnSceneMuted}" Text="You can close this window. The transfer keeps going." FontSize="12" Margin="0,10,0,0" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
             </StackPanel>
         </Grid>
+        </ScrollViewer>
 
         <!-- Done: what arrived (or went), each real picture outlined in green. -->
         <ScrollViewer x:Name="DoneView" Grid.Column="1" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
@@ -255,11 +267,11 @@
                     <Border Style="{StaticResource GlassPanel}" CornerRadius="20" Margin="4,0" Padding="10,16"><StackPanel><TextBlock x:Name="StatTime" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" /><TextBlock Text="Time" Foreground="{StaticResource Muted}" FontSize="13" HorizontalAlignment="Center" Margin="0,4,0,0" /></StackPanel></Border>
                     <Border Style="{StaticResource GlassPanel}" CornerRadius="20" Margin="8,0,0,0" Padding="10,16"><StackPanel><TextBlock x:Name="StatSize" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" /><TextBlock Text="Size" Foreground="{StaticResource Muted}" FontSize="13" HorizontalAlignment="Center" Margin="0,4,0,0" /></StackPanel></Border>
                 </UniformGrid>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,26,0,0">
-                    <Button x:Name="DonePrimary" Style="{StaticResource PrimaryButton}" Width="150" Click="DonePrimary_Click" />
-                    <Button Style="{StaticResource QuietButton}" Content="Done" Width="150" Margin="12,0,0,0" Click="DoneClose_Click" />
-                </StackPanel>
-                <TextBlock Style="{StaticResource OnSceneMuted}" x:Name="DoneCaption" FontSize="12" HorizontalAlignment="Center" Margin="0,14,0,0" />
+                <WrapPanel HorizontalAlignment="Center" Margin="-6,22,-6,-4">
+                    <Button x:Name="DonePrimary" Style="{StaticResource PrimaryButton}" Width="150" Margin="6,4" Click="DonePrimary_Click" />
+                    <Button Style="{StaticResource QuietButton}" Content="Done" Width="150" Margin="6,4" Click="DoneClose_Click" />
+                </WrapPanel>
+                <TextBlock Style="{StaticResource OnSceneMuted}" x:Name="DoneCaption" FontSize="12" HorizontalAlignment="Center" Margin="0,14,0,0" TextWrapping="Wrap" TextAlignment="Center" />
             </StackPanel>
         </ScrollViewer>
 
@@ -274,7 +286,7 @@
         <ScrollViewer x:Name="HistoryPage" Grid.Column="1" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
             <StackPanel Margin="14,14,16,20">
                 <DockPanel Margin="12,6,0,0">
-                    <Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Content="Open Downloads" VerticalAlignment="Center" Click="OpenDownloads_Click" />
+                    <Button x:Name="HistoryDownloadsButton" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Content="Open Downloads" VerticalAlignment="Center" Click="OpenDownloads_Click" />
                     <TextBlock Style="{StaticResource OnScene}" Text="History" FontSize="30" FontWeight="SemiBold" />
                 </DockPanel>
                 <!-- Search the log by file name or device name, then narrow it with a chip. -->
@@ -388,28 +400,28 @@
                     <StackPanel>
                         <CheckBox x:Name="StartAtLoginCheck" Style="{StaticResource GlassSwitch}" Margin="0,12" Click="StartAtLogin_Click">
                             <StackPanel>
-                                <TextBlock Text="Run in the background" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="Run in the background" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock Text="Stays in the tray after you close the window and starts with Windows, so your devices can always reach this PC. Off: closing the window quits FastShare." Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,0" />
                             </StackPanel>
                         </CheckBox>
                         <Border Height="1" Background="#1AFFFFFF" />
                         <CheckBox x:Name="ExplorerMenuCheck" Style="{StaticResource GlassSwitch}" Margin="0,12" Click="ExplorerMenu_Click">
                             <StackPanel>
-                                <TextBlock Text="Send from File Explorer" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="Send from File Explorer" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock Text="Adds &quot;Send with FastShare&quot; when you right-click files or folders." Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,0" />
                             </StackPanel>
                         </CheckBox>
                         <Border Height="1" Background="#1AFFFFFF" />
                         <CheckBox x:Name="BluetoothCheck" Style="{StaticResource GlassSwitch}" Margin="0,12" Click="Bluetooth_Click">
                             <StackPanel>
-                                <TextBlock Text="Use Bluetooth when there's no shared Wi-Fi" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="Use Bluetooth when there's no shared Wi-Fi" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock Text="Finds your paired devices over Bluetooth, then sends over a fast direct link. Listening costs almost nothing." Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,0" />
                             </StackPanel>
                         </CheckBox>
                         <Border Height="1" Background="#1AFFFFFF" />
                         <CheckBox x:Name="NetSpeedCheck" Style="{StaticResource GlassSwitch}" Margin="0,12" Click="NetSpeed_Click">
                             <StackPanel>
-                                <TextBlock Text="Network speed on the taskbar" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="Network speed on the taskbar" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock Text="Shows upload and download speed next to the clock, for everything on this PC." Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,0" />
                             </StackPanel>
                         </CheckBox>
@@ -424,7 +436,7 @@
                         <Border Height="1" Background="#1AFFFFFF" />
                         <!-- Who can send without being paired: only my devices, anyone for a while, or anyone until switched off. -->
                         <StackPanel Margin="0,12,0,12">
-                            <TextBlock Text="Who can send to this PC" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock Text="Who can send to this PC" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock Text="Only my devices refuses anything that isn't paired, without a prompt. Anyone nearby can ask to send, and you still choose Accept or Decline." Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,10" />
                             <Border Background="{StaticResource Glass}" CornerRadius="20" Padding="4" HorizontalAlignment="Left">
                                 <WrapPanel>
@@ -442,13 +454,13 @@
 
                 <Border Style="{StaticResource GlassPanel}" Padding="24,18" Margin="0,14,0,0">
                     <StackPanel>
-                        <TextBlock Text="How files travel" FontSize="15" FontWeight="SemiBold" />
+                        <TextBlock Text="How files travel" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <Border Background="{StaticResource Glass}" CornerRadius="20" Padding="4" Margin="0,10,0,0" HorizontalAlignment="Left">
-                            <StackPanel Orientation="Horizontal">
+                            <WrapPanel>
                                 <RadioButton x:Name="SpeedAuto" Tag="auto" GroupName="Speed" Content="Automatic" Style="{StaticResource SegmentButton}" Click="Speed_Click" />
                                 <RadioButton x:Name="SpeedDirect" Tag="direct" GroupName="Speed" Content="Direct link" Style="{StaticResource SegmentButton}" Click="Speed_Click" />
                                 <RadioButton x:Name="SpeedWifi" Tag="wifi" GroupName="Speed" Content="Wi-Fi only" Style="{StaticResource SegmentButton}" Click="Speed_Click" />
-                            </StackPanel>
+                            </WrapPanel>
                         </Border>
                         <TextBlock x:Name="SpeedDetail" Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,8,0,0" />
                     </StackPanel>
@@ -456,12 +468,12 @@
 
                 <Border Style="{StaticResource GlassPanel}" Padding="24,16" Margin="0,14,0,0">
                     <DockPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <WrapPanel x:Name="SaveFolderButtons" DockPanel.Dock="Right" VerticalAlignment="Center">
                             <Button Style="{StaticResource QuietButton}" Content="Open" Click="OpenDownloads_Click" />
                             <Button Style="{StaticResource PrimaryButton}" Content="Change" Margin="8,0,0,0" Click="ChangeSaveFolder_Click" />
-                        </StackPanel>
+                        </WrapPanel>
                         <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                            <TextBlock Text="Received files are saved to" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock Text="Received files are saved to" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock x:Name="SaveFolderText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </DockPanel>
@@ -481,7 +493,7 @@
                     <StackPanel>
                         <TextBlock Text="Clipboard" FontSize="15" FontWeight="SemiBold" Margin="0,12,0,0" />
                         <StackPanel Margin="0,10,0,12">
-                            <TextBlock Text="Send what you copied to your phone" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock Text="Send what you copied to your phone" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock Text="Press the shortcut anywhere in Windows." Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
                             <TextBlock x:Name="ClipboardKeysText" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Mint}" Margin="0,3,0,0" TextWrapping="Wrap" />
                             <TextBlock x:Name="ClipboardTargetText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
@@ -489,7 +501,7 @@
                         <Border Height="1" Background="#1AFFFFFF" />
                         <CheckBox x:Name="CopyReceivedTextCheck" Style="{StaticResource GlassSwitch}" Margin="0,12" Click="CopyReceivedText_Click">
                             <StackPanel>
-                                <TextBlock Text="Copy what my phone sends" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="Copy what my phone sends" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock Text="Links and text from paired phones go straight to the clipboard. Off: they're only saved as a file." Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,0" />
                             </StackPanel>
                         </CheckBox>
@@ -516,12 +528,12 @@
 
                 <Border Style="{StaticResource GlassPanel}" Padding="24,16" Margin="0,14,0,0">
                     <DockPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <WrapPanel x:Name="WallpaperButtons" DockPanel.Dock="Right" VerticalAlignment="Center">
                             <Button x:Name="WallpaperResetButton" Style="{StaticResource QuietButton}" Content="Use dusk scene" Click="WallpaperReset_Click" />
                             <Button x:Name="WallpaperChooseButton" Style="{StaticResource PrimaryButton}" Content="Choose picture" Margin="8,0,0,0" Click="WallpaperChoose_Click" />
-                        </StackPanel>
+                        </WrapPanel>
                         <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                            <TextBlock Text="Wallpaper" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock Text="Wallpaper" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock x:Name="WallpaperText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
                         </StackPanel>
                     </DockPanel>
@@ -530,12 +542,12 @@
                 <!-- Updates (Penpot: Glass page, "25 · Updates · PC settings"). -->
                 <Border Style="{StaticResource GlassPanel}" Padding="24,16" Margin="0,14,0,0">
                     <DockPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <WrapPanel x:Name="UpdateButtons" DockPanel.Dock="Right" VerticalAlignment="Center">
                             <Button x:Name="UpdateCheckButton" Style="{StaticResource QuietButton}" Content="Check now" Click="UpdateCheck_Click" />
                             <Button x:Name="UpdateRestartButton" Style="{StaticResource PrimaryButton}" Content="Restart to update" Margin="8,0,0,0" Visibility="Collapsed" Click="UpdateRestart_Click" />
-                        </StackPanel>
+                        </WrapPanel>
                         <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                            <TextBlock Text="Updates" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock Text="Updates" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock x:Name="UpdateText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
                         </StackPanel>
                     </DockPanel>
@@ -545,10 +557,10 @@
                 <Border Style="{StaticResource GlassPanel}" Padding="24,16" Margin="0,14,0,0">
                     <DockPanel>
                         <Image DockPanel.Dock="Left" Source="Assets/app-icon.png" Width="40" Height="40" Margin="0,0,14,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" />
-                        <Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Content="Open on GitHub ↗" VerticalAlignment="Center" Click="OpenRepo_Click"
+                        <Button x:Name="RepoButton" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Content="Open on GitHub ↗" VerticalAlignment="Center" Click="OpenRepo_Click"
                                 ToolTip="https://github.com/XNova65/XNova-FastShare" AutomationProperties.Name="Open FastShare on GitHub in the browser" />
                         <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                            <TextBlock Text="About FastShare" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock Text="About FastShare" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock x:Name="AboutText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
                             <TextBlock FontSize="13" Margin="0,3,0,0">
                                 <Hyperlink NavigateUri="https://github.com/XNova65/XNova-FastShare" RequestNavigate="RepoLink_RequestNavigate" Foreground="#B9A6FF">github.com/XNova65/XNova-FastShare</Hyperlink>
@@ -566,12 +578,12 @@
                                 <TextBlock x:Name="OwnInitial" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="26" FontWeight="Bold" Foreground="{StaticResource Ink}" />
                                 <Ellipse x:Name="OwnPhoto" Visibility="Collapsed"><Ellipse.Fill><ImageBrush x:Name="OwnPhotoBrush" Stretch="UniformToFill" /></Ellipse.Fill></Ellipse>
                             </Grid>
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <WrapPanel x:Name="OwnPhotoButtons" DockPanel.Dock="Right" VerticalAlignment="Center">
                                 <Button x:Name="OwnPhotoRemoveButton" Style="{StaticResource QuietButton}" Content="Remove photo" Click="RemoveOwnPhoto_Click" />
                                 <Button x:Name="OwnPhotoChooseButton" Style="{StaticResource PrimaryButton}" Content="Choose photo" Margin="8,0,0,0" Click="ChooseOwnPhoto_Click" />
-                            </StackPanel>
+                            </WrapPanel>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Text="This PC" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="This PC" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock x:Name="OwnProfileText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" Text="How you appear on other devices." />
                             </StackPanel>
                         </DockPanel>
@@ -579,13 +591,13 @@
                         <Border Height="1" Background="#1AFFFFFF" Margin="0,14,0,0" />
                         <CheckBox x:Name="PhotoPublicCheck" Style="{StaticResource GlassSwitch}" Margin="0,12" Click="PhotoPublic_Click">
                             <StackPanel>
-                                <TextBlock Text="Show my photo to everyone nearby" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="Show my photo to everyone nearby" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock x:Name="PhotoPublicText" Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,0" />
                             </StackPanel>
                         </CheckBox>
                         <Border Height="1" Background="#1AFFFFFF" />
                         <DockPanel Margin="0,12,0,0">
-                            <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="Save name" Margin="8,0,0,0" Click="SaveDeviceName_Click" />
+                            <Button x:Name="SaveNameButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="Save name" Margin="8,0,0,0" Click="SaveDeviceName_Click" />
                             <Button x:Name="DeviceNameResetButton" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Content="Use this PC's name" Margin="8,0,0,0" Click="ResetDeviceName_Click" />
                             <Border Background="#26FFFFFF" BorderBrush="#3DFFFFFF" BorderThickness="1" CornerRadius="12" Padding="12,8">
                                 <TextBox x:Name="DeviceNameBox" MaxLength="40" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Ink}" CaretBrush="White" FontSize="14" />
@@ -598,9 +610,9 @@
                 <Border Style="{StaticResource GlassPanel}" Padding="24,16" Margin="0,14,0,0">
                     <StackPanel>
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="Add folder" VerticalAlignment="Center" Click="AddSharedFolder_Click" />
+                            <Button x:Name="AddFolderButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="Add folder" VerticalAlignment="Center" Click="AddSharedFolder_Click" />
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Text="Share folders with my phone" FontSize="15" FontWeight="SemiBold" />
+                                <TextBlock Text="Share folders with my phone" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock x:Name="SharedFoldersText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
                             </StackPanel>
                         </DockPanel>
@@ -628,10 +640,10 @@
 
                 <TextBlock Style="{StaticResource OnScene}" x:Name="CodeSection" Text="Direct link with a code" FontSize="17" FontWeight="SemiBold" Margin="12,24,0,2" />
                 <TextBlock Style="{StaticResource OnSceneMuted}" Text="For a device that can't see this PC, such as when there's no shared Wi-Fi. Scan the code in FastShare on your phone." FontSize="13" TextWrapping="Wrap" Margin="12,0,0,12" />
-                <StackPanel Orientation="Horizontal" Margin="12,0,0,0">
-                    <Button x:Name="TurboSendButton" Style="{StaticResource QuietButton}" Content="Send with a code" Click="TurboSend_Click" />
-                    <Button x:Name="TurboReceiveButton" Style="{StaticResource QuietButton}" Content="Receive with a code" Margin="10,0,0,0" Click="TurboReceive_Click" />
-                </StackPanel>
+                <WrapPanel Margin="7,-4,-5,-4">
+                    <Button x:Name="TurboSendButton" Style="{StaticResource QuietButton}" Content="Send with a code" Margin="5,4" Click="TurboSend_Click" />
+                    <Button x:Name="TurboReceiveButton" Style="{StaticResource QuietButton}" Content="Receive with a code" Margin="5,4" Click="TurboReceive_Click" />
+                </WrapPanel>
                 <Border x:Name="TurboSendPanel" Style="{StaticResource GlassPanel}" Padding="16" Margin="0,12,0,0" Visibility="Collapsed">
                     <DockPanel>
                         <Border x:Name="TurboSendQrFrame" DockPanel.Dock="Left" Background="White" CornerRadius="10" Padding="8"><Image x:Name="TurboSendQr" Width="170" Height="170" RenderOptions.BitmapScalingMode="NearestNeighbor" /></Border>
@@ -691,6 +703,25 @@
                     </ScrollViewer>
                 </DockPanel>
             </Grid>
+        </Border>
+
+        <!-- A narrow window's navigation: the four pages in a glass bar at the bottom (Penpot "34 · PC · Narrow window").
+             Each button is tied to its sidebar item, so page switching stays in Nav_Checked and screen readers hear which page is open. -->
+        <Border x:Name="BottomBar" Grid.Row="1" Grid.ColumnSpan="3" Style="{StaticResource GlassPanel}" Margin="12,0,12,12" Padding="6" Visibility="Collapsed">
+            <UniformGrid Rows="1">
+                <RadioButton x:Name="BarSendNav" Style="{StaticResource BarButton}" GroupName="Bar" IsChecked="{Binding IsChecked, ElementName=SendNav, Mode=TwoWay}" AutomationProperties.Name="Send">
+                    <StackPanel><Path Style="{StaticResource BarIcon}" Data="M9,12 V2.8 M5,6.6 L9,2.8 L13,6.6 M2.8,11.5 V14 A1.2,1.2 0 0 0 4,15.2 H14 A1.2,1.2 0 0 0 15.2,14 V11.5" /><TextBlock Style="{StaticResource BarLabel}" Text="Send" /></StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="BarHistoryNav" Style="{StaticResource BarButton}" GroupName="Bar" IsChecked="{Binding IsChecked, ElementName=HistoryNav, Mode=TwoWay}" AutomationProperties.Name="History">
+                    <StackPanel><Path Style="{StaticResource BarIcon}" Data="M16,9 A7,7 0 1 1 2,9 A7,7 0 1 1 16,9 M9,5 V9 L11.6,10.6" /><TextBlock Style="{StaticResource BarLabel}" Text="History" /></StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="BarDevicesNav" Style="{StaticResource BarButton}" GroupName="Bar" IsChecked="{Binding IsChecked, ElementName=DevicesNav, Mode=TwoWay}" AutomationProperties.Name="My devices">
+                    <StackPanel><Path Style="{StaticResource BarIcon}" Data="M2.7,3 H10.3 A1.2,1.2 0 0 1 11.5,4.2 V9.3 A1.2,1.2 0 0 1 10.3,10.5 H2.7 A1.2,1.2 0 0 1 1.5,9.3 V4.2 A1.2,1.2 0 0 1 2.7,3 Z M0.8,13.2 H12.2 M14.2,6.5 H15.4 A1.4,1.4 0 0 1 16.8,7.9 V14.1 A1.4,1.4 0 0 1 15.4,15.5 H14.2 A1.4,1.4 0 0 1 12.8,14.1 V7.9 A1.4,1.4 0 0 1 14.2,6.5 Z" /><TextBlock Style="{StaticResource BarLabel}" Text="Devices" /></StackPanel>
+                </RadioButton>
+                <RadioButton x:Name="BarSettingsNav" Style="{StaticResource BarButton}" GroupName="Bar" IsChecked="{Binding IsChecked, ElementName=SettingsNav, Mode=TwoWay}" AutomationProperties.Name="Settings">
+                    <StackPanel><Path Style="{StaticResource BarIcon}" Data="M2,5 H7 M11,5 H16 M11,5 A2,2 0 1 1 7,5 A2,2 0 1 1 11,5 M2,9 H10 M14,9 H16 M14,9 A2,2 0 1 1 10,9 A2,2 0 1 1 14,9 M2,13 H5 M9,13 H16 M9,13 A2,2 0 1 1 5,13 A2,2 0 1 1 9,13" /><TextBlock Style="{StaticResource BarLabel}" Text="Settings" /></StackPanel>
+                </RadioButton>
+            </UniformGrid>
         </Border>
     </Grid>
 </Window>

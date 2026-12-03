@@ -118,6 +118,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        SetUpLayout();
         _host = (Application.Current as App)?.Host;
         Closing += MainWindow_Closing;
         Closed += MainWindow_Closed;
@@ -659,18 +660,21 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// The right column: the first chosen file's real preview while choosing; the list of files (with
-    /// Sent / 58% / Next, then Saved) during and after a transfer. Hidden on the other pages.
+    /// Sent / 58% / Next, then Saved) during and after a transfer. Hidden on the other pages, and in a window
+    /// narrower than the wide layout (the page itself lists the chosen and moving files).
     /// </summary>
     private void UpdatePreview()
     {
         var send = SendNav.IsChecked == true;
         var list = send && _view != SendView.Choose;
         var preview = send && _view == SendView.Choose && _selectedFiles.Count > 0;
-        PreviewPanel.Visibility = list || preview ? Visibility.Visible : Visibility.Collapsed;
-        PreviewColumn.Width = list || preview ? new GridLength(322) : new GridLength(0);
+        var beside = (list || preview) && Ui.WindowLayout.SidePanelBeside(_layout);
+        PreviewPanel.Visibility = beside ? Visibility.Visible : Visibility.Collapsed;
+        PreviewColumn.Width = beside ? new GridLength(322) : new GridLength(0);
         PreviewContent.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
         SideListContent.Visibility = list ? Visibility.Visible : Visibility.Collapsed;
-        if (!preview) return;
+        // Hidden in a narrower window: the picture is made when the window is wide again (ApplyLayout calls this).
+        if (!preview || !beside) return;
         var path = _selectedFiles[0];
         var info = new FileInfo(path);
         PreviewName.Text = info.Name;
