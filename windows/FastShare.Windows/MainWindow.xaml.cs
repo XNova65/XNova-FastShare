@@ -670,7 +670,8 @@ public partial class MainWindow : Window
         PreviewColumn.Width = beside ? new GridLength(322) : new GridLength(0);
         PreviewContent.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
         SideListContent.Visibility = list ? Visibility.Visible : Visibility.Collapsed;
-        if (!preview) return;
+        // Hidden in a narrower window: the picture is made when the window is wide again (ApplyLayout calls this).
+        if (!preview || !beside) return;
         var path = _selectedFiles[0];
         var info = new FileInfo(path);
         PreviewName.Text = info.Name;

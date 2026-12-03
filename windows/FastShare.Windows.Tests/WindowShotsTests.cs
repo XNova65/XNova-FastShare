@@ -20,11 +20,20 @@ public sealed class WindowShotsTests
     private static readonly (int Width, int Height)[] Sizes = [(1280, 800), (1000, 700), (760, 620), (420, 620), (380, 420)];
     private static readonly string[] Views = ["send", "chosen", "transfer", "done", "history", "devices", "settings"];
 
-    [Fact]
+    /// <summary>Skipped unless FASTSHARE_SHOTS names a folder for the pictures.</summary>
+    private sealed class ShotsFactAttribute : FactAttribute
+    {
+        public ShotsFactAttribute()
+        {
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FASTSHARE_SHOTS")))
+                Skip = "Set FASTSHARE_SHOTS to a folder to save pictures of the window.";
+        }
+    }
+
+    [ShotsFact]
     public void SavePictures()
     {
-        var folder = Environment.GetEnvironmentVariable("FASTSHARE_SHOTS");
-        if (string.IsNullOrEmpty(folder)) return;
+        var folder = Environment.GetEnvironmentVariable("FASTSHARE_SHOTS")!;
         Directory.CreateDirectory(folder);
         var samples = Samples(folder);
         var scales = (Environment.GetEnvironmentVariable("FASTSHARE_SHOTS_SCALES") ?? "100,150").Split(',').Select(int.Parse).ToArray();
@@ -45,6 +54,75 @@ public sealed class WindowShotsTests
                     finally { main.Close(); }
                 }
         });
+    }
+
+    /// <summary>
+    /// At every smaller size and on every page, nothing sticks out sideways: each visible button lies inside the
+    /// window's width, and each one outside a scrolling page lies inside its height too.
+    /// </summary>
+    [Theory]
+    [InlineData(1000, 700)]
+    [InlineData(760, 620)]
+    [InlineData(420, 620)]
+    [InlineData(380, 420)]
+    public void EveryButtonFitsInsideTheWindow(int width, int height)
+    {
+        var samples = Samples(Path.Combine(Path.GetTempPath(), "FastShareWindowTests"));
+        var checkedButtons = 0;
+        OnUiThread(() =>
+        {
+            foreach (var view in Views)
+            {
+                var main = new MainWindow { Width = width, Height = height, Left = -20_000, Top = -20_000, ShowInTaskbar = false, ShowActivated = false };
+                main.Show();
+                try
+                {
+                    Show(main, view, samples);
+                    Settle(main);
+                    var root = (FrameworkElement)main.Content;
+                    var buttons = Find<Button>(root).Where(button => button.IsVisible && button.ActualWidth > 0).ToList();
+                    checkedButtons += buttons.Count;
+                    foreach (var button in buttons)
+                    {
+                        var box = button.TransformToAncestor(root).TransformBounds(new Rect(0, 0, button.ActualWidth, button.ActualHeight));
+                        var label = $"{view} at {width}x{height}: {button.Name} \"{button.Content}\" at {box}";
+                        Assert.True(box.Left >= -0.5 && box.Right <= root.ActualWidth + 0.5, $"{label} sticks out sideways");
+                        if (!InsideScrolling(button, root))
+                            Assert.True(box.Top >= -0.5 && box.Bottom <= root.ActualHeight + 0.5, $"{label} is below the window");
+                    }
+                    if (view == "transfer" && height >= 620)
+                    {
+                        // The Cancel button shows without scrolling, above the bottom bar.
+                        var cancel = (Button)main.FindName("CancelButton");
+                        var bar = (FrameworkElement)main.FindName("BottomBar");
+                        var limit = bar.IsVisible ? bar.TransformToAncestor(root).Transform(new Point(0, 0)).Y : root.ActualHeight;
+                        var bottom = cancel.TransformToAncestor(root).Transform(new Point(0, cancel.ActualHeight)).Y;
+                        Assert.True(bottom <= limit + 0.5, $"Cancel is hidden at {width}x{height} ({bottom} > {limit})");
+                    }
+                }
+                finally { main.Close(); }
+            }
+        });
+        Assert.True(checkedButtons > 20, $"only {checkedButtons} buttons were checked");
+    }
+
+    private static bool InsideScrolling(DependencyObject element, DependencyObject root)
+    {
+        for (var at = VisualTreeHelper.GetParent(element); at is not null && at != root; at = VisualTreeHelper.GetParent(at))
+            if (at is ScrollViewer) return true;
+        return false;
+    }
+
+    private static List<T> Find<T>(DependencyObject root) where T : DependencyObject
+    {
+        var found = new List<T>();
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) found.Add(match);
+            found.AddRange(Find<T>(child));
+        }
+        return found;
     }
 
     private static void Show(MainWindow main, string view, string[] samples)

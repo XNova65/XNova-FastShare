@@ -155,15 +155,15 @@
         </Setter>
     </Style>
 
-    <!-- The bottom bar of a narrow window: icon over label; the open page is a white pill. Tag is the sidebar item it stands for. -->
-    <Style x:Key="BarButton" TargetType="Button">
+    <!-- The bottom bar of a narrow window: icon over label; the open page is a white pill. -->
+    <Style x:Key="BarButton" TargetType="RadioButton">
         <Setter Property="Foreground" Value="{StaticResource Muted}" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Margin" Value="2,0" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Template">
             <Setter.Value>
-                <ControlTemplate TargetType="Button">
+                <ControlTemplate TargetType="RadioButton">
                     <Border x:Name="Face" Background="{TemplateBinding Background}" CornerRadius="16" Padding="4,7,4,6">
                         <ContentPresenter HorizontalAlignment="Center" />
                     </Border>
@@ -172,10 +172,10 @@
         </Setter>
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource Glass}" /></Trigger>
-            <DataTrigger Binding="{Binding Tag.IsChecked, RelativeSource={RelativeSource Self}}" Value="True">
+            <Trigger Property="IsChecked" Value="True">
                 <Setter Property="Background" Value="#F5F6F8" />
                 <Setter Property="Foreground" Value="#14161C" />
-            </DataTrigger>
+            </Trigger>
         </Style.Triggers>
     </Style>
     <Style x:Key="BarIcon" TargetType="Path">
@@ -187,7 +187,7 @@
         <Setter Property="StrokeEndLineCap" Value="Round" />
         <Setter Property="StrokeLineJoin" Value="Round" />
         <Setter Property="HorizontalAlignment" Value="Center" />
-        <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+        <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
     </Style>
     <Style x:Key="BarLabel" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
         <Setter Property="FontSize" Value="11" />
@@ -195,7 +195,7 @@
         <Setter Property="Margin" Value="0,3,0,0" />
         <Setter Property="HorizontalAlignment" Value="Center" />
         <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-        <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+        <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
     </Style>
 
     <Style x:Key="GlassSwitch" TargetType="CheckBox">

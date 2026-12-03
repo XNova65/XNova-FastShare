@@ -32,6 +32,10 @@ public sealed class WindowResizeTests
             Assert.Equal(Visibility.Visible, sidebar.Visibility);
             Assert.Equal(72, sidebar.ActualWidth, 0.5);
             Assert.Equal(Visibility.Collapsed, ((FrameworkElement)main.FindName("SidebarTitle")).Visibility);
+            // The rail hides the "Ready" words from view, not from screen readers.
+            var ready = (TextBlock)main.FindName("ReadyText");
+            Assert.True(ready.IsVisible);
+            Assert.NotNull(System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(ready));
 
             main.Width = 420;
             Settle(main);
@@ -41,11 +45,21 @@ public sealed class WindowResizeTests
 
             // The bar opens pages the same way the sidebar does.
             var settings = (RadioButton)main.FindName("SettingsNav");
-            var barButtons = ((Panel)bar.Child).Children.OfType<Button>().ToList();
-            barButtons[3].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            var barButtons = ((Panel)bar.Child).Children.OfType<RadioButton>().ToList();
+            Assert.Equal(4, barButtons.Count);
+            Assert.True(barButtons[0].IsChecked, "the bar shows Send as the open page");
+            barButtons[3].IsChecked = true;
             Assert.True(settings.IsChecked);
+            Assert.False(barButtons[0].IsChecked);
             Assert.Equal(Visibility.Visible, ((FrameworkElement)main.FindName("SettingsPage")).Visibility);
-            barButtons[0].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            // Screen readers hear the open page through the radio button's selection state.
+            var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(barButtons[3]);
+            var item = (System.Windows.Automation.Provider.ISelectionItemProvider)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.SelectionItem);
+            Assert.True(item.IsSelected);
+            // The sidebar changing the page moves the bar's pill too.
+            ((RadioButton)main.FindName("HistoryNav")).IsChecked = true;
+            Assert.True(barButtons[1].IsChecked);
+            barButtons[0].IsChecked = true;
             Settle(main);
 
             main.Width = 1280;
@@ -53,6 +67,28 @@ public sealed class WindowResizeTests
             Assert.Equal(LayoutMode.Wide, main.Layout);
             Assert.Equal(Visibility.Collapsed, bar.Visibility);
             Assert.True(Same(before, Shot(main)), "the wide layout looks different after being narrow");
+        }
+        finally { main.Close(); }
+    });
+
+    [Fact]
+    public void AHiddenPreviewIsNotLoaded() => OnUiThread(() =>
+    {
+        var file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "FastShareWindowTests-preview.txt");
+        System.IO.File.WriteAllText(file, "hello");
+        var main = new MainWindow { Width = 760, Height = 620, Left = -20_000, Top = -20_000, ShowInTaskbar = false, ShowActivated = false };
+        main.Show();
+        try
+        {
+            Settle(main);
+            main.SelectFromShell([file]);
+            Settle(main);
+            Assert.Equal(Visibility.Collapsed, ((FrameworkElement)main.FindName("PreviewPanel")).Visibility);
+            Assert.Equal("", ((TextBlock)main.FindName("PreviewName")).Text);
+            main.Width = 1280;
+            Settle(main);
+            Assert.Equal(Visibility.Visible, ((FrameworkElement)main.FindName("PreviewPanel")).Visibility);
+            Assert.Equal("FastShareWindowTests-preview.txt", ((TextBlock)main.FindName("PreviewName")).Text);
         }
         finally { main.Close(); }
     });

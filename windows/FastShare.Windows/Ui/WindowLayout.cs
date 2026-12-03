@@ -23,7 +23,7 @@ public static class WindowLayout
     public const double MinWidth = 380, MinHeight = 420;
 
     /// <summary>Below this height the transfer screen scrolls instead of squeezing its picture to nothing.</summary>
-    public const double TransferMinHeight = 560;
+    public const double TransferMinHeight = 440;
 
     public static LayoutMode ModeFor(double width) =>
         width >= WideFrom ? LayoutMode.Wide : width >= MediumFrom ? LayoutMode.Medium : LayoutMode.Narrow;

@@ -460,10 +460,10 @@
 
                 <Border Style="{StaticResource GlassPanel}" Padding="24,16" Margin="0,14,0,0">
                     <DockPanel>
-                        <StackPanel x:Name="SaveFolderButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <WrapPanel x:Name="SaveFolderButtons" DockPanel.Dock="Right" VerticalAlignment="Center">
                             <Button Style="{StaticResource QuietButton}" Content="Open" Click="OpenDownloads_Click" />
                             <Button Style="{StaticResource PrimaryButton}" Content="Change" Margin="8,0,0,0" Click="ChangeSaveFolder_Click" />
-                        </StackPanel>
+                        </WrapPanel>
                         <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                             <TextBlock Text="Received files are saved to" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock x:Name="SaveFolderText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
@@ -520,10 +520,10 @@
 
                 <Border Style="{StaticResource GlassPanel}" Padding="24,16" Margin="0,14,0,0">
                     <DockPanel>
-                        <StackPanel x:Name="WallpaperButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <WrapPanel x:Name="WallpaperButtons" DockPanel.Dock="Right" VerticalAlignment="Center">
                             <Button x:Name="WallpaperResetButton" Style="{StaticResource QuietButton}" Content="Use dusk scene" Click="WallpaperReset_Click" />
                             <Button x:Name="WallpaperChooseButton" Style="{StaticResource PrimaryButton}" Content="Choose picture" Margin="8,0,0,0" Click="WallpaperChoose_Click" />
-                        </StackPanel>
+                        </WrapPanel>
                         <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                             <TextBlock Text="Wallpaper" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock x:Name="WallpaperText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
@@ -534,10 +534,10 @@
                 <!-- Updates (Penpot: Glass page, "25 · Updates · PC settings"). -->
                 <Border Style="{StaticResource GlassPanel}" Padding="24,16" Margin="0,14,0,0">
                     <DockPanel>
-                        <StackPanel x:Name="UpdateButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <WrapPanel x:Name="UpdateButtons" DockPanel.Dock="Right" VerticalAlignment="Center">
                             <Button x:Name="UpdateCheckButton" Style="{StaticResource QuietButton}" Content="Check now" Click="UpdateCheck_Click" />
                             <Button x:Name="UpdateRestartButton" Style="{StaticResource PrimaryButton}" Content="Restart to update" Margin="8,0,0,0" Visibility="Collapsed" Click="UpdateRestart_Click" />
-                        </StackPanel>
+                        </WrapPanel>
                         <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                             <TextBlock Text="Updates" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock x:Name="UpdateText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
@@ -570,10 +570,10 @@
                                 <TextBlock x:Name="OwnInitial" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="26" FontWeight="Bold" Foreground="{StaticResource Ink}" />
                                 <Ellipse x:Name="OwnPhoto" Visibility="Collapsed"><Ellipse.Fill><ImageBrush x:Name="OwnPhotoBrush" Stretch="UniformToFill" /></Ellipse.Fill></Ellipse>
                             </Grid>
-                            <StackPanel x:Name="OwnPhotoButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <WrapPanel x:Name="OwnPhotoButtons" DockPanel.Dock="Right" VerticalAlignment="Center">
                                 <Button x:Name="OwnPhotoRemoveButton" Style="{StaticResource QuietButton}" Content="Remove photo" Click="RemoveOwnPhoto_Click" />
                                 <Button x:Name="OwnPhotoChooseButton" Style="{StaticResource PrimaryButton}" Content="Choose photo" Margin="8,0,0,0" Click="ChooseOwnPhoto_Click" />
-                            </StackPanel>
+                            </WrapPanel>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                                 <TextBlock Text="This PC" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock x:Name="OwnProfileText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" Text="How you appear on other devices." />
@@ -698,21 +698,21 @@
         </Border>
 
         <!-- A narrow window's navigation: the four pages in a glass bar at the bottom (Penpot "34 · PC · Narrow window").
-             Each button checks its sidebar item, so page switching stays in Nav_Checked. -->
+             Each button is tied to its sidebar item, so page switching stays in Nav_Checked and screen readers hear which page is open. -->
         <Border x:Name="BottomBar" Grid.Row="1" Grid.ColumnSpan="3" Style="{StaticResource GlassPanel}" Margin="12,0,12,12" Padding="6" Visibility="Collapsed">
             <UniformGrid Rows="1">
-                <Button Style="{StaticResource BarButton}" Tag="{Binding ElementName=SendNav}" AutomationProperties.Name="Send" Click="BarButton_Click">
+                <RadioButton x:Name="BarSendNav" Style="{StaticResource BarButton}" GroupName="Bar" IsChecked="{Binding IsChecked, ElementName=SendNav, Mode=TwoWay}" AutomationProperties.Name="Send">
                     <StackPanel><Path Style="{StaticResource BarIcon}" Data="M9,12 V2.8 M5,6.6 L9,2.8 L13,6.6 M2.8,11.5 V14 A1.2,1.2 0 0 0 4,15.2 H14 A1.2,1.2 0 0 0 15.2,14 V11.5" /><TextBlock Style="{StaticResource BarLabel}" Text="Send" /></StackPanel>
-                </Button>
-                <Button Style="{StaticResource BarButton}" Tag="{Binding ElementName=HistoryNav}" AutomationProperties.Name="History" Click="BarButton_Click">
+                </RadioButton>
+                <RadioButton x:Name="BarHistoryNav" Style="{StaticResource BarButton}" GroupName="Bar" IsChecked="{Binding IsChecked, ElementName=HistoryNav, Mode=TwoWay}" AutomationProperties.Name="History">
                     <StackPanel><Path Style="{StaticResource BarIcon}" Data="M16,9 A7,7 0 1 1 2,9 A7,7 0 1 1 16,9 M9,5 V9 L11.6,10.6" /><TextBlock Style="{StaticResource BarLabel}" Text="History" /></StackPanel>
-                </Button>
-                <Button Style="{StaticResource BarButton}" Tag="{Binding ElementName=DevicesNav}" AutomationProperties.Name="My devices" Click="BarButton_Click">
+                </RadioButton>
+                <RadioButton x:Name="BarDevicesNav" Style="{StaticResource BarButton}" GroupName="Bar" IsChecked="{Binding IsChecked, ElementName=DevicesNav, Mode=TwoWay}" AutomationProperties.Name="My devices">
                     <StackPanel><Path Style="{StaticResource BarIcon}" Data="M2.7,3 H10.3 A1.2,1.2 0 0 1 11.5,4.2 V9.3 A1.2,1.2 0 0 1 10.3,10.5 H2.7 A1.2,1.2 0 0 1 1.5,9.3 V4.2 A1.2,1.2 0 0 1 2.7,3 Z M0.8,13.2 H12.2 M14.2,6.5 H15.4 A1.4,1.4 0 0 1 16.8,7.9 V14.1 A1.4,1.4 0 0 1 15.4,15.5 H14.2 A1.4,1.4 0 0 1 12.8,14.1 V7.9 A1.4,1.4 0 0 1 14.2,6.5 Z" /><TextBlock Style="{StaticResource BarLabel}" Text="Devices" /></StackPanel>
-                </Button>
-                <Button Style="{StaticResource BarButton}" Tag="{Binding ElementName=SettingsNav}" AutomationProperties.Name="Settings" Click="BarButton_Click">
+                </RadioButton>
+                <RadioButton x:Name="BarSettingsNav" Style="{StaticResource BarButton}" GroupName="Bar" IsChecked="{Binding IsChecked, ElementName=SettingsNav, Mode=TwoWay}" AutomationProperties.Name="Settings">
                     <StackPanel><Path Style="{StaticResource BarIcon}" Data="M2,5 H7 M11,5 H16 M11,5 A2,2 0 1 1 7,5 A2,2 0 1 1 11,5 M2,9 H10 M14,9 H16 M14,9 A2,2 0 1 1 10,9 A2,2 0 1 1 14,9 M2,13 H5 M9,13 H16 M9,13 A2,2 0 1 1 5,13 A2,2 0 1 1 9,13" /><TextBlock Style="{StaticResource BarLabel}" Text="Settings" /></StackPanel>
-                </Button>
+                </RadioButton>
             </UniformGrid>
         </Border>
     </Grid>

@@ -51,7 +51,10 @@ public partial class MainWindow
         SidebarTitle.Visibility = shown;
         SidebarFooter.Margin = labels ? new Thickness(10, 0, 0, 0) : new Thickness(0);
         SidebarFooter.HorizontalAlignment = align;
-        ReadyText.Visibility = shown;
+        // The rail shows only the Wi-Fi icon; the status text stays in the tree (drawn at no width) for screen readers.
+        ReadyText.Width = labels ? double.NaN : 0;
+        ReadyText.Opacity = labels ? 1 : 0;
+        ReadyText.Margin = labels ? new Thickness(8, 0, 0, 0) : new Thickness(0);
         VisibleAsText.Visibility = shown;
         foreach (var nav in new[] { SendNav, HistoryNav, DevicesNav, SettingsNav })
         {
@@ -103,11 +106,5 @@ public partial class MainWindow
     {
         var spare = TransferView.ActualHeight - TransferGrid.Margin.Top - TransferGrid.Margin.Bottom;
         TransferGrid.Height = WindowLayout.TransferHeight(_layout, Math.Max(0, spare));
-    }
-
-    /// <summary>A bottom-bar button opens its page by checking the matching sidebar item.</summary>
-    private void BarButton_Click(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.Tag is RadioButton nav) nav.IsChecked = true;
     }
 }
