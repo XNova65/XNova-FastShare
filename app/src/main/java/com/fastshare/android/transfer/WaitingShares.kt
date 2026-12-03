@@ -61,6 +61,9 @@ class WaitingShares<F, T> {
     }
 
     companion object {
+        /** Whether a share's own files all got through: none of them is among what its send [leftOver]. */
+        fun <F> shareDelivered(share: List<F>, leftOver: List<F>): Boolean = share.none { it in leftOver }
+
         /** What a send delivered to every device it was meant for: all of [sent], or null if any of it is left over. */
         fun <F> deliveredToAll(sent: List<F>, endedWell: Boolean, leftOver: List<F>): List<F>? =
             if (endedWell && leftOver.isEmpty()) sent else null

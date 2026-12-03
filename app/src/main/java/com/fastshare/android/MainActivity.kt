@@ -516,6 +516,7 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
         DoneLine(state.doneTitle?.takeIf { active }, state.turboSummary)
         ErrorLine(listOfNotNull(state.error, state.addedNotice).joinToString("\n").ifEmpty { null })
         state.waitingShares.forEach { share -> WaitingShareRow(share, controller) }
+        state.unsentNotice?.let { UnsentRow(it, controller) }
         Spacer(Modifier.weight(1f))
         AnimatedContent(
             when {
@@ -530,6 +531,18 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
                 2 -> MainButton("Send more", controller::dismissDone)
                 else -> Spacer(Modifier.fillMaxWidth().height(0.dp))
             }
+        }
+    }
+}
+
+/** Shares lost to an earlier end of FastShare: said once, kept until the person closes it. */
+@Composable
+private fun UnsentRow(message: String, controller: TransferController) {
+    LaunchedEffect(message) { controller.unsentShown() }
+    Card(radius = 20) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(message, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            androidx.compose.material3.TextButton(onClick = controller::dismissUnsent) { Text("OK", color = Color.White) }
         }
     }
 }

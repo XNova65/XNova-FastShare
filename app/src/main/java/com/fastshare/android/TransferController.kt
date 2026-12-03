@@ -467,11 +467,11 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 linkMode = com.fastshare.android.model.LinkMode.of(prefs.getString("linkMode", null)),
                 history = com.fastshare.android.model.HistoryStore.load(app))
         }
-        // Shares that were waiting when FastShare was last ended: their files can't be opened any more, so say so, once.
-        com.fastshare.android.model.ShareTargets.unsentMessage(prefs.getString(UNSENT_NOTE, null))?.let { message ->
-            _state.update { it.copy(error = message) }
-        }
-        prefs.edit().remove(UNSENT_NOTE).apply()
+        // Shares that were waiting when FastShare was last ended: their files can't be opened any more. This often starts in the
+        // background with no screen, so the note is kept (added to any not shown yet) until the screen has shown it.
+        val unsent = com.fastshare.android.model.ShareTargets.mergeUnsent(prefs.getString(UNSENT_SHOW, null), prefs.getString(UNSENT_NOTE, null))
+        prefs.edit().remove(UNSENT_NOTE).putString(UNSENT_SHOW, unsent).apply()
+        _state.update { it.copy(unsentNotice = com.fastshare.android.model.ShareTargets.unsentMessage(unsent)) }
         ble = com.fastshare.android.turbo.BleLinkService(app)
         watchNetwork(app)
         watchBluetooth(app)
@@ -1065,6 +1065,19 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     /** The waiting share whose own send is running now. */
     @Volatile private var queuedSendRunning: Long? = null
     private val UNSENT_NOTE = "unsentShares"
+    /** Shares lost to an earlier end of FastShare that the screen has not shown yet. */
+    private val UNSENT_SHOW = "unsentSharesToShow"
+
+    /** The screen shows the note about shares lost to an earlier end: it need not be kept any more. */
+    fun unsentShown() {
+        appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.remove(UNSENT_SHOW)?.apply()
+    }
+
+    /** The person closed that note. */
+    fun dismissUnsent() {
+        unsentShown()
+        _state.update { it.copy(unsentNotice = null) }
+    }
 
     /** Certificate fingerprints of the devices the running send goes to, by the id each announced. */
     private val sendingFingerprints = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -1091,21 +1104,35 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val queued = queuedSendRunning
         queuedSendRunning = null
         if (queued != null) {
-            // A waiting share's own send: it leaves the line only now, and only if all of it got through.
-            if (delivered != null) waitingShares.finished(queued, sent = true) else backInLine(queued)
+            // A waiting share's own send: it leaves the line only now, and only if all of its own files got through (files
+            // added to that send and left over stay chosen, as for any send).
+            val share = waitingShares.sending?.takeIf { it.id == queued }
+            if (share != null && com.fastshare.android.transfer.WaitingShares.shareDelivered(share.files, lastLeftOver)) {
+                waitingShares.finished(queued, sent = true)
+            } else backInLine(queued, afterItsSend = true)
         }
         if (delivered == null) waitingShares.all.forEach { heldBack.add(it.id) }
         showWaiting()
         sendWaiting()
     }
 
-    /** A waiting share's send did not get through (cancelled, not found, failed): it goes back to its place in the line. */
-    private fun backInLine(id: Long) {
+    /**
+     * A waiting share's send did not get through (cancelled, not found, failed): it goes back to its place in the line. Its
+     * files are listed again, so they are not also left chosen. [afterItsSend]: what is chosen is what its own send left,
+     * so its files are taken out of that. Otherwise only its own list is, if it is still the one chosen: files chosen since
+     * belong to someone else's choice, even when some are the same.
+     */
+    private fun backInLine(id: Long, afterItsSend: Boolean = false) {
         val share = waitingShares.sending?.takeIf { it.id == id } ?: return
         waitingShares.finished(id, sent = false)
         heldBack.add(id)
-        // Its files are listed again, so they are not also left chosen (other files that are chosen stay).
-        _state.update { s -> s.copy(selectedFiles = s.selectedFiles.filterNot { it in share.files }) }
+        _state.update { s ->
+            when {
+                afterItsSend -> s.copy(selectedFiles = s.selectedFiles.filterNot { it in share.files })
+                s.selectedFiles === share.files -> s.copy(selectedFiles = emptyList())
+                else -> s
+            }
+        }
         showWaiting()
     }
 
@@ -1138,6 +1165,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val s = _state.value
         when {
             s.busy -> _state.update { it.copy(error = "Wait for the current transfer to finish.") }
+            latestShare != null -> _state.update { it.copy(error = "Wait until FastShare has found the device it is looking for.") }
             !freeForWaiting() -> _state.update { it.copy(error = "Send or clear the chosen files first.") }
             else -> waitingShares.start(id)?.let { heldBack.remove(it.id); startWaiting(it) }
         }
@@ -1150,7 +1178,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     }
 
     private fun startWaiting(share: com.fastshare.android.transfer.WaitingShares.Share<SelectedFile, TrustedDevice>) {
-        val context = appContext ?: return
+        val context = appContext ?: return waitingShares.finished(share.id, sent = false)
         val token = Any()
         latestShare = token
         pendingReceiver = null
@@ -1162,7 +1190,13 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         }
         showWaiting()
         Thread({
-            if (!sendWhenFound(context, share.target, share.files, token, queued = share.id)) backInLine(share.id)
+            // Whatever happens, a share whose send did not start is never left half out of the line.
+            var started = false
+            try {
+                started = sendWhenFound(context, share.target, share.files, token, queued = share.id)
+            } finally {
+                if (!started) backInLine(share.id)
+            }
         }, "FastShare-WaitingShare").start()
     }
 

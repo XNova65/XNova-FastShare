@@ -121,4 +121,29 @@ class ShareTargetsTest {
     @Test fun aWaitingShareWhoseDeviceIsNotFoundSaysItKeepsWaiting() {
         assertEquals("Laptop isn't nearby right now. Your files are waiting for it.", ShareTargets.stillWaiting("Laptop"))
     }
+
+    @Test fun theSavedNoteIsSmallWhateverIsWaiting() {
+        val many = (1..30).map { "Device $it" to it }
+        val message = ShareTargets.unsentMessage(ShareTargets.unsentNote(many))!!
+        assertEquals(ShareTargets.UNSENT_LIMIT, message.lines().size)
+        assertTrue(message.lines().first().startsWith("1 file for Device 1 "))
+        val long = ShareTargets.unsentMessage(ShareTargets.unsentNote(listOf("x".repeat(500) to 2)))!!
+        assertEquals("2 files for ${"x".repeat(ShareTargets.UNSENT_NAME_LIMIT)} weren't sent. Share them again.", long)
+    }
+
+    @Test fun notesFromSeveralRestartsAddUpUntilShownAndStaySmall() {
+        val first = ShareTargets.unsentNote(listOf("Laptop" to 1))
+        val second = ShareTargets.unsentNote(listOf("Desk PC" to 2))
+        assertEquals("1 file for Laptop wasn't sent. Share it again.\n2 files for Desk PC weren't sent. Share them again.",
+            ShareTargets.unsentMessage(ShareTargets.mergeUnsent(first, second)))
+        assertEquals(first, ShareTargets.mergeUnsent(first, null))
+        assertEquals(first, ShareTargets.mergeUnsent(null, first))
+        assertEquals(first, ShareTargets.mergeUnsent("damaged", first))
+        assertNull(ShareTargets.mergeUnsent(null, ShareTargets.unsentNote(emptyList())))
+        assertNull(ShareTargets.mergeUnsent(null, null))
+        val full = ShareTargets.unsentNote((1..20).map { "Old $it" to 1 })
+        val merged = ShareTargets.unsentMessage(ShareTargets.mergeUnsent(full, second))!!
+        assertEquals(ShareTargets.UNSENT_LIMIT, merged.lines().size)
+        assertTrue("the newest are kept", merged.lines().last().contains("Desk PC"))
+    }
 }

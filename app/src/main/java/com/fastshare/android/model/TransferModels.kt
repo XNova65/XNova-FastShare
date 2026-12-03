@@ -143,6 +143,8 @@ data class UiState(
     val addedNotice: String? = null,
     /** Files shared to a paired device while the phone was busy, each share waiting in line for its own device. */
     val waitingShares: List<WaitingShareInfo> = emptyList(),
+    /** Shares that were waiting when FastShare was last ended, said once on screen; kept until the screen has shown it. */
+    val unsentNotice: String? = null,
 ) {
     /** True while files are moving or a link is being set up. */
     val busy: Boolean get() = sending || turboActive || transfer != null || receivingSoon || multiSend?.running == true

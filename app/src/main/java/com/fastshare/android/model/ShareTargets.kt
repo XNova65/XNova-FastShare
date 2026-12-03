@@ -54,23 +54,38 @@ object ShareTargets {
 
     fun waitingLine(count: Int, name: String): String = "Waiting: ${if (count == 1) "1 file" else "$count files"} for $name"
 
-    /** What is kept of the waiting shares in case FastShare is ended: each device's name and how many files, nothing else. */
+    /** The most waiting shares the saved note keeps, and the longest device name in it. */
+    const val UNSENT_LIMIT = 20
+    const val UNSENT_NAME_LIMIT = 40
+
+    /**
+     * What is kept of the waiting shares in case FastShare is ended: each device's name and how many files, nothing else,
+     * for at most [UNSENT_LIMIT] shares.
+     */
     fun unsentNote(shares: List<Pair<String, Int>>): String = kotlinx.serialization.json.buildJsonArray {
-        shares.forEach { (name, count) ->
+        shares.take(UNSENT_LIMIT).forEach { (name, count) ->
             add(kotlinx.serialization.json.buildJsonObject {
-                put("name", kotlinx.serialization.json.JsonPrimitive(name))
+                put("name", kotlinx.serialization.json.JsonPrimitive(name.take(UNSENT_NAME_LIMIT)))
                 put("count", kotlinx.serialization.json.JsonPrimitive(count))
             })
         }
     }.toString()
 
+    /** Notes left by several ends of FastShare that were not shown yet, together; the newest kept when there are too many. */
+    fun mergeUnsent(older: String?, newer: String?): String? {
+        val all = unsentEntries(older).orEmpty() + unsentEntries(newer).orEmpty()
+        return if (all.isEmpty()) null else unsentNote(all.takeLast(UNSENT_LIMIT))
+    }
+
     /** What to say about the shares in a [note] left from before FastShare was ended; null when there is nothing to say. */
-    fun unsentMessage(note: String?): String? = runCatching {
+    fun unsentMessage(note: String?): String? = unsentEntries(note)?.joinToString("\n") { (name, count) ->
+        if (count == 1) "1 file for $name wasn't sent. Share it again." else "$count files for $name weren't sent. Share them again."
+    }?.ifEmpty { null }
+
+    private fun unsentEntries(note: String?): List<Pair<String, Int>>? = runCatching {
         kotlinx.serialization.json.Json.parseToJsonElement(note ?: return null).jsonArray.map { item ->
-            val name = item.jsonObject.getValue("name").jsonPrimitive.content
-            val count = item.jsonObject.getValue("count").jsonPrimitive.int
-            if (count == 1) "1 file for $name wasn't sent. Share it again." else "$count files for $name weren't sent. Share them again."
-        }.joinToString("\n").ifEmpty { null }
+            item.jsonObject.getValue("name").jsonPrimitive.content to item.jsonObject.getValue("count").jsonPrimitive.int
+        }
     }.getOrNull()
 
     fun stillWaiting(name: String) = "$name isn't nearby right now. Your files are waiting for it."

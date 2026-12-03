@@ -102,4 +102,10 @@ class WaitingSharesTest {
         assertFalse("the same names chosen again are not what was sent", WaitingShares.mayReplaceChosen(listOf("a", "b"), sent))
         assertFalse(WaitingShares.mayReplaceChosen(sent, null))
     }
+
+    @Test fun aShareCountsAsDeliveredWhenNoneOfItsOwnFilesIsLeftOver() {
+        assertTrue(WaitingShares.shareDelivered(listOf("photo"), leftOver = emptyList()))
+        assertTrue("only files added later are left", WaitingShares.shareDelivered(listOf("photo"), leftOver = listOf("added")))
+        assertFalse(WaitingShares.shareDelivered(listOf("photo", "video"), leftOver = listOf("video")))
+    }
 }
