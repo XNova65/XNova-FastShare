@@ -24,7 +24,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class FxPhase { ARRIVING, RECEIVING, DONE, FAILED }
-enum class FxMode { STAGE, BAR }
+/** CARD: over another app, once the bar has shown it is done, the received card takes over from it. */
+enum class FxMode { STAGE, BAR, CARD }
 
 data class FxFile(val name: String, val size: Long, val mime: String, val kind: FileKind)
 
@@ -92,6 +93,7 @@ object ReceiveFx {
     private var stage: OverlayWindow? = null
     private var bar: OverlayWindow? = null
     private var edge: OverlayWindow? = null
+    private var card: OverlayWindow? = null
     private var developing: Job? = null
     private var startedAt = 0L
     private var app: Context? = null
@@ -129,7 +131,8 @@ object ReceiveFx {
             tone = Content.toneOf(files.firstOrNull()?.kind ?: FileKind.OTHER),
             trusted = trusted, senderIsPhone = senderIsPhone, direct = direct,
         )
-        main.post { showWindows(appContext, mode) }
+        // A received card still up from the last transfer makes way for this one's bar.
+        main.post { card?.close(); card = null; showWindows(appContext, mode) }
         FxHaptics.incoming(appContext)
         startDeveloping(appContext)
     }
@@ -163,9 +166,13 @@ object ReceiveFx {
         }
     }
 
-    fun finish(context: Context, savedUri: Uri?, savedMime: String) {
+    /**
+     * The files are saved. [sender] and [offered] describe them for the received card when no bar was showing
+     * (the receive began on a locked phone or with FastShare in front, or the bar was swiped away).
+     */
+    fun finish(context: Context, savedUri: Uri?, savedMime: String, sender: String = "", offered: List<OfferedFile> = emptyList()) {
         val appContext = context.applicationContext
-        if (!_state.value.visible) return
+        if (!_state.value.visible) { cardWithoutBar(appContext, sender, offered, savedUri, savedMime); return }
         developing?.cancel()
         val took = (System.currentTimeMillis() - startedAt) / 1000f
         _state.update { it.copy(savedUri = savedUri, savedMime = savedMime, took = took) }
@@ -194,7 +201,135 @@ object ReceiveFx {
             FxHaptics.success(appContext)
             main.removeCallbacks(autoHide)
             main.postDelayed(autoHide, if (_state.value.mode == FxMode.STAGE) 8_000 else 6_000)
+            // Over another app the bar shows it is done as always, then steps aside for the received card.
+            if (_state.value.mode == FxMode.BAR && surface(appContext) == ReceivedSurface.DROP_CARD) {
+                val session = _state.value.session
+                // Found while the bar shows it is done, so Share can start straight from the card.
+                lookUpShareUris(appContext, session)
+                delay(ReceivedSurface.BAR_DONE_BEFORE_CARD_MS)
+                if (stillDoneInBar(session) && surface(appContext) == ReceivedSurface.DROP_CARD) showCard(appContext, session)
+            }
         }
+    }
+
+    /**
+     * No bar was showing while the files arrived: when the card is wanted now, it drops in on its own with the
+     * details filled in here. Locked, on the home screen, in FastShare or without the overlay: the notification alone.
+     */
+    private fun cardWithoutBar(appContext: Context, sender: String, offered: List<OfferedFile>, savedUri: Uri?, savedMime: String) {
+        if (offered.isEmpty()) return
+        val surface = surface(appContext, onHome = HomeDetector.onHomeScreen(appContext))
+        AppLog.i("Received with no bar showing: $surface")
+        if (surface != ReceivedSurface.DROP_CARD) return
+        val files = offered.map { FxFile(it.name, it.size, it.mimeType, FileKind.of(it.name, it.mimeType, it.folder != null)) }
+        val total = files.sumOf { it.size }
+        val session = System.currentTimeMillis()
+        main.removeCallbacks(autoHide)
+        _state.value = FxState(
+            visible = true, mode = FxMode.CARD, phase = FxPhase.DONE, sender = sender, files = files,
+            fromFolder = offered.any { it.folder != null }, completed = total, total = total, fileFraction = 1f, session = session,
+            tone = Content.toneOf(files.first().kind), savedUri = savedUri, savedMime = savedMime,
+        )
+        loadContent(appContext, savedUri)
+        scope.launch {
+            lookUpShareUris(appContext, session).join()
+            main.post {
+                val now = _state.value
+                if (!now.visible || now.session != session || now.mode != FxMode.CARD) return@post
+                // FastShare may have come to the front, or the phone been locked, while the files were being found.
+                if (surface(appContext) != ReceivedSurface.DROP_CARD) { dismiss(); return@post }
+                putUpCard(appContext)
+                FxHaptics.success(appContext)
+            }
+        }
+    }
+
+    /** Where the end of this receive shows; with the bar up, the home screen was handled before this is asked. */
+    private fun surface(context: Context, onHome: Boolean = false) = ReceivedSurface.choose(
+        cardOn = ReceivedDropCard.enabled(context),
+        overlayAllowed = Settings.canDrawOverlays(context),
+        locked = !HomeDetector.inUse(context),
+        onHome = onHome,
+        appInFront = com.fastshare.android.TransferController.shared.appVisible,
+    )
+
+    private fun stillDoneInBar(session: Long) = _state.value.let {
+        it.visible && it.session == session && it.phase == FxPhase.DONE && it.mode == FxMode.BAR && !it.expanded && session != acceptCameAt
+    }
+
+    /** The bar slides away with its own exit, and once it has gone the card drops in: one of them at a time. Main thread. */
+    private fun showCard(context: Context, session: Long) {
+        main.removeCallbacks(autoHide)
+        _state.update { it.copy(mode = FxMode.CARD, expanded = false) }
+        main.postDelayed({
+            val now = _state.value
+            if (!now.visible || now.session != session || now.mode != FxMode.CARD) return@postDelayed
+            putUpCard(context)
+        }, BAR_EXIT_MS)
+    }
+
+    /** Main thread. Any other effect window still attached goes first, so only the card is on screen. */
+    private fun putUpCard(context: Context) {
+        stage?.close(); stage = null; bar?.close(); bar = null; edge?.close(); edge = null
+        val window = card ?: ReceivedDropCard.window(context).also { card = it }
+        val up = window.show()
+        AppLog.i("Received card: ${if (up) "dropped from the top" else "could not be shown"}")
+        main.removeCallbacks(autoHide)
+        if (up) main.postDelayed(autoHide, CARD_IDLE_MS)
+        else { card = null; dismiss() }
+    }
+
+    /** The saved files Share hands on, for the session they belong to. */
+    @Volatile private var shareUris: Pair<Long, List<Uri>>? = null
+
+    private fun lookUpShareUris(appContext: Context, session: Long): Job = scope.launch {
+        val now = _state.value
+        if (now.session != session) return@launch
+        val names = now.files.map { it.name }
+        val found = runCatching { Previews.findSaved(appContext, names) }.getOrDefault(emptyMap())
+        shareUris = session to ReceivedSurface.shareUris(names, found, now.savedUri)
+    }
+
+    /** The session whose done bar was showing when an Accept card came; that bar doesn't turn into a card. */
+    @Volatile private var acceptCameAt = 0L
+
+    /** An Accept card is about to drop in: the received card goes first, and a bar that is done won't become one. */
+    fun makeWayForAccept() = main.post {
+        val now = _state.value
+        if (!now.visible) return@post
+        if (now.mode == FxMode.CARD) dismiss()
+        else if (now.phase == FxPhase.DONE) acceptCameAt = now.session
+    }
+
+    /** The received card was let go without being swiped away: it leaves after [CARD_IDLE_MS] untouched. */
+    fun cardIdle() {
+        main.removeCallbacks(autoHide)
+        if (_state.value.visible && _state.value.mode == FxMode.CARD) main.postDelayed(autoHide, CARD_IDLE_MS)
+    }
+
+    /** The received card's Open: one file opens straight away, several open FastShare's received view. */
+    fun openReceived(context: Context) {
+        if (ReceivedSurface.opensInApp(_state.value.files.size)) openApp(context) else open(context)
+    }
+
+    /**
+     * The received card's Share: the Android share sheet with every saved file. Started while the card is still on
+     * screen (Android 15+ lets an app start an activity from the background only while its overlay is visible),
+     * then the card goes. Main thread.
+     */
+    fun share(context: Context) {
+        val now = _state.value
+        val uris = shareUris?.takeIf { it.first == now.session }?.second ?: listOfNotNull(now.savedUri)
+        if (uris.isEmpty()) AppLog.w("Couldn't find the received files to share")
+        else {
+            val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+                else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            send.setType(ReceivedSurface.shareType(now.files.map { it.mime })).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            send.clipData = android.content.ClipData.newRawUri(null, uris[0]).apply { uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) } }
+            val chooser = Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(chooser) }.onFailure { AppLog.w("Couldn't share the received files", it) }
+        }
+        dismiss()
     }
 
     @Volatile private var lastPreviewLoad = 0L
@@ -213,6 +348,9 @@ object ReceiveFx {
 
     private const val ARRIVING_MS = 750L
     private const val SWEEP_MS = 1_050L
+    /** The bar's exit (240 ms) and the edge light's fade (300 ms) have played before the card drops in. */
+    private const val BAR_EXIT_MS = 320L
+    private const val CARD_IDLE_MS = 6_000L
 
     /** Reads what actually arrived (pictures, words, cells, entries) so it's ready when "Saved" appears. */
     private fun loadContent(appContext: Context, savedUri: Uri?) {
@@ -266,8 +404,8 @@ object ReceiveFx {
         // Let the exit animation play before the windows go.
         main.postDelayed({
             if (_state.value.visible) return@postDelayed
-            stage?.close(); bar?.close(); edge?.close()
-            stage = null; bar = null; edge = null
+            stage?.close(); bar?.close(); edge?.close(); card?.close()
+            stage = null; bar = null; edge = null; card = null
         }, 350)
     }
 
@@ -294,7 +432,8 @@ object ReceiveFx {
     }
 
     fun openApp(context: Context) {
-        context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        runCatching { context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
+            .onFailure { AppLog.w("Couldn't open FastShare", it) }
         dismiss()
     }
 

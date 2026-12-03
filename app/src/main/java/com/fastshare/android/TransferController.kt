@@ -800,7 +800,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         if (appVisible) Haptics.done(context)
         else {
             TransferService.notifyReceived(context, senderName, fileCount, totalBytes, firstSaved, firstName, firstMime)
-            com.fastshare.android.receive.ReceiveFx.finish(context, firstSaved, firstMime)
+            // The files are passed too, so the received card can still drop in when no bar was showing.
+            com.fastshare.android.receive.ReceiveFx.finish(context, firstSaved, firstMime, senderName, _state.value.incomingFiles)
         }
     }
 
@@ -2435,6 +2436,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         when (surface) {
             com.fastshare.android.receive.AcceptSurface.IN_APP_SHEET -> Unit
             com.fastshare.android.receive.AcceptSurface.DROP_CARD -> {
+                com.fastshare.android.receive.ReceiveFx.makeWayForAccept()
                 val answers = com.fastshare.android.receive.AcceptDropCard.Answers(::acceptOffer, ::rejectOffer, ::declineAndBlock)
                 com.fastshare.android.receive.AcceptDropCard.show(context, offer, deadline, OFFER_TIMEOUT_MILLIS, answers) { up ->
                     // Only quiet once the card is really up; if it couldn't be shown the notification pops up as before.
