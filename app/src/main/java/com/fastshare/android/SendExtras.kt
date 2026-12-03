@@ -181,22 +181,28 @@ private fun thumbnail(context: Context, uri: Uri): Bitmap? = runCatching {
     }
 }.getOrNull()
 
-/** "Remove location from photos": on unless turned off, and remembered. */
+/**
+ * "Include location" under the chosen files, small and quiet as in Quick Share. Off: photos go as copies without where
+ * they were taken. Ticked: they go untouched, for this send only.
+ */
 @Composable
-fun RemoveLocationRow(checked: Boolean, enabled: Boolean, working: Boolean, onChange: (Boolean) -> Unit) {
+fun IncludeLocationTick(checked: Boolean, enabled: Boolean, working: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).heightIn(min = 60.dp)
-            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp))
+            .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange)
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text("Remove location from photos", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Text(if (working) "Removing location…" else "Sends a copy without where it was taken. Not for folders.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-        }
-        // The row handles the tap, so the switch only shows the state.
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+        // The row handles the tap, so the box only shows the state.
+        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled,
+            colors = androidx.compose.material3.CheckboxDefaults.colors(
+                checkedColor = Color.White, checkmarkColor = Color(0xFF101318), uncheckedColor = Color.White.copy(alpha = 0.6f),
+            ))
+        Text(
+            if (working && !checked) "Removing location…" else "Include location",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp,
+            modifier = Modifier.weight(1f).padding(start = 12.dp),
+        )
     }
 }
 

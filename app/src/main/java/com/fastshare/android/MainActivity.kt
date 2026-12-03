@@ -570,6 +570,15 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
         RecentPhotosStrip(state.selectedFiles.takeIf { state.doneTitle == null }.orEmpty(), enabled = choosing, controller::originalUri, controller::toggleRecentPhoto)
         FilesCard(state.selectedFiles, enabled = !state.busy && state.doneTitle == null, onPick, controller::clearSelection,
             controller::removeSelected, controller::removeSelectedFolder)
+        // Quick Share's "Include location": shown only when photos are chosen; off unless ticked for this send.
+        val showTick = state.doneTitle == null && remember(state.selectedFiles) {
+            com.fastshare.android.model.PhotoPrivacy.showsLocationTick(state.selectedFiles.map {
+                com.fastshare.android.model.PhotoPrivacy.Chosen(it.name, it.mimeType, inFolder = it.folder != null)
+            })
+        }
+        AnimatedVisibility(showTick) {
+            IncludeLocationTick(state.includeLocation, enabled = choosing, working = state.cleaningPhotos, onChange = controller::setIncludeLocation)
+        }
         state.contactDraft?.let { ContactDraftCard(it, state.contactDraftComplete, controller) }
         com.fastshare.android.tap.TapToShare(state)
         AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy) {
@@ -581,7 +590,6 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
         AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy && state.contactDraft == null) {
             SendContactButton(pickContact)
         }
-        RemoveLocationRow(state.removeLocation, enabled = choosing, working = state.cleaningPhotos, onChange = controller::setRemoveLocation)
         AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy && state.trustedDevices.isNotEmpty()) {
             // The app has focus here, so it may read the clipboard; the text goes to the paired device last sent to.
             val context = LocalContext.current

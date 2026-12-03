@@ -9,7 +9,7 @@ object PhotoPrivacy {
     private val inPlaceExtensions = setOf("heic", "heif", "dng")
     private val inPlaceTypes = setOf("image/heic", "image/heif", "image/x-adobe-dng")
 
-    /** Shown when a folder is chosen while the switch is on: its photos are sent as they are. */
+    /** Shown when a folder is chosen (location not included): its photos are sent as they are. */
     const val FOLDER_NOTICE = "Photos in a folder keep their location."
 
     /** Photos whose location is taken out of the copy that is sent. Videos and the rest go as they are. */
@@ -201,8 +201,17 @@ object PhotoPrivacy {
      * Whether a send has to wait for the chosen photos to be cleaned. Only when this phone sends: receiving (a PC calling,
      * an accepted offer) never waits.
      */
-    fun sendMustWait(phoneSends: Boolean, cleaning: Boolean, switchOn: Boolean, uncleaned: Boolean): Boolean =
-        phoneSends && (cleaning || (switchOn && uncleaned))
+    fun sendMustWait(phoneSends: Boolean, cleaning: Boolean, removing: Boolean, uncleaned: Boolean): Boolean =
+        phoneSends && (cleaning || (removing && uncleaned))
+
+    /** A chosen file as far as the location tick cares: its name, its type and whether it came in a folder. */
+    data class Chosen(val name: String, val mime: String, val inFolder: Boolean)
+
+    /**
+     * Whether the Send tab shows "Include location": only when the chosen files include photos whose location would be
+     * removed (photos in a folder are sent as they are, so they don't count).
+     */
+    fun showsLocationTick(files: List<Chosen>): Boolean = files.any { !it.inFolder && isCleanable(it.name, it.mime) }
 
     private fun contains(buffer: ByteArray, end: Int, pattern: ByteArray): Boolean {
         var i = 0
@@ -223,13 +232,13 @@ object PhotoPrivacy {
     }
 
     /**
-     * The one rule for every send: a photo leaves the phone uncleaned only if the switch is off at the moment it is sent.
-     * With [switchOn], files that [needsCleaning] are [clean]ed first (photos swapped for copies, those that can't be
+     * The one rule for every send: a photo leaves the phone uncleaned only if "Include location" is ticked at the moment it
+     * is sent. When [removing] (not ticked), files that [needsCleaning] are [clean]ed first (photos swapped for copies, those that can't be
      * cleaned left out); if cleaning fails outright, every file that still needs it is left out, never sent unchecked.
      * Returns the files to send and how many were left out for their location.
      */
-    fun <F> beforeSending(files: List<F>, switchOn: Boolean, needsCleaning: (F) -> Boolean, clean: (List<F>) -> Pair<List<F>, Int>): Pair<List<F>, Int> {
-        if (!switchOn || files.none(needsCleaning)) return files to 0
+    fun <F> beforeSending(files: List<F>, removing: Boolean, needsCleaning: (F) -> Boolean, clean: (List<F>) -> Pair<List<F>, Int>): Pair<List<F>, Int> {
+        if (!removing || files.none(needsCleaning)) return files to 0
         return runCatching { clean(files) }.getOrElse {
             val kept = files.filterNot(needsCleaning)
             kept to files.size - kept.size

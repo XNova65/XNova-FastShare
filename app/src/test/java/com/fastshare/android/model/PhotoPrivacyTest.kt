@@ -55,6 +55,20 @@ class PhotoPrivacyTest {
     }
 
     @Test
+    fun theLocationTickShowsOnlyForChosenPhotos() {
+        val photo = PhotoPrivacy.Chosen("IMG_1.jpg", "image/jpeg", inFolder = false)
+        val heic = PhotoPrivacy.Chosen("IMG_2.heic", "", inFolder = false)
+        val video = PhotoPrivacy.Chosen("clip.mp4", "video/mp4", inFolder = false)
+        val folderPhoto = PhotoPrivacy.Chosen("IMG_3.jpg", "image/jpeg", inFolder = true)
+        assertTrue(PhotoPrivacy.showsLocationTick(listOf(video, photo)))
+        assertTrue(PhotoPrivacy.showsLocationTick(listOf(heic)))
+        assertFalse(PhotoPrivacy.showsLocationTick(listOf(video)))
+        // Photos in a folder go as they are, so the tick would change nothing.
+        assertFalse(PhotoPrivacy.showsLocationTick(listOf(folderPhoto, video)))
+        assertFalse(PhotoPrivacy.showsLocationTick(emptyList()))
+    }
+
+    @Test
     fun otherFilesAreSentAsTheyAre() {
         assertFalse(PhotoPrivacy.isCleanable("clip.mp4", "video/mp4"))
         assertFalse(PhotoPrivacy.isCleanable("anim.gif", "image/gif"))
@@ -86,13 +100,13 @@ class PhotoPrivacyTest {
     @Test
     fun withTheSwitchOffWhenSentPhotosGoAsTheyAre() {
         var cleaned = false
-        assertEquals(photos to 0, PhotoPrivacy.beforeSending(photos, switchOn = false, needsCleaning = ::needs) { cleaned = true; it to 0 })
+        assertEquals(photos to 0, PhotoPrivacy.beforeSending(photos, removing = false, needsCleaning = ::needs) { cleaned = true; it to 0 })
         assertFalse(cleaned)
     }
 
     @Test
     fun withTheSwitchOnWhenSentPhotosAreCleanedFirstAndThoseThatCantBeAreLeftOut() {
-        val result = PhotoPrivacy.beforeSending(photos, switchOn = true, needsCleaning = ::needs) { files ->
+        val result = PhotoPrivacy.beforeSending(photos, removing = true, needsCleaning = ::needs) { files ->
             files.filter { it != "b.jpg" }.map { if (needs(it)) "$it (copy)" else it } to 1
         }
         assertEquals(listOf("a.jpg (copy)", "notes.txt") to 1, result)
@@ -102,13 +116,13 @@ class PhotoPrivacyTest {
     fun nothingToCleanMeansNoCleaning() {
         var cleaned = false
         val plain = listOf("notes.txt")
-        assertEquals(plain to 0, PhotoPrivacy.beforeSending(plain, switchOn = true, needsCleaning = ::needs) { cleaned = true; it to 0 })
+        assertEquals(plain to 0, PhotoPrivacy.beforeSending(plain, removing = true, needsCleaning = ::needs) { cleaned = true; it to 0 })
         assertFalse(cleaned)
     }
 
     @Test
     fun whenCleaningFailsOutrightEveryPhotoThatNeedsItIsLeftOutNeverSentUnchecked() {
-        val result = PhotoPrivacy.beforeSending(photos, switchOn = true, needsCleaning = ::needs) { throw java.io.IOException("worker gone") }
+        val result = PhotoPrivacy.beforeSending(photos, removing = true, needsCleaning = ::needs) { throw java.io.IOException("worker gone") }
         assertEquals(listOf("notes.txt") to 2, result)
     }
 }

@@ -87,10 +87,10 @@ class PhotoScanBoundsTest {
     @Test
     fun onlySendsWaitForCleaning() {
         // Receiving (a PC calling, an accepted offer) never waits and never starts cleaning.
-        assertFalse(PhotoPrivacy.sendMustWait(phoneSends = false, cleaning = true, switchOn = true, uncleaned = true))
-        assertTrue(PhotoPrivacy.sendMustWait(phoneSends = true, cleaning = true, switchOn = false, uncleaned = false))
-        assertTrue(PhotoPrivacy.sendMustWait(phoneSends = true, cleaning = false, switchOn = true, uncleaned = true))
-        assertFalse(PhotoPrivacy.sendMustWait(phoneSends = true, cleaning = false, switchOn = false, uncleaned = true))
-        assertFalse(PhotoPrivacy.sendMustWait(phoneSends = true, cleaning = false, switchOn = true, uncleaned = false))
+        assertFalse(PhotoPrivacy.sendMustWait(phoneSends = false, cleaning = true, removing = true, uncleaned = true))
+        assertTrue(PhotoPrivacy.sendMustWait(phoneSends = true, cleaning = true, removing = false, uncleaned = false))
+        assertTrue(PhotoPrivacy.sendMustWait(phoneSends = true, cleaning = false, removing = true, uncleaned = true))
+        assertFalse(PhotoPrivacy.sendMustWait(phoneSends = true, cleaning = false, removing = false, uncleaned = true))
+        assertFalse(PhotoPrivacy.sendMustWait(phoneSends = true, cleaning = false, removing = true, uncleaned = false))
     }
 }
