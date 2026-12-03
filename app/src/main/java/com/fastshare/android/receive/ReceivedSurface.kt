@@ -20,6 +20,13 @@ enum class ReceivedSurface {
     IN_APP;
 
     companion object {
+        /** How long the liquid bar shows its own done state before it steps aside for the card. */
+        const val BAR_DONE_BEFORE_CARD_MS = 1_800L
+
+        /** What Share hands on: every saved file in the order they arrived, or at least the first one saved. */
+        fun <T> shareUris(names: List<String>, found: Map<String, T>, firstSaved: T?): List<T> =
+            names.mapNotNull { found[it] }.ifEmpty { listOfNotNull(firstSaved) }
+
         fun choose(cardOn: Boolean, overlayAllowed: Boolean, locked: Boolean, onHome: Boolean, appInFront: Boolean): ReceivedSurface = when {
             appInFront -> IN_APP
             locked -> NOTIFICATION_ONLY

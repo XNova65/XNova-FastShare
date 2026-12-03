@@ -74,6 +74,18 @@ class ReceivedSurfaceTest {
     }
 
     @Test
+    fun shareUrisFollowTheFileOrderAndFallBackToTheFirstSaved() {
+        val found = mapOf("b.jpg" to "uri-b", "a.jpg" to "uri-a")
+        assertEquals(listOf("uri-a", "uri-b"), ReceivedSurface.shareUris(listOf("a.jpg", "b.jpg", "c.pdf"), found, "first"))
+        assertEquals(listOf("first"), ReceivedSurface.shareUris(listOf("a.jpg"), emptyMap<String, String>(), "first"))
+        assertEquals(emptyList<String>(), ReceivedSurface.shareUris(listOf("a.jpg"), emptyMap<String, String>(), null))
+    }
+
+    @Test
+    fun theBarShowsItIsDoneForAMomentBeforeTheCard() =
+        assertTrue(ReceivedSurface.BAR_DONE_BEFORE_CARD_MS in 1_000L..6_000L)
+
+    @Test
     fun shareTypeIsTheNarrowestCommonOne() {
         assertEquals("image/jpeg", ReceivedSurface.shareType(listOf("image/jpeg", "image/jpeg")))
         assertEquals("image/*", ReceivedSurface.shareType(listOf("image/jpeg", "image/png")))
