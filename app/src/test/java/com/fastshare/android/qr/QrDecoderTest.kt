@@ -55,6 +55,20 @@ class QrDecoderTest {
     }
 
     @Test
+    fun readsTheRealTurboLinkInHardConditions() {
+        // The codes the PC actually draws: a full Turbo link at level M (version 11 and up).
+        val text = "fastshare://turbo?v=2&mode=recv&ssid=FastShare-7Q2K&psk=4f8b2c1e9d0a7b3c5e6f1a2b&host=192.168.137.1" +
+            "&port=45231&sid=0123456789abcdef0123456789abcdef&fp=" + "ab".repeat(32) + "&name=DESKTOP-4KJ2"
+        val code = QrEncoder.encode(text, QrLevel.M)
+        assertTrue("version ${code.version}", code.version >= 11)
+        for (px in listOf(2.5, 3.0, 4.0, 5.0)) {
+            val scene = Scene(modulePx = px, angleDegrees = 7.0, keystone = 0.1, blurSigma = 0.8, noiseSigma = 6.0)
+            assertEquals("$px px", text, read(code, scene))
+        }
+        assertEquals("steep tilt", text, read(code, Scene(modulePx = 4.0, angleDegrees = 7.0, keystone = 0.15, blurSigma = 0.8, noiseSigma = 6.0)))
+    }
+
+    @Test
     fun readsAtAnyRotation() {
         val (text, code) = code(4, QrLevel.M)
         for (angle in listOf(0.0, 90.0, 180.0, 270.0, 7.0, -7.0, 33.0, 45.0, 135.0, 200.0)) {
