@@ -1241,12 +1241,14 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         if (!_state.value.removeLocation || !locationCopies.needsCleaning(share.files)) return share.files
         AppLog.i("Phase: removing location from the photos of a waiting share")
         val (cleaned, leftOut) = runCatching {
-            selectionWorker.submit<Pair<List<SelectedFile>, Int>> { withoutLocation(context, share.files) }.get()
+            // The share takes its copies on the selection thread itself, so no clean-up queued meanwhile can delete them first.
+            selectionWorker.submit<Pair<List<SelectedFile>, Int>> {
+                withoutLocation(context, share.files).also { (copies, _) -> waitingShares.replace(share.id, copies) }
+            }.get()
         }.getOrElse {
             AppLog.w("Couldn't remove location from a waiting share", it)
             return null
         }
-        waitingShares.replace(share.id, cleaned)
         val notice = if (leftOut > 0) com.fastshare.android.model.PhotoPrivacy.leftOutNotice(leftOut) else null
         if (cleaned.isEmpty()) {
             // Nothing left that may go: the share is over, rather than tried again and again.
