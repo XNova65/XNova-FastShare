@@ -411,11 +411,10 @@ fun IncomingSheet(offer: IncomingOffer?, canTrust: Boolean, onAccept: () -> Unit
                             Box(Modifier.size(36.dp)) { Box(Modifier.requiredSize(60.dp).align(Alignment.Center).graphicsLayer { scaleX = 0.6f; scaleY = 0.6f }) { SenderBadge(senderIsPhone) } }
                             Text(current.senderName, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
-                        note(3)
+                        note(Int.MAX_VALUE)
                         Text("wants to share · $summary", color = Muted, fontSize = 13.sp, textAlign = if (sideBySide) TextAlign.Start else TextAlign.Center)
                         if (snap) Text("Your turn. Snap twice to catch.", color = Color(0xFFCDB8FF), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                         previews()
-                        if (riskyNote != null) note(Int.MAX_VALUE)
                         links()
                         Spacer(Modifier.height(4.dp))
                     }
