@@ -21,7 +21,7 @@ Every release is approved for signing by hand. Everyone with these roles uses mu
 
 ## Privacy
 
-See [PRIVACY.md](PRIVACY.md). FastShare sends nothing about you to anyone: files go directly between your own devices, and the only internet request is the optional update check to GitHub.
+See [PRIVACY.md](PRIVACY.md). FastShare sends nothing about you to anyone: files go directly between devices you choose (devices you haven't paired only after you accept), and the only internet request is the optional update check to GitHub.
 
 ## Reporting a problem
 
