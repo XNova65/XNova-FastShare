@@ -188,7 +188,7 @@ private fun thumbnail(context: Context, uri: Uri): Bitmap? = runCatching {
 @Composable
 fun IncludeLocationTick(checked: Boolean, enabled: Boolean, working: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).glass(FsShape.Chip, shine = false).clip(FsShape.Chip)
             .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
