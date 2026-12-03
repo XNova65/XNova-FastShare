@@ -1,6 +1,7 @@
 package com.fastshare.android.tap
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -96,6 +97,14 @@ class HandoverRecordTest {
     fun addressesThatCannotBeAPhoneOnTheWiFiAreRefused() {
         for (bad in listOf("127.0.0.1", "0.0.0.0", "169.254.3.4", "255.255.255.255", "224.0.0.251")) {
             assertNull(bad, HandoverRecord.decode(record.copy(address = bad).encode()))
+        }
+    }
+
+    @Test
+    fun theReceiverChecksItsOwnAddressByTheSameRule() {
+        assertTrue(HandoverRecord.isUsableAddress("192.168.1.42"))
+        for (bad in listOf("999.1.1.1", "127.0.0.1", "169.254.3.4", "fe80::1", "1.2.3", "+1.2.3.4", "")) {
+            assertFalse(bad, HandoverRecord.isUsableAddress(bad))
         }
     }
 

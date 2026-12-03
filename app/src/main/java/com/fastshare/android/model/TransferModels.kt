@@ -142,6 +142,8 @@ data class UiState(
     val tapHolding: Boolean = false,
     /** Tap to Share: the send that is running started with the phones touching. */
     val sendingByTap: Boolean = false,
+    /** Tap to Share: a phone that isn't paired was touched; "Send to <name>?" waits for the person. */
+    val tapConfirm: NearbyReceiver? = null,
 ) {
     /** True while files are moving or a link is being set up. */
     val busy: Boolean get() = sending || turboActive || transfer != null || receivingSoon || multiSend?.running == true

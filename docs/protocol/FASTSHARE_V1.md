@@ -53,3 +53,13 @@ JSON property names are camelCase. `type` is required on every object. `protocol
 - An unexpected disconnect retains private partial data and session metadata for reconnect. Explicit cancellation sends the zero chunk terminator followed by a `cancel` control frame, which removes the private partial session.
 - File IDs are random. Display names are sanitized to a single safe filename; remote paths are never accepted. Duplicate names receive a deterministic numeric suffix.
 - Empty files use `sizeBytes=0`, a `fileStart` with zero body length, and the SHA-256 of the empty byte sequence.
+
+## Tap to Share (Android, NFC)
+
+Phone to phone only. The receiving phone answers as a card (host card emulation, AID category `other`, only with the screen on and unlocked, only while its receiver runs); the sending phone reads it in reader mode. Nothing here replaces the session above: the send that follows uses the normal flow, pinned to the handed-over fingerprint, and a phone that isn't paired is still asked to accept.
+
+- AID `F0 46 53 48 41 52 45` ("FSHARE" after F0).
+- SELECT `00 A4 04 00 07 <AID> 00` → `46 53 <version>` (`"FS"`, currently 1) `90 00`.
+- HANDOVER `80 10 00 00 20 <sender certificate fingerprint, 32 bytes> 00` → record `90 00`, or `69 85` when the receiver won't take files from that sender now (busy, receiver off, blocked, or "Only my devices" and not paired). Malformed commands get `67 00`, `6A 82`, `6D 00` or `6E 00`.
+- Record v1, big-endian: version (1) · flags (1: bit 0 Wi-Fi address present, bit 1 can host a Wi-Fi Direct link) · device id (16) · session id (16) · certificate fingerprint (32) · one-time token (16) · [IPv4 (4) · port (2) if bit 0] · name length (1, at most 64) · name (UTF-8). At most 256 bytes; trailing bytes are ignored so later versions can append fields. The record holds only what the Wi-Fi beacon already announces: it must never carry a secret.
+- The sender sends once per touch: a touched phone is ignored while a send to it runs and for 8 seconds after it ends.

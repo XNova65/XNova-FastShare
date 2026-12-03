@@ -13,6 +13,10 @@ import java.nio.charset.CodingErrorAction
  * version (1) · flags (1: bit 0 has a Wi-Fi address, bit 1 can host a Wi-Fi Direct link) · device id (16) · session id (16) ·
  * certificate fingerprint (32) · token (16) · [IPv4 address (4) · port (2), only with bit 0] · name length (1) · name (UTF-8).
  * Bytes after the name are ignored, so a later version can add fields at the end.
+ *
+ * Never put a secret in here. Any reader that touches the phone gets it, and the "Only my devices" check before handing it over
+ * trusts the fingerprint the reader claims (paired fingerprints are public in the Wi-Fi beacon). That is fine only because
+ * everything here is already in the beacon. [canHostDirectLink] is informational for now: every send still starts on the Wi-Fi.
  */
 data class HandoverRecord(
     val deviceId: String,
@@ -78,6 +82,9 @@ data class HandoverRecord(
                 canHostDirectLink = flags and FLAG_HOSTS_LINK != 0,
             )
         }
+
+        /** Whether [text] is an IPv4 address that can go in a record (the same rule [decode] applies). */
+        fun isUsableAddress(text: String): Boolean = ipv4(text)?.let(::reachableAddress) != null
 
         private fun hex(buffer: ByteBuffer, count: Int): String = Hex.encode(ByteArray(count).also(buffer::get))
 

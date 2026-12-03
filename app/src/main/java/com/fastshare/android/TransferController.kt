@@ -1296,7 +1296,14 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     /** Tap to Share: the touched phone won't take files from this one now (it's busy, or takes files only from its own devices). */
     fun tapRefused() {
         AppLog.i("Phase: the touched phone isn't taking files from this one now")
-        _state.update { if (it.busy || it.selectedFiles.isEmpty()) it else it.copy(error = "The other phone can't take files from this one right now.") }
+        tapProblem("The other phone can't take files from this one right now.")
+    }
+
+    /** Tap to Share: the touched phone has a newer FastShare whose answer this one can't read. */
+    fun tapNeedsUpdate() = tapProblem("The other phone has a newer FastShare. Update FastShare here to tap it.")
+
+    private fun tapProblem(message: String) {
+        _state.update { if (it.busy || it.selectedFiles.isEmpty()) it else it.copy(error = message) }
     }
 
     /** Tap to Share: tokens already acted on, so phones held together send once, not every time they are read. */
@@ -1308,25 +1315,48 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
      */
     fun sendByTap(record: com.fastshare.android.tap.HandoverRecord) {
         val state = _state.value
-        if (state.selectedFiles.isEmpty() || state.busy || state.doneTitle != null) return
+        if (state.selectedFiles.isEmpty() || state.busy || state.doneTitle != null || state.tapConfirm != null) return
         // A device id is the first half of the certificate fingerprint; anything else did not come from FastShare.
         if (record.deviceId != record.certificateFingerprint.take(32)) return
-        if (!tapTokens.use(record.token)) return
+        val fingerprint = record.certificateFingerprint
+        // Phones held together are read again and again: one touch, one send (or one question).
+        if (!tapSendOnce.mayStart(fingerprint) || !tapTokens.use(record.token)) return
         AppLog.i("Phase: phones touched (receiver on Wi-Fi = ${record.address != null}, can host a link = ${record.canHostDirectLink})")
         val address = record.address
         if (address == null) {
+            tapSendOnce.ended(fingerprint)
             _state.update { it.copy(error = "${record.displayName} isn't on Wi-Fi. Connect both phones to the same Wi-Fi and try again.") }
             return
         }
-        val known = state.nearbyReceivers.firstOrNull { it.certificateFingerprint == record.certificateFingerprint }
+        val known = state.nearbyReceivers.firstOrNull { it.certificateFingerprint == fingerprint }
         // What the touch just said is the freshest way to reach it; the name and photo already shown stay.
         val receiver = NearbyReceiver(record.deviceId, known?.displayName ?: record.displayName, address, record.port, record.sessionId,
-            record.certificateFingerprint, "android", known?.avatarTag)
+            fingerprint, "android", known?.avatarTag)
+        tapSendOnce.started(fingerprint)
+        // Your own phone: at once. Any other phone: the person sees who it is first, since anything can answer a touch.
+        if (trust?.get(fingerprint) != null) startTapSend(receiver)
+        else _state.update { it.copy(tapConfirm = receiver) }
+    }
+
+    /** Tap to Share: the answer to "Send to <name>?" for a phone that isn't paired. */
+    fun answerTapConfirm(send: Boolean) {
+        val receiver = _state.value.tapConfirm ?: return
+        _state.update { it.copy(tapConfirm = null) }
+        if (send) startTapSend(receiver) else tapSendOnce.ended(receiver.certificateFingerprint)
+    }
+
+    private fun startTapSend(receiver: NearbyReceiver) {
+        // Listed while it is sent to, so the sending screen can name it; the next scan keeps it only if it is really nearby.
         _state.update { s ->
             s.copy(nearbyReceivers = (s.nearbyReceivers.filterNot { it.deviceId == receiver.deviceId } + receiver).sortedBy { it.displayName.lowercase() })
         }
         sendTo(receiver, viaTap = true)
+        // It didn't start (nothing chosen any more, or a file can't be read): the touch is over.
+        if (!_state.value.sendingByTap) tapSendOnce.ended(receiver.certificateFingerprint)
     }
+
+    /** Tap to Share: one send per touch, by the touched phone's certificate. */
+    private val tapSendOnce = com.fastshare.android.tap.TapSendOnce()
 
     /**
      * Tap to Share, receiving side: what to hand over to a phone touching this one, or null to stay silent. Only while the receiver
@@ -1347,7 +1377,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         return com.fastshare.android.tap.HandoverRecord(
             deviceId = session.deviceId, displayName = session.displayName, sessionId = session.sessionId,
             certificateFingerprint = session.certificateFingerprint, token = com.fastshare.android.tap.TapTokens.newToken(),
-            address = session.address.takeIf { it.matches(Regex("""\d{1,3}(\.\d{1,3}){3}""")) }, port = session.port,
+            address = session.address.takeIf(com.fastshare.android.tap.HandoverRecord::isUsableAddress), port = session.port,
             canHostDirectLink = wifiDirect && TurboLink.isSupported(),
         )
     }
@@ -1385,6 +1415,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                     it.copy(addedCount = null, turboActive = false, turboStatus = null, sending = false, viaDirectLink = false, sendingByTap = false,
                         activeDeviceId = if (it.doneTitle != null) it.activeDeviceId else null)
                 }
+                // Done, declined, failed or stopped: the touched phone stays quiet a moment, so a touch still held doesn't send again.
+                if (viaTap) tapSendOnce.ended(receiver.certificateFingerprint)
             }
         }, "FastShare-TapToSend").start()
     }

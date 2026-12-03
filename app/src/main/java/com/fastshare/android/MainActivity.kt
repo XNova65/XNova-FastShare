@@ -435,6 +435,7 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
                     onCancel = { controller.finishSnapSend(send = false, withSnap = false) },
                 )
             }
+            com.fastshare.android.tap.TapConfirmSheet(state, controller::answerTapConfirm)
             PairingDialog(state.pairingPrompt, controller::answerPairing)
         }
             AnimatedVisibility(state.turboScanning, enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {

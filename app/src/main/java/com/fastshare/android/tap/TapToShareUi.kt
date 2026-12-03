@@ -47,7 +47,26 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
+import com.fastshare.android.FsShape
 import com.fastshare.android.glass
+import com.fastshare.android.groupBytes
 import com.fastshare.android.model.UiState
 import com.fastshare.android.receive.ReceiveFx
 
@@ -100,8 +119,65 @@ fun TapToShare(state: UiState) {
                 .padding(horizontal = 4.dp, vertical = 6.dp),
         )
     }
+    // While this phone listens it can't be read itself, so the other phone must not have files chosen too.
+    AnimatedVisibility(listening && !state.tapHolding, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+        Text(
+            "Or hold it to another phone to send. That phone shouldn't have files chosen.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+        )
+    }
     AnimatedVisibility(listening && state.tapHolding, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
         HoldSteady()
+    }
+}
+
+/**
+ * Tap to Share with a phone that isn't paired: anything can answer a touch, so the person sees who it is before any file goes.
+ * Same glass sheet as the rest of the app; paired phones never see it.
+ */
+@Composable
+fun TapConfirmSheet(state: UiState, onAnswer: (Boolean) -> Unit) {
+    val target = state.tapConfirm
+    var shown by remember { mutableStateOf(target) }
+    if (target != null) shown = target
+    if (target != null) BackHandler { onAnswer(false) }
+    AnimatedVisibility(target != null, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)).clickable(remember { MutableInteractionSource() }, null) { onAnswer(false) })
+    }
+    Box(Modifier.fillMaxSize().navigationBarsPadding(), contentAlignment = Alignment.BottomCenter) {
+        AnimatedVisibility(
+            target != null,
+            enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessLow)) { it } + fadeIn(tween(120)),
+            exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(180)),
+        ) {
+            val receiver = shown ?: return@AnimatedVisibility
+            val files = state.selectedFiles
+            Column(
+                Modifier.fillMaxWidth().padding(12.dp).glass(RoundedCornerShape(34.dp), strength = 1.6f).padding(horizontal = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Spacer(Modifier.height(12.dp))
+                Box(Modifier.size(40.dp, 5.dp).clip(CircleShape).background(Color(0x40FFFFFF)))
+                Spacer(Modifier.height(18.dp))
+                Text("Send to ${receiver.displayName}?", fontWeight = FontWeight.SemiBold, fontSize = 22.sp, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(6.dp))
+                val count = if (files.size == 1) "1 file" else "${files.size} files"
+                Text("Not paired · $count · ${groupBytes(files.sumOf { it.size })}", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(18.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TextButton(onClick = { onAnswer(false) }, modifier = Modifier.weight(1f).height(54.dp).glass(FsShape.Round), shape = FsShape.Round) {
+                        Text("Cancel", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Color.White)
+                    }
+                    Button(onClick = { onAnswer(true) }, modifier = Modifier.weight(1f).height(54.dp), shape = FsShape.Round,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF101318))) {
+                        Text("Send", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
     }
 }
 

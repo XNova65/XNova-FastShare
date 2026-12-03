@@ -52,9 +52,10 @@ object TapReader {
             holding = true
             controller.tapHolding(true)
             val answer = isoDep.transceive(TapApdu.handoverRequest(TransferTls.identity().fingerprint))
+            val newer = TapApdu.body(selected)[2] > HandoverRecord.VERSION
             when (TapApdu.status(answer)) {
                 TapApdu.SW_OK -> HandoverRecord.decode(TapApdu.body(answer))?.let(controller::sendByTap)
-                    ?: AppLog.w("Tap to Share: the other phone's answer could not be read")
+                    ?: if (newer) controller.tapNeedsUpdate() else AppLog.w("Tap to Share: the other phone's answer could not be read")
                 else -> controller.tapRefused()
             }
         } catch (error: Exception) {
