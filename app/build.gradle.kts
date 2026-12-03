@@ -93,7 +93,10 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
     // Double Snap (optional, off by default): hand tracking on the device, and the phone's own lock for the owner check.
-    implementation("com.google.mediapipe:tasks-vision:0.10.14")
+    implementation("com.google.mediapipe:tasks-vision:0.10.14") {
+        // MediaPipe lists AutoValue's code generator as a run-time library; it is only used when compiling, never in the app.
+        exclude(group = "com.google.auto.value", module = "auto-value")
+    }
     implementation("androidx.biometric:biometric:1.1.0")
     // Remove location from photos: the GPS data is taken out of a private copy before it is sent.
     implementation("androidx.exifinterface:exifinterface:1.3.7")
