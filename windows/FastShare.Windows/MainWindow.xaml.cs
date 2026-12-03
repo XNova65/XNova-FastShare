@@ -11,7 +11,7 @@ using System.Windows.Threading;
 using FastShare.Windows.Background;
 using FastShare.Windows.Networking;
 using Microsoft.Win32;
-using QRCoder;
+using FastShare.Windows.Qr;
 
 namespace FastShare.Windows;
 
@@ -1431,20 +1431,8 @@ public partial class MainWindow : Window
         return (label, brush);
     }
 
-    private static BitmapImage RenderQr(string text)
-    {
-        using var generator = new QRCodeGenerator();
-        using var data = generator.CreateQrCode(text, QRCodeGenerator.ECCLevel.M);
-        var png = new PngByteQRCode(data).GetGraphic(8);
-        var image = new BitmapImage();
-        using var stream = new MemoryStream(png);
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.StreamSource = stream;
-        image.EndInit();
-        image.Freeze();
-        return image;
-    }
+    // FastShare's own QR maker: level M, 8 px per module, 4-module quiet zone, black on white.
+    private static BitmapSource RenderQr(string text) => QrImage.Render(text, QrLevel.M, 8);
 
     // ---- Direct link with a code: for devices that can't see each other on a network ----
     private async void TurboSend_Click(object sender, RoutedEventArgs e)

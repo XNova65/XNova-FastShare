@@ -8,7 +8,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 The Windows installer, the portable app and the program files of FastShare, built by the release workflow in this repository (`.github/workflows/release.yml`) from the source code at the tagged commit. Nothing is signed by hand, and nothing built outside that workflow is signed.
 
-Files from other open-source projects that FastShare bundles (for example Velopack and QRCoder) keep their own authors' signatures, or none; they are not signed with this certificate.
+Files from other open-source projects that FastShare bundles (for example Velopack) keep their own authors' signatures, or none; they are not signed with this certificate.
 
 ## Team and roles
 
