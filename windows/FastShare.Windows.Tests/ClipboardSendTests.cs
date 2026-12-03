@@ -72,11 +72,13 @@ public sealed class ClipboardSendTests
     }
 
     [Fact]
-    public void TheShortcutReadsCtrlAltC()
+    public void ShortcutsReadAsWindowsWritesThem()
     {
         Assert.Equal("Ctrl+Alt+C", Hotkey.Describe(Hotkey.ModControl | Hotkey.ModAlt, 'C'));
-        Assert.Equal("Ctrl+Alt+C", Hotkey.Describe(Hotkey.DefaultModifiers, Hotkey.DefaultKey));
         Assert.Equal("Ctrl+Shift+Win+V", Hotkey.Describe(Hotkey.ModControl | Hotkey.ModShift | Hotkey.ModWin, 'V'));
+        Assert.Equal("Ctrl+Shift+F12", Hotkey.Describe(Hotkey.ModControl | Hotkey.ModShift, 0x7B));
+        Assert.Equal("Ctrl+Shift+F1", Hotkey.Describe(Hotkey.ModControl | Hotkey.ModShift, 0x70));
+        Assert.Equal("Ctrl+Shift+Insert", Hotkey.Describe(Hotkey.ModControl | Hotkey.ModShift, 0x2D));
     }
 
     [Theory]

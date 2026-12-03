@@ -4,7 +4,7 @@ using System.Windows.Interop;
 namespace FastShare.Windows.Background;
 
 /// <summary>
-/// A shortcut that works in any app (Send clipboard: Ctrl+Alt+C). It listens on a hidden message-only window, so it costs
+/// A shortcut that works in any app (Send clipboard, with the keys picked in Settings; off until then). It listens on a hidden message-only window, so it costs
 /// nothing until pressed. If another app already uses the keys, it stays off and <see cref="Available"/> says so.
 /// </summary>
 public sealed class Hotkey : IDisposable
@@ -17,9 +17,6 @@ public sealed class Hotkey : IDisposable
     private const int WmHotkey = 0x0312;
     private const int Id = 0x4653; // "FS"
 
-    public const uint DefaultModifiers = ModControl | ModAlt;
-    public const uint DefaultKey = 'C';
-
     private readonly HwndSource? _window;
     private readonly Action _pressed;
 
@@ -30,7 +27,7 @@ public sealed class Hotkey : IDisposable
     public string Keys { get; }
 
     /// <summary>Registers the shortcut. Must be created on the UI thread; never throws.</summary>
-    public Hotkey(Action pressed, uint modifiers = DefaultModifiers, uint key = DefaultKey)
+    public Hotkey(Action pressed, uint modifiers, uint key)
     {
         _pressed = pressed;
         Keys = Describe(modifiers, key);
@@ -61,7 +58,7 @@ public sealed class Hotkey : IDisposable
         return IntPtr.Zero;
     }
 
-    /// <summary>"Ctrl+Alt+C": the keys in the order Windows writes them.</summary>
+    /// <summary>"Ctrl+Shift+F12": the keys in the order Windows writes them.</summary>
     public static string Describe(uint modifiers, uint key)
     {
         var parts = new List<string>();
@@ -69,7 +66,12 @@ public sealed class Hotkey : IDisposable
         if ((modifiers & ModShift) != 0) parts.Add("Shift");
         if ((modifiers & ModAlt) != 0) parts.Add("Alt");
         if ((modifiers & ModWin) != 0) parts.Add("Win");
-        parts.Add(((char)key).ToString());
+        parts.Add(key switch
+        {
+            >= 0x70 and <= 0x87 => $"F{key - 0x6F}",
+            0x2D => "Insert",
+            _ => ((char)key).ToString(),
+        });
         return string.Join("+", parts);
     }
 

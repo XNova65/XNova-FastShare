@@ -1256,9 +1256,12 @@ public partial class MainWindow : Window
     private void ShowClipboardSettings()
     {
         if (_host is not { } host) return;
+        var saved = ClipboardShortcut.ToRegister(host.Settings.ClipboardShortcut);
+        foreach (var choice in ClipboardShortcutChoices.Children.OfType<System.Windows.Controls.RadioButton>())
+            choice.IsChecked = string.Equals(choice.Tag as string, saved?.Id ?? "", StringComparison.Ordinal);
         var hotkey = (Application.Current as App)?.ClipboardHotkey;
-        var keys = hotkey?.Keys ?? Hotkey.Describe(Hotkey.DefaultModifiers, Hotkey.DefaultKey);
-        ClipboardKeysText.Text = hotkey?.Available == true ? keys : $"{keys} is unavailable: another app uses it";
+        ClipboardKeysText.Text = saved is null ? "Off"
+            : hotkey?.Available == true ? $"On: {hotkey.Keys}" : $"{saved.Keys} is unavailable: another app uses it";
         var history = History.All;
         var target = LastTarget.Pick(host.Trust.All, history);
         var lastUsed = target is not null && history.Any(entry => !entry.Received && string.Equals(entry.Peer, target.Name, StringComparison.CurrentCultureIgnoreCase));
@@ -1279,6 +1282,18 @@ public partial class MainWindow : Window
         AppLog.Info($"Let my phones lock this PC: {(host.Settings.LetPhonesLockPc ? "on" : "off")}");
         try { host.Settings.Save(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AppLog.Warn("Couldn't save settings", error); }
+    }
+
+    /// <summary>Settings → Clipboard → shortcut: saved, and registered (or let go) at once.</summary>
+    private void ClipboardShortcut_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is not { } host || sender is not FrameworkElement { Tag: string id }) return;
+        host.Settings.ClipboardShortcut = ClipboardShortcut.ToRegister(id)?.Id;
+        AppLog.Info($"Send clipboard shortcut: {ClipboardShortcut.ToRegister(host.Settings.ClipboardShortcut)?.Keys ?? "off"}");
+        try { host.Settings.Save(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AppLog.Warn("Couldn't save settings", error); }
+        (Application.Current as App)?.ApplyClipboardShortcut(host.Settings.ClipboardShortcut);
+        ShowClipboardSettings();
     }
 
     private void CopyReceivedText_Click(object sender, RoutedEventArgs e)

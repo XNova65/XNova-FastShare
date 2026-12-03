@@ -43,6 +43,11 @@ public sealed class AppSettings
     public bool ShowNetSpeed { get; set; }
     /// <summary>A paired phone may lock this PC (Lock this PC on the phone). On by default; strangers never can.</summary>
     public bool LetPhonesLockPc { get; set; } = true;
+    /// <summary>
+    /// Send clipboard's shortcut (an id from the static ClipboardShortcut.Choices), or null: off, the default. Earlier
+    /// versions always used Ctrl+Alt+C and saved nothing, so they start with it off too.
+    /// </summary>
+    public string? ClipboardShortcut { get; set; }
 
     public static AppSettings Load(string path)
     {

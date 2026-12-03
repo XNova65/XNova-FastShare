@@ -23,8 +23,20 @@ public partial class App : Application
     private Toasts? _toasts;
     private Ui.NetSpeedMeter? _netMeter;
 
-    /// <summary>Send clipboard's shortcut, for Settings to show. Null until FastShare has started.</summary>
+    /// <summary>Send clipboard's shortcut, for Settings to show. Null while it is off.</summary>
     public Hotkey? ClipboardHotkey => _hotkey;
+
+    /// <summary>
+    /// Registers Send clipboard's shortcut for the saved choice, or none at all when it is off: the keys are free for every
+    /// other app until the person picks some in Settings.
+    /// </summary>
+    public void ApplyClipboardShortcut(string? saved)
+    {
+        _hotkey?.Dispose();
+        _hotkey = null;
+        if (ClipboardShortcut.ToRegister(saved) is { } choice)
+            _hotkey = new Hotkey(() => _ = SendClipboardAsync(), choice.Modifiers, choice.Key);
+    }
     private EventWaitHandle? _showSignal;
     private RegisteredWaitHandle? _showWait;
     private Forms.NotifyIcon? _tray;
@@ -135,8 +147,8 @@ public partial class App : Application
             Dispatcher.InvokeAsync(() => FinishReceiveAsync(summary, paths, text));
         };
         CreateTray();
-        // Ctrl+Alt+C anywhere: send what you copied to your phone.
-        _hotkey = new Hotkey(() => _ = SendClipboardAsync());
+        // Send what you copied to your phone with a shortcut, only if one was picked in Settings (off by default).
+        ApplyClipboardShortcut(host.Settings.ClipboardShortcut);
         try { host.Settings.ApplyStartAtLogin(); }
         catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException) { }
         // The right-click submenu lists paired devices, most recently sent to first: keep it current, off the UI thread.
