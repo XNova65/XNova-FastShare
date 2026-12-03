@@ -93,6 +93,39 @@ public sealed class LockPcFlowTests : IDisposable
         var answer = await AskAsync(session, phone);
 
         Assert.False(answer.Locked);
-        Assert.Equal(LockPcReason.Off, answer.Reason);
+        Assert.Equal(LockPcReason.Failed, answer.Reason);
+    }
+
+    [Fact]
+    public async Task APhoneThatWasRemovedIsRefused()
+    {
+        await using var server = Receiver(new PcLockGate(_locker, () => true));
+        var session = await server.StartAsync();
+        using var phone = DeviceIdentity.CreateEphemeral();
+        _trust.Add(phone.Fingerprint, "Redmi", null, 0);
+        _trust.Remove(phone.Fingerprint);
+
+        var answer = await AskAsync(session, phone);
+
+        Assert.Equal(LockPcReason.NotPaired, answer.Reason);
+        Assert.Equal(0, _locker.Calls);
+    }
+
+    [Fact]
+    public async Task ABadRequestClosesTheConnectionAndNeverLocks()
+    {
+        await using var server = Receiver(new PcLockGate(_locker, () => true));
+        var session = await server.StartAsync();
+        using var phone = DeviceIdentity.CreateEphemeral();
+        _trust.Add(phone.Fingerprint, "Redmi", null, 0);
+        using var window = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var client = new TcpClient(AddressFamily.InterNetwork);
+        await client.ConnectAsync(IPAddress.Loopback, session.Port, window.Token);
+        await using var tls = await Pairing.AuthenticateAsync(client, session.CertificateFingerprint, phone, window.Token);
+
+        await ProtocolFrameCodec.WriteAsync(tls, "{\"type\":\"lockPc\""u8.ToArray(), window.Token);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => ProtocolFrameCodec.ReadAsync(tls, window.Token));
+        Assert.Equal(0, _locker.Calls);
     }
 }

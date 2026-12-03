@@ -59,7 +59,8 @@ public sealed class LanTransferServer : IAsyncDisposable
     private readonly PullShare? _pull;
     private readonly Func<byte[]?>? _ownAvatar;
     private readonly Func<bool>? _photoPublic;
-    // Lock the PC from a paired phone. Null (tests, code receivers): every request is refused and Windows is never asked.
+    // Lock the PC from a paired phone. Null (tests, code receivers): every request is refused ("failed", not "off", so the
+    // phone doesn't point at a switch that is on) and Windows is never asked.
     private readonly PcLockGate? _pcLock;
     private static readonly TimeSpan IdleLimit = TimeSpan.FromSeconds(60);
     // Connections run side by side, so a waiting prompt or a slow device never blocks the rest.
@@ -325,7 +326,7 @@ public sealed class LanTransferServer : IAsyncDisposable
         {
             ProtocolMessageCodec.Deserialize<LockPcRequestMessage>(firstPayload);
             var device = trusted ? _trust.Get(peerFingerprint) : null;
-            var answer = _pcLock?.Request(device) ?? new LockPcResultMessage("lockPcResult", false, device is null ? LockPcReason.NotPaired : LockPcReason.Off);
+            var answer = _pcLock?.Request(device) ?? new LockPcResultMessage("lockPcResult", false, device is null ? LockPcReason.NotPaired : LockPcReason.Failed);
             // The device's name and the outcome only: never a fingerprint or anything else about a stranger.
             Background.AppLog.Info(answer.Locked
                 ? $"{device!.Name} locked this PC{(answer.Reason == LockPcReason.AlreadyLocked ? " (it was already locked)" : "")}"

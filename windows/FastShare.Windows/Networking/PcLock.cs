@@ -22,7 +22,7 @@ public sealed class WorkstationLocker : IWorkstationLocker
 
 /// <summary>
 /// Decides whether a phone may lock this PC. Only a paired phone (its certificate proved over TLS), only while the person
-/// lets phones lock this PC, never a session that is already locked, and at most once every five seconds.
+/// lets phones lock this PC, and at most once every five seconds.
 /// </summary>
 public sealed class PcLockGate
 {
@@ -56,15 +56,20 @@ public sealed class PcLockGate
     public LockPcResultMessage Request(TrustedDevice? device)
     {
         if (device is null) return Refuse(LockPcReason.NotPaired);
+        bool wasLocked;
         lock (_gate)
         {
             if (!_allowed()) return Refuse(LockPcReason.Off);
-            if (_sessionLocked()) return new LockPcResultMessage("lockPcResult", true, LockPcReason.AlreadyLocked);
             var now = _nowMilliseconds();
             if (_lastLock is { } last && now - last < (long)MinimumGap.TotalMilliseconds) return Refuse(LockPcReason.TooSoon);
+            // Windows is always asked: the remembered lock state can be stale (a fast user switch, a remote session coming
+            // back, a missed event), and answering "locked" without locking would be the unsafe mistake. Locking a locked
+            // session does nothing. The state only decides the wording and whether to show the notice.
+            wasLocked = _sessionLocked();
             if (!_locker.Lock()) return Refuse(LockPcReason.Failed);
             _lastLock = now;
         }
+        if (wasLocked) return new LockPcResultMessage("lockPcResult", true, LockPcReason.AlreadyLocked);
         Locked?.Invoke(device);
         return new LockPcResultMessage("lockPcResult", true);
     }

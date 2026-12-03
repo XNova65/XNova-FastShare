@@ -80,9 +80,18 @@ object PcLockClient {
                 ProtocolMessages.parse(ProtocolMessageCodec.decode(ProtocolFrameCodec.read(socket.inputStream)))
             } catch (error: SocketTimeoutException) {
                 return PcLockOutcome.Unreachable
-            } catch (error: Exception) {
+            } catch (error: java.io.EOFException) {
                 // An older PC reads the request as a bad hello and closes the connection without an answer.
                 null
+            } catch (error: javax.net.ssl.SSLException) {
+                // The same close, as some TLS stacks report it.
+                null
+            } catch (error: IllegalArgumentException) {
+                // Not an answer this phone can read: a PC from another time.
+                null
+            } catch (error: Exception) {
+                // A reset or a fault on a PC that knows the request: it didn't lock, and an update wouldn't help.
+                return PcLockOutcome.Refused(null)
             }
             return parse(reply)
         }

@@ -92,14 +92,32 @@ public sealed class PcLockGateTests
     }
 
     [Fact]
-    public void ALockedSessionIsNotLockedAgain()
+    public void ASessionThatSeemsLockedIsStillLockedForReal()
     {
+        // The remembered state may be stale, so Windows is asked anyway; only the notice is skipped.
         _sessionLocked = true;
-        var answer = Gate().Request(Phone);
+        var gate = Gate();
+        var raised = false;
+        gate.Locked += _ => raised = true;
+
+        var answer = gate.Request(Phone);
 
         Assert.True(answer.Locked);
         Assert.Equal(LockPcReason.AlreadyLocked, answer.Reason);
-        Assert.Equal(0, _locker.Calls);
+        Assert.Equal(1, _locker.Calls);
+        Assert.False(raised);
+    }
+
+    [Fact]
+    public void WhenWindowsWontLockASessionThatSeemsLockedThePhoneIsNotToldItIsLocked()
+    {
+        _sessionLocked = true;
+        _locker.Works = false;
+
+        var answer = Gate().Request(Phone);
+
+        Assert.False(answer.Locked);
+        Assert.Equal(LockPcReason.Failed, answer.Reason);
     }
 
     [Fact]
