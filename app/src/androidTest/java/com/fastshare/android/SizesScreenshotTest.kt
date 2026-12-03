@@ -1,7 +1,12 @@
 package com.fastshare.android
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -61,5 +66,18 @@ class SizesScreenshotTest {
     @Test fun transferView() = shoot("transfer") {
         DevelopScreen(UiState(transfer = TransferProgress(4_200_000, 10_650_000, 42_000_000, "IMG_2042.jpg", receiving = true),
             incomingFiles = photos, lastSender = "Office PC"), onStop = {}, onDone = {}, onAdd = {}, onOpenDownloads = {})
+    }
+
+    @Test fun tapConfirm() = shoot("tapconfirm") {
+        com.fastshare.android.tap.TapConfirmSheet(UiState(
+            selectedFiles = photos.map { com.fastshare.android.model.SelectedFile(android.net.Uri.parse("content://shots/${it.name}"), it.name, it.size, it.mimeType) },
+            tapConfirm = com.fastshare.android.model.NearbyReceiver("id", "Galaxy A35 of someone with a long name", "10.0.0.2", 1, "s", "f", "android"),
+        )) {}
+    }
+
+    @Test fun tapHold() = shoot("taphold") {
+        Column(Modifier.fillMaxSize().padding(16.dp).contentColumn()) {
+            com.fastshare.android.tap.HoldSteady()
+        }
     }
 }
