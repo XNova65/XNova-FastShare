@@ -56,11 +56,11 @@ public partial class App : Application
         _instance = new Mutex(true, @"Local\FastShare.Instance", out var isFirst);
         _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FastShare.Show");
         // Started from "Send with FastShare" in Explorer's right-click menu.
-        var shellPaths = ShellMenu.PathsFrom(e.Args);
+        var (shellTarget, shellPaths) = ShellMenu.Parse(e.Args);
         if (!isFirst)
         {
             // Already running in the tray: hand it the files, or bring its window forward, instead of starting twice.
-            if (shellPaths.Length == 0 || !ShellMenu.HandOff(shellPaths))
+            if (shellPaths.Length == 0 || !ShellMenu.HandOff(shellPaths, shellTarget))
             {
                 ShellMenu.LetRunningCopyComeForward();
                 _showSignal.Set();
@@ -69,10 +69,10 @@ public partial class App : Application
             return;
         }
         // Listen at once: Explorer starts one copy per selected file, and the others hand their files here.
-        ShellMenu.Listen(paths => Dispatcher.InvokeAsync(() =>
+        ShellMenu.Listen((paths, target) => Dispatcher.InvokeAsync(() =>
         {
             ShowMainWindow();
-            _window?.SelectFromShell(paths);
+            _window?.SelectFromShell(paths, target);
         }));
         _showWait = ThreadPool.RegisterWaitForSingleObject(_showSignal,
             (_, _) => Dispatcher.InvokeAsync(ShowMainWindow), null, Timeout.Infinite, executeOnlyOnce: false);
@@ -136,12 +136,15 @@ public partial class App : Application
         _hotkey = new Hotkey(() => _ = SendClipboardAsync());
         try { host.Settings.ApplyStartAtLogin(); }
         catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException) { }
-        ShellMenu.Apply(host.Settings.ShowInExplorerMenu);
+        // The right-click submenu lists paired devices, most recently sent to first: keep it current, off the UI thread.
+        UpdateShellMenu();
+        host.Trust.Changed += UpdateShellMenu;
+        History.Changed += UpdateShellMenu;
         ApplyNetSpeedMeter(host.Settings.ShowNetSpeed);
 
         var background = e.Args.Contains("--background", StringComparer.OrdinalIgnoreCase) && shellPaths.Length == 0;
         if (!background) ShowMainWindow();
-        if (shellPaths.Length > 0) ShellMenu.Queue(shellPaths);
+        if (shellPaths.Length > 0) ShellMenu.Queue(shellPaths, shellTarget);
         await host.StartAsync();
         if (background) PowerProfile.EnterIdle();
         Updates.Shared.ReadyToRestart += version => Dispatcher.InvokeAsync(() =>
@@ -205,6 +208,12 @@ public partial class App : Application
             catch (System.Runtime.InteropServices.COMException error) { AppLog.Warn("Couldn't read the clipboard", error); }
         }
         return null;
+    }
+
+    /// <summary>Rewrites the right-click menu and "Send to" in the background (registry and disk work stay off the UI thread).</summary>
+    public void UpdateShellMenu()
+    {
+        if (Host is { } host) _ = Task.Run(() => ShellMenu.Update(host));
     }
 
     /// <summary>The shortcut was pressed: send the copied text to the paired phone last sent to, then say how it went.</summary>

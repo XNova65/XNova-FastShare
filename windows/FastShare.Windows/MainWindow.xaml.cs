@@ -449,19 +449,20 @@ public partial class MainWindow : Window
             _ = TurboCoordinator.RequestHoldAsync(peer, host.Identity, CancellationToken.None);
     }
 
-    internal void SetSelection(IEnumerable<string> paths)
+    /// <summary>Makes these the files to send. False when they weren't (nothing usable, too many, or added to the send running).</summary>
+    internal bool SetSelection(IEnumerable<string> paths)
     {
         var (files, folders) = LanTransferClient.ExpandSelection(paths);
-        if (files.Count == 0) return;
+        if (files.Count == 0) return false;
         if (_added.Running)
         {
             AddToSend(files, folders);
-            return;
+            return false;
         }
         if (files.Count > 10_000)
         {
             SelectedFilesSummary.Text = "Choose up to 10,000 files at a time.";
-            return;
+            return false;
         }
         AddedNotice = "";
         _selectedFiles.Clear();
@@ -479,6 +480,7 @@ public partial class MainWindow : Window
             _waitingForFiles = null;
             _ = SendToAsync(device);
         }
+        return true;
     }
 
     // Files added to the send that is running, to one device or to several (by fingerprint).
@@ -1297,14 +1299,66 @@ public partial class MainWindow : Window
         host.Settings.ShowInExplorerMenu = ExplorerMenuCheck.IsChecked == true;
         try { host.Settings.Save(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { AppLog.Warn("Couldn't save settings", error); }
-        ShellMenu.Apply(host.Settings.ShowInExplorerMenu);
+        (Application.Current as App)?.UpdateShellMenu();
     }
 
-    /// <summary>Files chosen with "Send with FastShare" in Explorer: ready to send, pick a device.</summary>
-    public void SelectFromShell(string[] paths)
+    /// <summary>
+    /// Files chosen with "Send with FastShare" in Explorer: sent straight to the paired device picked in its submenu, or
+    /// ready to send with a device to pick. A device that is no longer paired means picking. While a send to another device
+    /// is running, these wait for it to finish, so they never join a send to the wrong device.
+    /// </summary>
+    public void SelectFromShell(string[] paths, string? fingerprint = null)
     {
         SendNav.IsChecked = true;
-        SetSelection(paths);
+        var paired = fingerprint is not null && _host?.Trust.Get(fingerprint) is not null;
+        switch (ShellMenu.Decide(fingerprint, paired, ShellBusy, _sendingTo, _several is not null))
+        {
+            case ShellPick.Hold:
+                _heldShellSends.Enqueue((paths, fingerprint!));
+                if (!_heldShellTimer.IsEnabled)
+                {
+                    _heldShellTimer.Tick -= SendHeldShellFiles;
+                    _heldShellTimer.Tick += SendHeldShellFiles;
+                    _heldShellTimer.Start();
+                }
+                AppLog.Info("Right-click: files for another device wait for the send in progress");
+                return;
+            case ShellPick.SendNow:
+                if (!SetSelection(paths)) return;
+                RefreshDevices();
+                if (_rows.FirstOrDefault(row => row.Peer.CertificateFingerprint == fingerprint) is { } device) _ = SendToAsync(device);
+                return;
+            default:
+                // Choose: ready to send, pick a device. AddToRunning: the send going to that same device takes them.
+                SetSelection(paths);
+                return;
+        }
+    }
+
+    /// <summary>
+    /// A send is running, or the file dialog opened by clicking a device is up (the files chosen there go to that
+    /// device, so files picked for another device must not become the selection meanwhile).
+    /// </summary>
+    internal bool ShellBusy => _transferStop is not null || _added.Running || _waitingForFiles is not null;
+
+    internal DeviceRow? WaitingForFiles { get => _waitingForFiles; set => _waitingForFiles = value; }
+
+    internal int HeldShellSends => _heldShellSends.Count;
+
+    private readonly Queue<(string[] Paths, string Fingerprint)> _heldShellSends = new();
+    private readonly DispatcherTimer _heldShellTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+
+    /// <summary>The send in progress has finished: files picked meanwhile for another device go now, one batch at a time.</summary>
+    private void SendHeldShellFiles(object? sender, EventArgs e)
+    {
+        if (ShellBusy) return;
+        if (_heldShellSends.Count == 0)
+        {
+            _heldShellTimer.Stop();
+            return;
+        }
+        var (paths, fingerprint) = _heldShellSends.Dequeue();
+        SelectFromShell(paths, fingerprint);
     }
 
     private void StartAtLogin_Click(object sender, RoutedEventArgs e)
