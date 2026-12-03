@@ -1288,7 +1288,71 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     /** Double Snap: whether the send in progress was started with a double snap (marks the offer for catching). */
     @Volatile private var sendingWithSnap = false
 
-    fun sendTo(receiver: NearbyReceiver, withSnap: Boolean = false) {
+    /** Tap to Share, sending side: another phone is touching this one and is being read. */
+    fun tapHolding(holding: Boolean) {
+        _state.update { if (it.tapHolding == holding) it else it.copy(tapHolding = holding) }
+    }
+
+    /** Tap to Share: the touched phone won't take files from this one now (it's busy, or takes files only from its own devices). */
+    fun tapRefused() {
+        AppLog.i("Phase: the touched phone isn't taking files from this one now")
+        _state.update { if (it.busy || it.selectedFiles.isEmpty()) it else it.copy(error = "The other phone can't take files from this one right now.") }
+    }
+
+    /** Tap to Share: tokens already acted on, so phones held together send once, not every time they are read. */
+    private val tapTokens = com.fastshare.android.tap.TapTokens()
+
+    /**
+     * Tap to Share, sending side: the touched phone handed over how to reach it. Sends the chosen files there the usual way: to a
+     * paired phone as always, to any other phone only after it accepts, over the direct link when that is worth it.
+     */
+    fun sendByTap(record: com.fastshare.android.tap.HandoverRecord) {
+        val state = _state.value
+        if (state.selectedFiles.isEmpty() || state.busy || state.doneTitle != null) return
+        // A device id is the first half of the certificate fingerprint; anything else did not come from FastShare.
+        if (record.deviceId != record.certificateFingerprint.take(32)) return
+        if (!tapTokens.use(record.token)) return
+        AppLog.i("Phase: phones touched (receiver on Wi-Fi = ${record.address != null}, can host a link = ${record.canHostDirectLink})")
+        val address = record.address
+        if (address == null) {
+            _state.update { it.copy(error = "${record.displayName} isn't on Wi-Fi. Connect both phones to the same Wi-Fi and try again.") }
+            return
+        }
+        val known = state.nearbyReceivers.firstOrNull { it.certificateFingerprint == record.certificateFingerprint }
+        // What the touch just said is the freshest way to reach it; the name and photo already shown stay.
+        val receiver = NearbyReceiver(record.deviceId, known?.displayName ?: record.displayName, address, record.port, record.sessionId,
+            record.certificateFingerprint, "android", known?.avatarTag)
+        _state.update { s ->
+            s.copy(nearbyReceivers = (s.nearbyReceivers.filterNot { it.deviceId == receiver.deviceId } + receiver).sortedBy { it.displayName.lowercase() })
+        }
+        sendTo(receiver, viaTap = true)
+    }
+
+    /**
+     * Tap to Share, receiving side: what to hand over to a phone touching this one, or null to stay silent. Only while the receiver
+     * is running and nothing else is moving, and never to a sender this phone would turn away ("Only my devices", or blocked).
+     */
+    fun tapHandover(senderFingerprint: String): com.fastshare.android.tap.HandoverRecord? {
+        val context = appContext ?: return null
+        val state = _state.value
+        val session = state.receiverSession?.takeIf { server != null } ?: return null
+        val paired = trust?.get(senderFingerprint) != null
+        if (!paired && (onlyMyDevices() || com.fastshare.android.network.BlockList.get(context).isBlocked(senderFingerprint))) {
+            AppLog.i("Phase: touched by a phone that isn't one of mine: not answering")
+            return null
+        }
+        if (state.busy) return null
+        AppLog.i("Phase: touched by another phone: handing over how to reach this one")
+        val wifiDirect = context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WIFI_DIRECT)
+        return com.fastshare.android.tap.HandoverRecord(
+            deviceId = session.deviceId, displayName = session.displayName, sessionId = session.sessionId,
+            certificateFingerprint = session.certificateFingerprint, token = com.fastshare.android.tap.TapTokens.newToken(),
+            address = session.address.takeIf { it.matches(Regex("""\d{1,3}(\.\d{1,3}){3}""")) }, port = session.port,
+            canHostDirectLink = wifiDirect && TurboLink.isSupported(),
+        )
+    }
+
+    fun sendTo(receiver: NearbyReceiver, withSnap: Boolean = false, viaTap: Boolean = false) {
         val context = appContext ?: return
         val state = _state.value
         if (state.sending || state.turboActive || state.selectedFiles.isEmpty()) return
@@ -1303,7 +1367,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         addedLeftOut = 0
         addedFiles.begin(state.selectedFiles, listOf(receiver.deviceId))
         // The results of an earlier send to several give way, so this device's own progress shows.
-        _state.update { it.copy(addedCount = addedFiles.waiting, addedNotice = null, turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…", multiSend = null) }
+        _state.update { it.copy(addedCount = addedFiles.waiting, addedNotice = null, turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…", multiSend = null, sendingByTap = viaTap, tapHolding = false) }
         Thread({
             try {
                 // A file that can't be opened any more would fail mid-send (and leave the other side waiting).
@@ -1318,7 +1382,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 keepAdded(addedFiles.finish(emptyList(), stopped = true))
                 // Whatever happened, the screen is usable again: no device left stuck on "Connecting".
                 _state.update {
-                    it.copy(addedCount = null, turboActive = false, turboStatus = null, sending = false, viaDirectLink = false,
+                    it.copy(addedCount = null, turboActive = false, turboStatus = null, sending = false, viaDirectLink = false, sendingByTap = false,
                         activeDeviceId = if (it.doneTitle != null) it.activeDeviceId else null)
                 }
             }

@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">FastShare</string>
+    <string name="tap_service_description">FastShare tap to share</string>
 </resources>

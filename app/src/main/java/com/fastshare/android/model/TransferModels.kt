@@ -138,6 +138,10 @@ data class UiState(
     val addedCount: Int? = null,
     /** Added files that had to be left out of the last send; stays until the next choice of files or send. */
     val addedNotice: String? = null,
+    /** Tap to Share: another phone is touching this one and its details are being read ("Hold steady…"). */
+    val tapHolding: Boolean = false,
+    /** Tap to Share: the send that is running started with the phones touching. */
+    val sendingByTap: Boolean = false,
 ) {
     /** True while files are moving or a link is being set up. */
     val busy: Boolean get() = sending || turboActive || transfer != null || receivingSoon || multiSend?.running == true

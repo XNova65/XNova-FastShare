@@ -475,6 +475,7 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
     ) {
         FilesCard(state.selectedFiles, enabled = !state.busy && state.doneTitle == null, onPick, controller::clearSelection,
             controller::removeSelected, controller::removeSelectedFolder)
+        com.fastshare.android.tap.TapToShare(state)
         AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy) {
             androidx.compose.material3.TextButton(onClick = onPickFolder, modifier = Modifier.fillMaxWidth()) {
                 Text("Send a whole folder instead", color = MaterialTheme.colorScheme.primary)
