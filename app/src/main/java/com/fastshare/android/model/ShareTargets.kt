@@ -48,5 +48,7 @@ object ShareTargets {
 
     fun notFound(name: String) = "$name isn't nearby right now. Your files are still chosen."
 
+    fun waitingLine(count: Int, name: String): String = "Waiting: ${if (count == 1) "1 file" else "$count files"} for $name"
+
     fun notSentYet(name: String) = "Not sent to $name. Your files are still chosen."
 }

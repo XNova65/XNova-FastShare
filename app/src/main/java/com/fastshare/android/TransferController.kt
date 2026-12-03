@@ -209,6 +209,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         firstProgressNanos = 0L
         stopFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        sentWell = false
         _state.update { it.copy(turboActive = true, transfer = null, error = null) }
         Thread({
             try {
@@ -220,6 +221,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 if (!stopFlag.get()) _state.update { it.copy(error = "Couldn't open the direct link to ${offer.pcName}. ${friendlySendError(error, offer.pcName)}") }
             } finally {
                 _state.update { it.copy(turboActive = false, turboStatus = null, sending = false, viaDirectLink = false) }
+                // Sending with a scanned code: shares that waited for it go on only if it went well.
+                if (offer.pcReceives) sendEnded(sentWell && !stopFlag.get())
             }
         }, "FastShare-Turbo").start()
     }
@@ -473,12 +476,15 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             controllerScope.launch {
                 state.map { it.busy }.distinctUntilChanged().collect { busy ->
                     if (busy) appContext?.let(TransferService::start)
+                    // The phone is free again: a share waiting for its device can go now.
+                    else sendWaiting()
                 }
             }
             // Sent, or no longer chosen: access to files shared from other apps is given back.
             controllerScope.launch {
-                state.map { it.busy to it.selectedFiles }.distinctUntilChanged().collect { (busy, files) ->
-                    if (!busy && sharedGrants.release(files.map { it.uri } + waitingShare.files.map { it.uri })) appContext?.let(SharedFilesService::letGo)
+                // Files of a share still waiting are needed too: their access is kept until they are sent or removed.
+                state.map { Triple(it.busy, it.selectedFiles, it.waitingShares) }.distinctUntilChanged().collect { (busy, files, _) ->
+                    if (!busy && sharedGrants.release(files.map { it.uri } + waitingShares.files.map { it.uri })) appContext?.let(SharedFilesService::letGo)
                 }
             }
             // The Quick Settings tile follows a choice made anywhere else.
@@ -1010,7 +1016,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                     context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }.isFailure && uri.scheme == "content"
             }
-            if (addedFiles.waiting != null) sharedGrants.hold(fleeting).forEach { SharedFilesService.hold(context, it) }
+            // Files that may have to wait (a send runs, or the phone is busy) keep their access while they do.
+            if (addedFiles.waiting != null || _state.value.busy) sharedGrants.hold(fleeting).forEach { SharedFilesService.hold(context, it) }
             val selected = uris.mapNotNull { uri ->
                 runCatching {
                     resolveSize(context, selectedFile(context, uri))
@@ -1034,8 +1041,15 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
      */
     @Volatile private var latestShare: Any? = null
 
-    /** Files shared to one device while a send to another runs, waiting for it to end. */
-    private val waitingShare = com.fastshare.android.transfer.WaitingShare<SelectedFile, TrustedDevice>()
+    /**
+     * Files shared to a paired device while the phone was busy (a send to another device, a receive), in line. Each goes to
+     * its own device when the phone is free, never into another send, and is listed until it is sent or removed.
+     */
+    private val waitingShares = com.fastshare.android.transfer.WaitingShares<SelectedFile, TrustedDevice>()
+    /** Waiting shares whose send ended with a Stop or a failure: they go only when the person taps Send now. */
+    private val heldBack = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    /** What the last send that ended well sent, still shown on its result: a waiting share may take its place. */
+    @Volatile private var lastSentFiles: List<SelectedFile> = emptyList()
 
     /** Certificate fingerprints of the devices the running send goes to, by the id each announced. */
     private val sendingFingerprints = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -1050,26 +1064,66 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         addedFiles.begin(files, receivers.map { it.deviceId })
     }
 
-    /** The send ended: files shared to another device meanwhile now go there, or stay chosen after a Stop or a failure. */
+    /**
+     * The send ended. Well: the shares that waited go next, each to its own device. With a Stop or a failure, what was not
+     * sent stays chosen as before, and the waiting shares stay listed until the person sends or removes them.
+     */
     private fun sendEnded(endedWell: Boolean) {
-        val context = appContext ?: return
-        when (val next = waitingShare.take(endedWell)) {
-            null -> Unit
-            is com.fastshare.android.transfer.WaitingShare.After.Send -> {
-                val share = Any()
-                latestShare = share
-                pendingReceiver = null
-                pendingTurboOffer = null
-                _state.update { it.copy(addedNotice = null) }
-                Thread({
-                    if (applySelection(next.files, target = next.target)) sendWhenFound(context, next.target, next.files, share)
-                }, "FastShare-WaitingShare").start()
-            }
-            is com.fastshare.android.transfer.WaitingShare.After.KeepChosen -> _state.update {
-                it.copy(selectedFiles = next.files, doneTitle = null, turboSummary = null,
-                    addedNotice = com.fastshare.android.model.ShareTargets.notSentYet(next.target.name))
-            }
+        if (endedWell) lastSentFiles = _state.value.selectedFiles
+        else waitingShares.all.forEach { heldBack.add(it.id) }
+        sendWaiting()
+    }
+
+    private fun showWaiting() {
+        val list = waitingShares.all.map { com.fastshare.android.model.WaitingShareInfo(it.id, it.target.name, it.files.size) }
+        _state.update { it.copy(waitingShares = list) }
+    }
+
+    /** Whether a waiting share may become the chosen files now, without pushing aside files that were not sent. */
+    private fun freeForWaiting(): Boolean {
+        val s = _state.value
+        return !s.busy && multiSend == null && addedFiles.sendingTo.isEmpty() && latestShare == null &&
+            (s.selectedFiles.isEmpty() || s.selectedFiles == lastSentFiles)
+    }
+
+    /** Sends the first waiting share that may go by itself, when the phone is free. */
+    @Synchronized
+    private fun sendWaiting() {
+        if (!freeForWaiting()) return
+        val share = waitingShares.takeFirst { it.id !in heldBack } ?: return
+        startWaiting(share)
+    }
+
+    /** "Send now" on a waiting share. */
+    @Synchronized
+    fun sendWaitingNow(id: Long) {
+        val s = _state.value
+        when {
+            s.busy -> _state.update { it.copy(error = "Wait for the current transfer to finish.") }
+            !freeForWaiting() -> _state.update { it.copy(error = "Send or clear the chosen files first.") }
+            else -> waitingShares.take(id)?.let { heldBack.remove(it.id); startWaiting(it) }
         }
+    }
+
+    /** "Remove" on a waiting share: it is not sent, and its files are let go. */
+    fun removeWaiting(id: Long) {
+        if (waitingShares.remove(id)) heldBack.remove(id)
+        showWaiting()
+    }
+
+    private fun startWaiting(share: com.fastshare.android.transfer.WaitingShares.Share<SelectedFile, TrustedDevice>) {
+        val context = appContext ?: return
+        val token = Any()
+        latestShare = token
+        pendingReceiver = null
+        pendingTurboOffer = null
+        AppLog.i("Phase: a waiting share goes to ${share.target.name}")
+        _state.update {
+            it.copy(selectedFiles = share.files, addedNotice = null, error = null, transfer = null, doneTitle = null,
+                turboSummary = null, activeDeviceId = null)
+        }
+        showWaiting()
+        Thread({ sendWhenFound(context, share.target, share.files, token) }, "FastShare-WaitingShare").start()
     }
 
     /** The paired device a share sheet id stands for, or null when it is not (or no longer) paired. */
@@ -1082,7 +1136,15 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val receiver = locate(context, device)
         // Something else was chosen, cleared or started meanwhile, or the device was removed: that stands.
         val now = _state.value
-        if (latestShare !== share || now.busy || now.selectedFiles != files || trust?.isTrusted(device.fingerprint) != true) return
+        if (latestShare !== share) return
+        // This share is dealt with now, whatever comes next, so it never holds up the shares waiting behind it.
+        latestShare = null
+        if (now.selectedFiles != files) return
+        // Removed meanwhile, or something else started moving (files arriving): these stay chosen, and say so.
+        if (now.busy || trust?.isTrusted(device.fingerprint) != true) {
+            _state.update { it.copy(error = com.fastshare.android.model.ShareTargets.notSentYet(device.name)) }
+            return
+        }
         if (receiver == null) {
             _state.update { it.copy(error = com.fastshare.android.model.ShareTargets.notFound(device.name)) }
             return
@@ -1183,6 +1245,16 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         }
     }
 
+    /** [files] wait in line for [target]; [notice] says what for. */
+    private fun hold(files: List<SelectedFile>, target: TrustedDevice, notice: String) {
+        waitingShares.hold(files, target)
+        AppLog.i("Phase: shared to ${target.name}; waiting until the phone is free")
+        _state.update { it.copy(addedNotice = notice) }
+        showWaiting()
+        // The phone may have become free in the meantime.
+        sendWaiting()
+    }
+
     /** True when [selected] became the chosen files; false when they joined the running send or have to wait. */
     private fun applySelection(selected: List<SelectedFile>, notice: String? = null, target: TrustedDevice? = null): Boolean {
         // A send is running: these go next, to the same devices, and what is being sent stays as it is.
@@ -1196,13 +1268,16 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 return false
             }
             com.fastshare.android.transfer.AddedFiles.Join.Refused -> {
-                waitingShare.hold(selected, requireNotNull(target))
                 val names = addedFiles.sendingTo.map { sendingNames[it] ?: "" }
-                AppLog.i("Phase: shared to ${target.name}; waiting for the running send")
-                _state.update { it.copy(addedNotice = com.fastshare.android.model.ShareTargets.waitingFor(names)) }
+                hold(selected, requireNotNull(target), com.fastshare.android.model.ShareTargets.waitingFor(names))
                 return false
             }
             com.fastshare.android.transfer.AddedFiles.Join.NoSend -> Unit
+        }
+        // Shared to a device while something else moves (a receive, a send with a scanned code): it waits for the phone.
+        if (target != null && _state.value.busy) {
+            hold(selected, target, com.fastshare.android.model.ShareTargets.waitingFor(emptyList()))
+            return false
         }
         // Files shared in while a transfer is running must not disturb it (its receiver, progress and summary).
         if (_state.value.busy) {

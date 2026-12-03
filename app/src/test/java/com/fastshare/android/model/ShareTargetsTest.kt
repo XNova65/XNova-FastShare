@@ -102,4 +102,9 @@ class ShareTargetsTest {
         assertFalse("reopened from Recents", ShareTargets.isNewShare(restored = false, fromRecents = true, handled = false))
         assertFalse("already handled", ShareTargets.isNewShare(restored = false, fromRecents = false, handled = true))
     }
+
+    @Test fun aWaitingShareSaysHowManyFilesAndForWhom() {
+        assertEquals("Waiting: 1 file for Laptop", ShareTargets.waitingLine(1, "Laptop"))
+        assertEquals("Waiting: 3 files for Desk PC", ShareTargets.waitingLine(3, "Desk PC"))
+    }
 }

@@ -515,6 +515,7 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
         DetailsCard(state.transfer?.takeIf { !it.receiving && active }, state.viaDirectLink)
         DoneLine(state.doneTitle?.takeIf { active }, state.turboSummary)
         ErrorLine(listOfNotNull(state.error, state.addedNotice).joinToString("\n").ifEmpty { null })
+        state.waitingShares.forEach { share -> WaitingShareRow(share, controller) }
         Spacer(Modifier.weight(1f))
         AnimatedContent(
             when {
@@ -529,6 +530,19 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
                 2 -> MainButton("Send more", controller::dismissDone)
                 else -> Spacer(Modifier.fillMaxWidth().height(0.dp))
             }
+        }
+    }
+}
+
+/** A share waiting for its device: what and for whom, to send now or remove. */
+@Composable
+private fun WaitingShareRow(share: com.fastshare.android.model.WaitingShareInfo, controller: TransferController) {
+    Card(radius = 20) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(com.fastshare.android.model.ShareTargets.waitingLine(share.count, share.deviceName), fontSize = 14.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            androidx.compose.material3.TextButton(onClick = { controller.sendWaitingNow(share.id) }) { Text("Send now", color = Color.White) }
+            androidx.compose.material3.TextButton(onClick = { controller.removeWaiting(share.id) }) { Text("Remove", color = Color.White) }
         }
     }
 }

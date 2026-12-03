@@ -22,6 +22,9 @@ data class ReceiverSession(
     val displayName: String = "Android device",
 )
 
+/** One share waiting for its device, as the Send tab lists it. */
+data class WaitingShareInfo(val id: Long, val deviceName: String, val count: Int)
+
 data class NearbyReceiver(
     val deviceId: String,
     val displayName: String,
@@ -138,6 +141,8 @@ data class UiState(
     val addedCount: Int? = null,
     /** Added files that had to be left out of the last send; stays until the next choice of files or send. */
     val addedNotice: String? = null,
+    /** Files shared to a paired device while the phone was busy, each share waiting in line for its own device. */
+    val waitingShares: List<WaitingShareInfo> = emptyList(),
 ) {
     /** True while files are moving or a link is being set up. */
     val busy: Boolean get() = sending || turboActive || transfer != null || receivingSoon || multiSend?.running == true
