@@ -33,6 +33,10 @@ data class ContactFields(
 object VCard {
     /** Bigger files are not read as contacts: a contact without its photo is a few hundred bytes. */
     const val MAX_BYTES = 64 * 1024
+    /** At most this many phone numbers, emails and addresses each: a card from anyone can't flood the screen. */
+    const val MAX_ENTRIES = 20
+    /** Longer names, numbers and addresses are cut to this many characters. */
+    const val MAX_VALUE = 256
 
     private val contactTypes = setOf("text/vcard", "text/x-vcard", "text/directory")
 
@@ -56,13 +60,16 @@ object VCard {
             val family = if (words.size > 1) words.last() else ""
             val given = if (words.size > 1) words.dropLast(1).joinToString(" ") else words.firstOrNull().orEmpty()
             add("N:${escape(family)};${escape(given)};;;")
-            if (fields.phones) card.phones.filter { it.isNotBlank() }.forEach { add("TEL;TYPE=CELL:" + escape(it.trim())) }
+            // A phone number is not text: its pause commas stay as they are.
+            if (fields.phones) card.phones.filter { it.isNotBlank() }.forEach { add("TEL;TYPE=CELL:" + escapePhone(it.trim())) }
             if (fields.emails) card.emails.filter { it.isNotBlank() }.forEach { add("EMAIL;TYPE=INTERNET:" + escape(it.trim())) }
             if (fields.address) card.addresses.filter { it.isNotBlank() }.forEach { add("ADR;TYPE=HOME:;;${escape(it.trim())};;;;") }
             add("END:VCARD")
         }
         return lines.joinToString("") { fold(it) + "\r\n" }
     }
+
+    private fun escapePhone(value: String) = value.replace(Regex("[\\r\\n;\\\\]"), " ")
 
     /** Backslash first, then the characters that mean something in a value. */
     fun escape(value: String): String = value
@@ -119,17 +126,17 @@ object VCard {
             if (property == "END") break
             if (params.any { it == "ENCODING=QUOTED-PRINTABLE" || it == "QUOTED-PRINTABLE" }) value = decodeQuotedPrintable(value, params)
             when (property) {
-                "FN" -> if (fn == null) fn = unescape(value).trim()
+                "FN" -> if (fn == null) fn = unescape(value).trim().take(MAX_VALUE)
                 "N" -> if (n == null) n = value
-                "TEL" -> unescape(value).trim().removePrefix("tel:").takeIf { it.isNotEmpty() }?.let(phones::add)
-                "EMAIL" -> unescape(value).trim().takeIf { it.isNotEmpty() }?.let(emails::add)
-                "ADR" -> splitComponents(value).map { it.trim() }.filter { it.isNotEmpty() }
-                    .takeIf { it.isNotEmpty() }?.let { addresses.add(it.joinToString("\n")) }
+                "TEL" -> if (phones.size < MAX_ENTRIES) unescape(value).trim().removePrefix("tel:").take(MAX_VALUE).takeIf { it.isNotEmpty() }?.let(phones::add)
+                "EMAIL" -> if (emails.size < MAX_ENTRIES) unescape(value).trim().take(MAX_VALUE).takeIf { it.isNotEmpty() }?.let(emails::add)
+                "ADR" -> if (addresses.size < MAX_ENTRIES) splitComponents(value).map { it.trim() }.filter { it.isNotEmpty() }
+                    .takeIf { it.isNotEmpty() }?.let { addresses.add(it.joinToString("\n").take(MAX_VALUE)) }
                 // PHOTO, LOGO, NOTE and the rest are not shown, so they are not kept.
             }
         }
         if (!inCard) return null
-        val name = fn?.takeIf { it.isNotEmpty() } ?: n?.let(::structuredName).orEmpty()
+        val name = fn?.takeIf { it.isNotEmpty() } ?: n?.let(::structuredName).orEmpty().take(MAX_VALUE)
         if (name.isEmpty() && phones.isEmpty() && emails.isEmpty() && addresses.isEmpty()) return null
         return ContactCard(name, phones, emails, addresses)
     }
@@ -143,19 +150,23 @@ object VCard {
     /** Joins folded lines (starting with a space or tab) and quoted-printable soft breaks (ending with '='). */
     private fun unfold(text: String): List<String> {
         val raw = text.replace("\r\n", "\n").replace("\r", "\n").split('\n')
-        val out = mutableListOf<String>()
+        // Built up in place: joining strings over and over is slow on a big card.
+        val out = mutableListOf<StringBuilder>()
         for (line in raw) {
             val last = out.lastOrNull()
             when {
-                (line.startsWith(" ") || line.startsWith("\t")) && last != null -> out[out.lastIndex] = last + line.substring(1)
-                last != null && last.endsWith("=") && isQuotedPrintable(last) -> out[out.lastIndex] = last.dropLast(1) + line
-                else -> out.add(line)
+                (line.startsWith(" ") || line.startsWith("\t")) && last != null -> last.append(line, 1, line.length)
+                last != null && last.endsWith("=") && isQuotedPrintable(last) -> last.setLength(last.length - 1).also { last.append(line) }
+                else -> out.add(StringBuilder(line))
             }
         }
-        return out
+        return out.map { it.toString() }
     }
 
-    private fun isQuotedPrintable(line: String) = line.substringBefore(':').uppercase().contains("QUOTED-PRINTABLE")
+    private fun isQuotedPrintable(line: CharSequence): Boolean {
+        val colon = line.indexOf(':').let { if (it < 0) line.length else it }
+        return line.subSequence(0, colon).toString().uppercase().contains("QUOTED-PRINTABLE")
+    }
 
     private fun decodeQuotedPrintable(value: String, params: List<String>): String {
         val charset = params.firstOrNull { it.startsWith("CHARSET=") }?.substringAfter('=')

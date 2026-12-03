@@ -16,6 +16,45 @@ class PhotoPrivacyTest {
     }
 
     @Test
+    fun webpAndDngAreCleanedToo() {
+        assertTrue(PhotoPrivacy.isCleanable("a.webp", "image/webp"))
+        assertTrue(PhotoPrivacy.isCleanable("RAW_1.dng", "image/x-adobe-dng"))
+        assertTrue(PhotoPrivacy.isCleanable("raw", "image/x-adobe-dng"))
+    }
+
+    @Test
+    fun heicAndDngAreBlankedInPlaceAndOnlyFromAndroid9ForHeic() {
+        assertTrue(PhotoPrivacy.blanksInPlace("a.heic", "image/heic"))
+        assertTrue(PhotoPrivacy.blanksInPlace("a.dng", ""))
+        assertFalse(PhotoPrivacy.blanksInPlace("a.jpg", "image/jpeg"))
+        assertFalse(PhotoPrivacy.blanksInPlace("a.webp", "image/webp"))
+        assertFalse(PhotoPrivacy.canRead("a.heic", "image/heic", sdk = 27))
+        assertTrue(PhotoPrivacy.canRead("a.heic", "image/heic", sdk = 28))
+        assertTrue(PhotoPrivacy.canRead("a.jpg", "image/jpeg", sdk = 26))
+    }
+
+    @Test
+    fun scanFindsExifAndXmpLocationAcrossChunkEdges() {
+        val pad = ByteArray(70_000) { 7 }
+        val xmp = "<x:xmpmeta><rdf:Description exif:GPSLatitude=\"51,30.5N\"/></x:xmpmeta>".toByteArray()
+        val withXmp = PhotoPrivacy.scan((pad + xmp + pad).inputStream())
+        assertTrue(withXmp.xmpLocation)
+        assertFalse(withXmp.exifMarker)
+        val exif = PhotoPrivacy.scan((pad.copyOf(65_534) + "Exif".toByteArray() + byteArrayOf(0, 0) + pad).inputStream())
+        assertTrue(exif.exifMarker)
+        assertFalse(exif.xmpLocation)
+        val element = PhotoPrivacy.scan("<exif:GPSLongitude>0,7.5W</exif:GPSLongitude>".toByteArray().inputStream())
+        assertTrue(element.xmpLocation)
+        val nothing = PhotoPrivacy.scan(pad.inputStream())
+        assertFalse(nothing.exifMarker || nothing.xmpLocation)
+    }
+
+    @Test
+    fun folderNoticeSaysPhotosKeepTheirLocation() {
+        assertEquals("Photos in a folder keep their location.", PhotoPrivacy.FOLDER_NOTICE)
+    }
+
+    @Test
     fun otherFilesAreSentAsTheyAre() {
         assertFalse(PhotoPrivacy.isCleanable("clip.mp4", "video/mp4"))
         assertFalse(PhotoPrivacy.isCleanable("anim.gif", "image/gif"))

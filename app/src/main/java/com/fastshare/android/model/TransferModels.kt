@@ -140,6 +140,8 @@ data class UiState(
     val addedNotice: String? = null,
     /** "Remove location from photos" on the Send tab (on unless turned off, and remembered). */
     val removeLocation: Boolean = true,
+    /** The chosen photos are being swapped for copies without location (or back); a send waits for it. */
+    val cleaningPhotos: Boolean = false,
     /** A contact picked to send, shown with its parts to tick before choosing a device. */
     val contactDraft: ContactCard? = null,
     /** False when only the picked contact's name could be read (Contacts access not given). */

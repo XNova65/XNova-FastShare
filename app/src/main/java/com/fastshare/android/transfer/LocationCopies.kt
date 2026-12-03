@@ -2,6 +2,7 @@ package com.fastshare.android.transfer
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.exifinterface.media.ExifInterface
 import com.fastshare.android.AppLog
 import com.fastshare.android.model.PhotoPrivacy
@@ -13,20 +14,27 @@ import java.util.UUID
 /**
  * "Remove location from photos": a photo is sent from a private copy with its GPS data taken out. The original is never
  * changed. A copy lives only while its photo is chosen, and every copy left over is deleted when the app starts.
+ * Fails closed: a photo whose details can't be read, or that still has a location after cleaning, is left out.
+ * Making and deleting copies happens on one thread (the controller's selection worker), so a copy is never deleted
+ * before it is in the selection.
  */
 class LocationCopies {
     /** Each copy's address and the chosen file it was made from. */
     private val originals = java.util.concurrent.ConcurrentHashMap<Uri, SelectedFile>()
+    /** Chosen photos checked and found without a location: they go as they are. */
+    private val checked = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Uri, Boolean>())
 
     /** What cleaning gave: the files to send (copies in place of photos) and how many photos had to be left out. */
     data class Cleaned(val files: List<SelectedFile>, val leftOut: Int)
 
-    /** The chosen file a copy was made from, or the file itself when it isn't a copy. */
-    fun original(file: SelectedFile): SelectedFile = originals[file.uri] ?: file
-
     fun originalUri(uri: Uri): Uri = originals[uri]?.uri ?: uri
 
-    fun isCopy(uri: Uri): Boolean = originals.containsKey(uri)
+    private fun isCopy(uri: Uri): Boolean = originals.containsKey(uri)
+
+    /** True when a photo in [files] has not been cleaned or checked yet (it would go with its location). */
+    fun needsCleaning(files: List<SelectedFile>): Boolean = files.any { file ->
+        file.folder == null && PhotoPrivacy.isCleanable(file.name, file.mimeType) && !isCopy(file.uri) && file.uri !in checked
+    }
 
     /**
      * Swaps each photo in [files] for a copy without its location. Files in a folder, non-photos and photos that had no
@@ -35,7 +43,7 @@ class LocationCopies {
     fun clean(context: Context, files: List<SelectedFile>): Cleaned {
         var leftOut = 0
         val out = files.mapNotNull { file ->
-            if (file.folder != null || isCopy(file.uri) || !PhotoPrivacy.isCleanable(file.name, file.mimeType)) return@mapNotNull file
+            if (file.folder != null || isCopy(file.uri) || file.uri in checked || !PhotoPrivacy.isCleanable(file.name, file.mimeType)) return@mapNotNull file
             val result = runCatching { cleanOne(context, file) }.onFailure { AppLog.w("Couldn't remove location from ${file.name}", it) }.getOrNull()
             if (result == null) leftOut++
             result
@@ -44,12 +52,8 @@ class LocationCopies {
         return Cleaned(out, leftOut)
     }
 
-    /** The originals back in place of their copies (the switch was turned off); the copies are deleted. */
-    fun restore(files: List<SelectedFile>): List<SelectedFile> = files.map { file ->
-        val original = originals.remove(file.uri) ?: return@map file
-        delete(file.uri)
-        original
-    }
+    /** The originals in place of their copies (the switch was turned off). The copies are deleted later, by [deleteUnused]. */
+    fun restore(files: List<SelectedFile>): List<SelectedFile> = files.map { originals[it.uri] ?: it }
 
     /** Deletes every copy that is not in [inUse]: once photos are sent, cleared or swapped, their copies go. */
     fun deleteUnused(inUse: Collection<Uri>) {
@@ -58,6 +62,7 @@ class LocationCopies {
             originals.remove(uri)
             delete(uri)
         }
+        checked.retainAll(keep)
     }
 
     private fun delete(uri: Uri) {
@@ -67,20 +72,38 @@ class LocationCopies {
         file.parentFile?.delete()
     }
 
+    /** The photo's EXIF, read from a file descriptor where the provider gives one (needed for HEIC), else from a stream. */
+    private fun readExif(context: Context, uri: Uri): ExifInterface {
+        runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { fd -> return ExifInterface(fd.fileDescriptor) }
+        }
+        return requireNotNull(context.contentResolver.openInputStream(uri)).use { ExifInterface(it) }
+    }
+
+    private fun scan(context: Context, uri: Uri): PhotoPrivacy.Scan =
+        requireNotNull(context.contentResolver.openInputStream(uri)).use(PhotoPrivacy::scan)
+
     private fun cleanOne(context: Context, file: SelectedFile): SelectedFile? {
-        // Nothing to remove: the photo goes as it is, with no copy.
-        val input = context.contentResolver.openInputStream(file.uri) ?: return null
-        val hadLocation = input.use { hasLocation(ExifInterface(it)) }
-        if (!hadLocation) return file
+        if (!PhotoPrivacy.canRead(file.name, file.mimeType, Build.VERSION.SDK_INT)) return null
+        val exif = readExif(context, file.uri)
+        val bytes = scan(context, file.uri)
+        // An EXIF block the phone couldn't read might hold a location: never sent unread.
+        if (bytes.exifMarker && !parsed(exif)) return null
+        if (!hasLocation(exif) && !bytes.xmpLocation) {
+            checked.add(file.uri)
+            return file
+        }
         val directory = File(root(context), UUID.randomUUID().toString()).apply { mkdirs() }
         val copy = File(directory, file.name.substringAfterLast('/').ifEmpty { "photo" })
         try {
             requireNotNull(context.contentResolver.openInputStream(file.uri)).use { from ->
                 copy.outputStream().use { to -> from.copyTo(to, 1024 * 1024) }
             }
-            removeLocation(copy, file)
+            removeLocation(copy, file, dropXmp = bytes.xmpLocation)
             // Checked again from the file itself: a copy that still has a location is never sent.
-            if (hasLocation(ExifInterface(copy.path))) {
+            val after = ExifInterface(copy.path)
+            val afterBytes = copy.inputStream().use(PhotoPrivacy::scan)
+            if (hasLocation(after) || afterBytes.xmpLocation || (afterBytes.exifMarker && !parsed(after))) {
                 directory.deleteRecursively()
                 return null
             }
@@ -93,35 +116,34 @@ class LocationCopies {
         return cleaned
     }
 
-    private fun removeLocation(copy: File, file: SelectedFile) {
-        val writable = !isHeif(file)
-        if (writable) {
-            // JPEG and PNG: the GPS entries are taken out and the file is written again.
+    private fun removeLocation(copy: File, file: SelectedFile, dropXmp: Boolean) {
+        if (!PhotoPrivacy.blanksInPlace(file.name, file.mimeType)) {
+            // JPEG, PNG and WebP: the GPS entries (and XMP holding a location) are taken out and the file is written again.
             val ok = runCatching {
                 val exif = ExifInterface(copy.path)
                 GPS_TAGS.forEach { exif.setAttribute(it, null) }
+                if (dropXmp) exif.setAttribute(ExifInterface.TAG_XMP, null)
                 exif.saveAttributes()
             }.onFailure { AppLog.w("Rewriting ${file.name} failed; blanking its GPS data instead", it) }.isSuccess
             if (ok) return
         }
-        // HEIC can't be written by ExifInterface: its GPS values are overwritten with zeros in place, so the size stays.
+        // HEIC and DNG can't be written by ExifInterface: the GPS values are overwritten with zeros in place, so the size
+        // and the file's structure stay. XMP there can't be removed, so such a photo fails the check after and is left out.
         val exif = ExifInterface(copy.path)
         val ranges = GPS_TAGS.mapNotNull { tag -> runCatching { exif.getAttributeRange(tag) }.getOrNull() }
         RandomAccessFile(copy, "rw").use { raf ->
             ranges.forEach { (offset, length) ->
-                if (offset < 0 || length <= 0 || offset + length > raf.length()) return@forEach
+                if (offset < 0 || length <= 0 || length > MAX_GPS_VALUE || offset + length > raf.length()) return@forEach
                 raf.seek(offset)
                 raf.write(ByteArray(length.toInt()))
             }
         }
     }
 
-    private fun isHeif(file: SelectedFile): Boolean =
-        file.mimeType.lowercase().let { it == "image/heic" || it == "image/heif" } ||
-            file.name.substringAfterLast('.', "").lowercase().let { it == "heic" || it == "heif" }
-
     companion object {
         private const val DIRECTORY = "no-location"
+        /** No GPS value is anywhere near this big; a bigger range is not trusted to be one. */
+        private const val MAX_GPS_VALUE = 4096L
 
         private fun root(context: Context) = File(context.cacheDir, DIRECTORY)
 
@@ -137,6 +159,18 @@ class LocationCopies {
                 exif.getAttribute(tag)?.split(',')?.any { part -> part.substringBefore('/').trim().toDoubleOrNull()?.let { it != 0.0 } == true } == true
             }
         }
+
+        /** Whether ExifInterface understood the EXIF block: a camera photo has at least one of these. */
+        private fun parsed(exif: ExifInterface): Boolean = PARSED_HINTS.any { exif.getAttribute(it) != null }
+
+        private val PARSED_HINTS = listOf(
+            ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL,
+            ExifInterface.TAG_ORIENTATION, ExifInterface.TAG_EXIF_VERSION, ExifInterface.TAG_SOFTWARE,
+            ExifInterface.TAG_X_RESOLUTION, ExifInterface.TAG_GPS_VERSION_ID, ExifInterface.TAG_GPS_LATITUDE,
+            ExifInterface.TAG_PIXEL_X_DIMENSION, ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_Y_RESOLUTION,
+            ExifInterface.TAG_RESOLUTION_UNIT, ExifInterface.TAG_COLOR_SPACE, ExifInterface.TAG_IMAGE_DESCRIPTION,
+            ExifInterface.TAG_ARTIST, ExifInterface.TAG_COPYRIGHT, ExifInterface.TAG_USER_COMMENT,
+        )
 
         private val GPS_TAGS = listOf(
             ExifInterface.TAG_GPS_VERSION_ID, ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LATITUDE,

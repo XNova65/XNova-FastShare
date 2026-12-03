@@ -135,6 +135,29 @@ class VCardTest {
     }
 
     @Test
+    fun aHugeCardIsCutDownToSize() {
+        val text = StringBuilder("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:" + "N".repeat(5_000) + "\r\n")
+        repeat(4_000) { text.append("TEL:$it\r\n") }
+        repeat(300) { text.append("EMAIL:a$it@example.com\r\n") }
+        text.append("ADR:;;" + "x".repeat(2_000) + ";;;;\r\nEND:VCARD\r\n")
+        val bytes = text.toString().toByteArray()
+        assertTrue(bytes.size <= VCard.MAX_BYTES)
+        val card = VCard.parse(bytes)!!
+        assertEquals(VCard.MAX_ENTRIES, card.phones.size)
+        assertEquals(VCard.MAX_ENTRIES, card.emails.size)
+        assertEquals(VCard.MAX_VALUE, card.name.length)
+        assertEquals(VCard.MAX_VALUE, card.addresses.single().length)
+        assertEquals("0", card.phones.first())
+    }
+
+    @Test
+    fun phoneNumbersKeepTheirPauseCommas() {
+        val text = VCard.build(ContactCard("Desk", phones = listOf("+1 555 0100,,123")), ContactFields())
+        assertTrue(text.contains("TEL;TYPE=CELL:+1 555 0100,,123"))
+        assertEquals(listOf("+1 555 0100,,123"), VCard.parse(text.toByteArray())?.phones)
+    }
+
+    @Test
     fun initialsForTheAvatar() {
         assertEquals("AL", ContactCard("Ada Lovelace").initials)
         assertEquals("É", ContactCard("élodie").initials)

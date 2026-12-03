@@ -207,6 +207,10 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     private fun runTurbo(offer: TurboOffer) {
         val context = appContext ?: return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (!locationReady()) {
+            _state.update { it.copy(error = LOCATION_WAIT) }
+            return
+        }
         firstProgressNanos = 0L
         stopFlag = java.util.concurrent.atomic.AtomicBoolean(false)
         _state.update { it.copy(turboActive = true, transfer = null, error = null) }
@@ -1014,7 +1018,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             pendingReceiver = null
             pendingTurboOffer = null
         }
-        Thread({
+        selectionWorker.execute {
             // Access to a file shared from another app ends with the screen it came to; waiting in a send, it has to last longer.
             val fleeting = uris.filter { uri ->
                 runCatching {
@@ -1042,7 +1046,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 val chosen = applySelection(selected, notice = notice, target = target)
                 if (chosen && target != null) sendWhenFound(context, target, selected, share)
             }
-        }, "FastShare-Select").start()
+        }
     }
 
     /** The newest share to a device: an older one still looking for its device gives way to it. */
@@ -1132,8 +1136,12 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 val readable = files.mapNotNull { file -> runCatching { resolveSize(context, file) }.getOrNull() }
                 if (readable.isEmpty()) _state.update { it.copy(error = "FastShare couldn't read the files in that folder") }
                 else {
-                    applySelection(readable, notice = if (readable.size < files.size)
-                        "Left out ${files.size - readable.size} files FastShare couldn't read." else null)
+                    // Folder photos are not cleaned (a folder can hold thousands): said plainly while the switch is on.
+                    val keepsLocation = _state.value.removeLocation && readable.any { com.fastshare.android.model.PhotoPrivacy.isCleanable(it.name, it.mimeType) }
+                    applySelection(readable, notice = listOfNotNull(
+                        if (readable.size < files.size) "Left out ${files.size - readable.size} files FastShare couldn't read." else null,
+                        if (keepsLocation) com.fastshare.android.model.PhotoPrivacy.FOLDER_NOTICE else null,
+                    ).joinToString(" ").ifEmpty { null })
                 }
             }
         }, "FastShare-Folder").start()
@@ -1320,11 +1328,32 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         return cleaned.files to cleaned.leftOut
     }
 
+    /**
+     * Chosen files change on this one thread, in order: photo copies are made and deleted here, so a copy is never deleted
+     * before it reaches the selection, and quick taps on the recent photos are never lost.
+     */
+    private val selectionWorker = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "FastShare-Selection") }
+
+    private val LOCATION_WAIT = "Removing location from photos. Try again in a moment."
+
     /** Copies whose photo is no longer chosen (sent and cleared, removed or replaced) are deleted. Never during a send. */
     private fun dropUnusedCopies() {
+        selectionWorker.execute {
+            val s = _state.value
+            if (!s.busy && !s.cleaningPhotos) locationCopies.deleteUnused(s.selectedFiles.map { it.uri })
+        }
+    }
+
+    /**
+     * Whether the chosen files may go now. With the switch on, a photo not yet cleaned (the switch was just turned on)
+     * never goes with its location: cleaning starts, or is already running, and this says no.
+     */
+    private fun locationReady(): Boolean {
         val s = _state.value
-        if (s.busy) return
-        locationCopies.deleteUnused(s.selectedFiles.map { it.uri })
+        if (s.cleaningPhotos) return false
+        if (!s.removeLocation || !locationCopies.needsCleaning(s.selectedFiles)) return true
+        remapSelection(enabled = true)
+        return false
     }
 
     /** The "Remove location from photos" switch. Photos already chosen follow it at once. */
@@ -1333,43 +1362,77 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("removeLocation", enabled).apply()
         _state.update { it.copy(removeLocation = enabled) }
         if (_state.value.busy || _state.value.selectedFiles.isEmpty()) return
-        Thread({
-            val files = _state.value.selectedFiles
-            val (next, leftOut) = if (enabled) withoutLocation(context, files) else locationCopies.restore(files) to 0
-            _state.update {
-                if (it.selectedFiles != files || it.busy) it
-                else it.copy(selectedFiles = next, error = if (leftOut > 0) com.fastshare.android.model.PhotoPrivacy.leftOutNotice(leftOut) else it.error)
-            }
-            dropUnusedCopies()
-        }, "FastShare-Location").start()
+        remapSelection(enabled)
     }
 
-    /** A tap on a photo in the recent photos strip: chooses it, or takes it out again. */
+    /**
+     * Swaps the chosen photos for copies without location (or back to the originals). Sends wait while this runs
+     * (the device tapped meanwhile is sent to after it); the copies of photos switched back are deleted only once the
+     * selection holds the originals again.
+     */
+    private fun remapSelection(enabled: Boolean) {
+        val context = appContext ?: return
+        _state.update { it.copy(cleaningPhotos = true) }
+        selectionWorker.execute {
+            try {
+                val files = _state.value.selectedFiles
+                var leftOut = 0
+                val replaced: Map<Uri, SelectedFile?> = files.associate { file ->
+                    file.uri to if (!enabled) locationCopies.restore(listOf(file)).single()
+                    else if (!_state.value.removeLocation) file
+                    else locationCopies.clean(context, listOf(file)).let { leftOut += it.leftOut; it.files.firstOrNull() }
+                }
+                _state.update { s ->
+                    if (s.busy) s
+                    else s.copy(
+                        selectedFiles = s.selectedFiles.mapNotNull { if (it.uri in replaced) replaced[it.uri] else it },
+                        error = if (leftOut > 0) com.fastshare.android.model.PhotoPrivacy.leftOutNotice(leftOut) else s.error,
+                    )
+                }
+            } catch (error: Throwable) {
+                AppLog.w("Couldn't update the chosen photos for the location switch", error)
+            } finally {
+                _state.update { it.copy(cleaningPhotos = false) }
+            }
+            val s = _state.value
+            if (!s.busy) locationCopies.deleteUnused(s.selectedFiles.map { it.uri })
+            // A device tapped while this ran gets the files now.
+            val waiting = pendingReceiver
+            if (waiting != null && s.selectedFiles.isNotEmpty() && !s.busy) {
+                pendingReceiver = null
+                sendTo(waiting)
+            }
+        }
+    }
+
+    /** A tap on a photo in the recent photos strip: chooses it, or takes it out again. Taps are handled in order. */
     fun toggleRecentPhoto(uri: Uri) {
         val context = appContext ?: return
-        val s = _state.value
-        if (s.busy) return
-        s.selectedFiles.firstOrNull { originalUri(it.uri) == uri }?.let { removeSelected(it.uri); return }
-        Thread({
+        if (_state.value.busy) return
+        selectionWorker.execute {
+            val s = _state.value
+            if (s.busy) return@execute
+            val chosen = s.selectedFiles.takeIf { s.doneTitle == null }.orEmpty().firstOrNull { originalUri(it.uri) == uri }
+            if (chosen != null) {
+                _state.update { st -> st.copy(selectedFiles = st.selectedFiles.filterNot { it.uri == chosen.uri }) }
+                locationCopies.deleteUnused(_state.value.selectedFiles.map { it.uri })
+                return@execute
+            }
             val file = runCatching { resolveSize(context, selectedFile(context, uri)) }
                 .onFailure { AppLog.w("Couldn't read a recent photo", it) }.getOrNull()
             if (file == null) {
                 _state.update { it.copy(error = "FastShare couldn't read that photo.") }
-                return@Thread
+                return@execute
             }
             val (cleaned, leftOut) = withoutLocation(context, listOf(file))
             if (leftOut > 0) {
                 _state.update { it.copy(error = com.fastshare.android.model.PhotoPrivacy.leftOutNotice(leftOut)) }
-                return@Thread
+                return@execute
             }
             // Added to what is chosen already (a finished send's files are not kept).
             val current = _state.value.let { if (it.doneTitle != null) emptyList() else it.selectedFiles }
-            if (current.any { originalUri(it.uri) == uri }) {
-                locationCopies.deleteUnused(current.map { it.uri })
-                return@Thread
-            }
             applySelection(current + cleaned)
-        }, "FastShare-RecentPhoto").start()
+        }
     }
 
     /** The contact picked last, read again once Contacts access is given. */
@@ -1399,16 +1462,16 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     fun chooseContact(fields: com.fastshare.android.model.ContactFields) {
         val context = appContext ?: return
         val card = _state.value.contactDraft ?: return
-        Thread({
+        selectionWorker.execute {
             val file = runCatching { com.fastshare.android.transfer.ContactFiles.write(context, card, fields) }
                 .onFailure { AppLog.w("Couldn't write the contact card", it) }.getOrNull()
             if (file == null) {
                 _state.update { it.copy(error = "FastShare couldn't make the contact card.") }
-                return@Thread
+                return@execute
             }
             _state.update { it.copy(contactDraft = null, contactDraftComplete = true) }
             selectUris(listOf(Uri.fromFile(file)))
-        }, "FastShare-ContactCard").start()
+        }
     }
 
     fun dismissReceivedContact() {
@@ -1423,6 +1486,12 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val context = appContext ?: return
         val state = _state.value
         if (state.sending || state.turboActive || state.selectedFiles.isEmpty()) return
+        // Photos still being cleaned never go with their location: this device is sent to when cleaning ends.
+        if (!locationReady()) {
+            pendingReceiver = receiver
+            _state.update { it.copy(status = LOCATION_WAIT) }
+            return
+        }
         sendingWithSnap = withSnap
         if (state.selectedFiles.any { !it.sizeKnown }) {
             _state.update { it.copy(error = "FastShare can't read one of these files. Choose it again with Choose files.") }
@@ -2117,6 +2186,10 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         if (targets.size == 1) return tapDevice(targets.single())
         val state = _state.value
         if (targets.isEmpty() || state.busy || multiSend != null) return
+        if (state.selectedFiles.isNotEmpty() && !locationReady()) {
+            _state.update { it.copy(error = LOCATION_WAIT) }
+            return
+        }
         if (state.selectedFiles.isEmpty()) {
             _state.update { it.copy(error = "Choose files first, then pick the devices.") }
             return

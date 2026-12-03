@@ -88,10 +88,17 @@ private fun hasRecentPhotosAccess(context: Context): Boolean =
 private fun recentPhotos(context: Context, limit: Int = 20): List<Uri> = runCatching {
     val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     val found = mutableListOf<Uri>()
-    context.contentResolver.query(
-        collection, arrayOf(MediaStore.Images.Media._ID), null, null,
-        "${MediaStore.Images.Media.DATE_ADDED} DESC",
-    )?.use { cursor ->
+    val projection = arrayOf(MediaStore.Images.Media._ID)
+    // Android 11+ is told the limit, so only 20 rows are read.
+    val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) context.contentResolver.query(
+        collection, projection,
+        android.os.Bundle().apply {
+            putStringArray(android.content.ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Images.Media.DATE_ADDED))
+            putInt(android.content.ContentResolver.QUERY_ARG_SORT_DIRECTION, android.content.ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
+            putInt(android.content.ContentResolver.QUERY_ARG_LIMIT, limit)
+        }, null,
+    ) else context.contentResolver.query(collection, projection, null, null, "${MediaStore.Images.Media.DATE_ADDED} DESC")
+    cursor?.use { cursor ->
         while (cursor.moveToNext() && found.size < limit) found.add(ContentUris.withAppendedId(collection, cursor.getLong(0)))
     }
     found.toList()
@@ -115,19 +122,25 @@ fun RecentPhotosStrip(selected: List<SelectedFile>, enabled: Boolean, originalOf
             ask.launch(PhotoPrivacy.recentPhotosPermissions(Build.VERSION.SDK_INT).toTypedArray())
         }
     }
+    // Back in the app (access changed in Settings, or the limited selection was changed): check and load again.
+    var resumed by remember { mutableStateOf(0) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        access = hasRecentPhotosAccess(context)
+        resumed++
+        onPauseOrDispose { }
+    }
     if (!access) return
-    val photos by produceState(emptyList<Uri>(), access) {
+    val photos by produceState(emptyList<Uri>(), access, resumed) {
         value = withContext(Dispatchers.IO) { recentPhotos(context) }
     }
     if (photos.isEmpty()) return
     val chosen = remember(selected) { selected.map { originalOf(it.uri) }.toSet() }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Recent photos", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 4.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            photos.forEachIndexed { index, uri ->
-                androidx.compose.runtime.key(uri) {
-                    RecentPhoto(uri, index, uri in chosen, enabled) { onToggle(uri) }
-                }
+        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(photos.size, key = { photos[it].toString() }) { index ->
+                val uri = photos[index]
+                RecentPhoto(uri, index, uri in chosen, enabled) { onToggle(uri) }
             }
         }
     }
@@ -136,8 +149,8 @@ fun RecentPhotosStrip(selected: List<SelectedFile>, enabled: Boolean, originalOf
 @Composable
 private fun RecentPhoto(uri: Uri, index: Int, picked: Boolean, enabled: Boolean, onToggle: () -> Unit) {
     val context = LocalContext.current
-    val bitmap by produceState<Bitmap?>(null, uri) {
-        value = withContext(Dispatchers.IO) { thumbnail(context, uri) }
+    val bitmap by produceState(thumbnails.get(uri), uri) {
+        if (value == null) value = withContext(Dispatchers.IO) { thumbnail(context, uri)?.asImageBitmap()?.also { thumbnails.put(uri, it) } }
     }
     val shape = RoundedCornerShape(14.dp)
     Box(
@@ -146,13 +159,16 @@ private fun RecentPhoto(uri: Uri, index: Int, picked: Boolean, enabled: Boolean,
             .toggleable(value = picked, enabled = enabled, role = Role.Checkbox, onValueChange = { onToggle() })
             .semantics { contentDescription = "Recent photo ${index + 1}"; stateDescription = if (picked) "Chosen" else "Not chosen" },
     ) {
-        bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        bitmap?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         if (picked) Box(
             Modifier.align(Alignment.TopEnd).padding(5.dp).size(20.dp).clip(CircleShape).background(Color.White),
             contentAlignment = Alignment.Center,
         ) { Text("✓", color = Color(0xFF101318), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
     }
 }
+
+/** Thumbnails already made, so coming back to the Send tab doesn't decode all 20 again. */
+private val thumbnails = android.util.LruCache<Uri, androidx.compose.ui.graphics.ImageBitmap>(40)
 
 private fun thumbnail(context: Context, uri: Uri): Bitmap? = runCatching {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) context.contentResolver.loadThumbnail(uri, Size(240, 240), null)
@@ -167,7 +183,7 @@ private fun thumbnail(context: Context, uri: Uri): Bitmap? = runCatching {
 
 /** "Remove location from photos": on unless turned off, and remembered. */
 @Composable
-fun RemoveLocationRow(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+fun RemoveLocationRow(checked: Boolean, enabled: Boolean, working: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).heightIn(min = 60.dp)
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
@@ -176,7 +192,8 @@ fun RemoveLocationRow(checked: Boolean, enabled: Boolean, onChange: (Boolean) ->
     ) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text("Remove location from photos", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Text("Sends a copy without where it was taken", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            Text(if (working) "Removing location…" else "Sends a copy without where it was taken. Not for folders.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
         }
         // The row handles the tap, so the switch only shows the state.
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
@@ -283,8 +300,11 @@ fun ReceivedContactCard(card: ContactCard, onDone: () -> Unit) {
     Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp))) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ContactHeader(card)
-            card.phones.forEach { Text(it, fontSize = 14.sp) }
-            card.emails.forEach { Text(it, fontSize = 14.sp) }
+            // At most a few lines each: a card from anyone can't fill the screen.
+            card.phones.take(3).forEach { Text(it, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            card.emails.take(3).forEach { Text(it, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            val more = (card.phones.size - 3).coerceAtLeast(0) + (card.emails.size - 3).coerceAtLeast(0)
+            if (more > 0) Text("+$more more", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onDone) { Text("Not now", color = Color.White) }
                 Button(
@@ -294,6 +314,9 @@ fun ReceivedContactCard(card: ContactCard, onDone: () -> Unit) {
                             onDone()
                         } catch (_: ActivityNotFoundException) {
                             Toast.makeText(context, "No contacts app on this phone", Toast.LENGTH_SHORT).show()
+                        } catch (error: RuntimeException) {
+                            AppLog.w("Couldn't open the new contact screen", error)
+                            Toast.makeText(context, "Couldn't open Contacts", Toast.LENGTH_SHORT).show()
                         }
                     },
                     modifier = Modifier.weight(1f).height(48.dp), shape = FsShape.Round,
@@ -311,7 +334,9 @@ fun ReceivedContactDialog(name: String, onClose: () -> Unit) {
     // Null while reading; then the card, or nothing when the file is gone or isn't a contact.
     val card by produceState<Result<ContactCard?>?>(null, name) {
         value = withContext(Dispatchers.IO) {
-            Result.success(com.fastshare.android.receive.Previews.findSaved(context, listOf(name))[name]?.let { ContactFiles.readSaved(context, it) })
+            Result.success(runCatching {
+                com.fastshare.android.receive.Previews.findSaved(context, listOf(name))[name]?.let { ContactFiles.readSaved(context, it) }
+            }.getOrNull())
         }
     }
     val read = card

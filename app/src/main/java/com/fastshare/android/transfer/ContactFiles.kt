@@ -67,10 +67,9 @@ object ContactFiles {
         return null
     }
 
-    /** Writes the chosen parts of [card] as a .vcf in private storage, ready to send. Earlier cards are deleted. */
+    /** Writes the chosen parts of [card] as a .vcf in private storage, ready to send. Each card has its own folder, so one still waiting to go is kept. */
     fun write(context: Context, card: ContactCard, fields: ContactFields): File {
-        val directory = File(context.cacheDir, DIRECTORY)
-        directory.deleteRecursively()
+        val directory = File(File(context.cacheDir, DIRECTORY), java.util.UUID.randomUUID().toString())
         directory.mkdirs()
         val file = File(directory, VCard.fileName(card))
         file.writeBytes(VCard.build(card, fields).toByteArray(Charsets.UTF_8))

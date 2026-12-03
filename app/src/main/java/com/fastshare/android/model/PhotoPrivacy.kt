@@ -1,13 +1,73 @@
 package com.fastshare.android.model
 
+import java.io.InputStream
+
 /** "Remove location from photos" and the recent photos strip: the rules, kept pure so they are easy to test. */
 object PhotoPrivacy {
-    private val extensions = setOf("jpg", "jpeg", "heic", "heif", "png")
-    private val types = setOf("image/jpeg", "image/jpg", "image/heic", "image/heif", "image/png")
+    private val extensions = setOf("jpg", "jpeg", "heic", "heif", "png", "webp", "dng")
+    private val types = setOf("image/jpeg", "image/jpg", "image/heic", "image/heif", "image/png", "image/webp", "image/x-adobe-dng")
+    private val inPlaceExtensions = setOf("heic", "heif", "dng")
+    private val inPlaceTypes = setOf("image/heic", "image/heif", "image/x-adobe-dng")
 
-    /** Photos whose location is taken out of the copy that is sent: JPEG, HEIC and PNG. Videos and the rest go as they are. */
+    /** Shown when a folder is chosen while the switch is on: its photos are sent as they are. */
+    const val FOLDER_NOTICE = "Photos in a folder keep their location."
+
+    /** Photos whose location is taken out of the copy that is sent. Videos and the rest go as they are. */
     fun isCleanable(name: String, mime: String): Boolean =
-        mime.lowercase() in types || name.substringAfterLast('.', "").lowercase() in extensions
+        mime.lowercase() in types || extension(name) in extensions
+
+    /** HEIC and DNG can't be written again, so their GPS values are overwritten with zeros in place. */
+    fun blanksInPlace(name: String, mime: String): Boolean =
+        mime.lowercase() in inPlaceTypes || extension(name) in inPlaceExtensions
+
+    /** Whether the phone can read the photo's details at all: HEIC only from Android 9. A photo that can't be read is left out. */
+    fun canRead(name: String, mime: String, sdk: Int): Boolean {
+        val heif = mime.lowercase() in setOf("image/heic", "image/heif") || extension(name) in setOf("heic", "heif")
+        return !heif || sdk >= 28
+    }
+
+    private fun extension(name: String) = name.substringAfterLast('.', "").lowercase()
+
+    /** What a photo's bytes show: an EXIF block, and a location written as text (XMP). */
+    data class Scan(val exifMarker: Boolean, val xmpLocation: Boolean)
+
+    private val exifPattern = byteArrayOf('E'.code.toByte(), 'x'.code.toByte(), 'i'.code.toByte(), 'f'.code.toByte(), 0, 0)
+    private val gpsPatterns = listOf("GPSLatitude", "GPSLongitude").map { it.toByteArray(Charsets.US_ASCII) }
+
+    /**
+     * Reads [input] to the end looking for an EXIF block and for "GPSLatitude"/"GPSLongitude" as text. In EXIF those are
+     * numbered tags, never words, so as text they can only be XMP. Matches that cross a read boundary are found too.
+     */
+    fun scan(input: InputStream): Scan {
+        val longest = (gpsPatterns.map { it.size } + exifPattern.size).max()
+        val buffer = ByteArray(64 * 1024 + longest)
+        var kept = 0
+        var exif = false
+        var xmp = false
+        while (true) {
+            val n = input.read(buffer, kept, buffer.size - kept)
+            if (n < 0) break
+            val end = kept + n
+            if (!exif && contains(buffer, end, exifPattern)) exif = true
+            if (!xmp && gpsPatterns.any { contains(buffer, end, it) }) xmp = true
+            if (exif && xmp) break
+            // The last few bytes go round again, in case a word starts at the end of this read.
+            kept = minOf(longest - 1, end)
+            System.arraycopy(buffer, end - kept, buffer, 0, kept)
+        }
+        return Scan(exif, xmp)
+    }
+
+    private fun contains(buffer: ByteArray, end: Int, pattern: ByteArray): Boolean {
+        var i = 0
+        while (i + pattern.size <= end) {
+            var j = 0
+            while (j < pattern.size && buffer[i + j] == pattern[j]) j++
+            if (j == pattern.size) return true
+            i++
+        }
+        return false
+    }
 
     /** What to ask for to show the newest photos; on Android 14+ "Allow limited access" is enough. */
     fun recentPhotosPermissions(sdk: Int): List<String> = when {
