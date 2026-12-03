@@ -80,8 +80,9 @@ class LocationCopies {
         return requireNotNull(context.contentResolver.openInputStream(uri)).use { ExifInterface(it) }
     }
 
+    /** Reads only the photo's details (a JPEG's header, a PNG's chunks without the image), not the whole photo. */
     private fun scan(context: Context, uri: Uri): PhotoPrivacy.Scan =
-        requireNotNull(context.contentResolver.openInputStream(uri)).use(PhotoPrivacy::scan)
+        requireNotNull(context.contentResolver.openInputStream(uri)).use(PhotoPrivacy::scanMetadata)
 
     private fun cleanOne(context: Context, file: SelectedFile): SelectedFile? {
         if (!PhotoPrivacy.canRead(file.name, file.mimeType, Build.VERSION.SDK_INT)) return null
@@ -100,7 +101,8 @@ class LocationCopies {
                 copy.outputStream().use { to -> from.copyTo(to, 1024 * 1024) }
             }
             removeLocation(copy, file, dropXmp = bytes.xmpLocation)
-            // Checked again from the file itself: a copy that still has a location is never sent.
+            // Checked again from the file itself, all of it: a copy that still has a location is never sent.
+            // Dropping XMP also drops Motion Photo and Ultra HDR details, so such a photo arrives as a still image.
             val after = ExifInterface(copy.path)
             val afterBytes = copy.inputStream().use(PhotoPrivacy::scan)
             if (hasLocation(after) || afterBytes.xmpLocation || (afterBytes.exifMarker && !parsed(after))) {

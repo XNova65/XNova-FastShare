@@ -207,7 +207,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     private fun runTurbo(offer: TurboOffer) {
         val context = appContext ?: return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        if (!locationReady()) {
+        // Only when this phone sends: a PC calling or an accepted offer (receiving) never waits for photos.
+        if (!locationReady(phoneSends = offer.pcReceives)) {
             _state.update { it.copy(error = LOCATION_WAIT) }
             return
         }
@@ -1348,13 +1349,17 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
      * Whether the chosen files may go now. With the switch on, a photo not yet cleaned (the switch was just turned on)
      * never goes with its location: cleaning starts, or is already running, and this says no.
      */
-    private fun locationReady(): Boolean {
+    private fun locationReady(phoneSends: Boolean = true): Boolean {
+        if (!phoneSends) return true
         val s = _state.value
-        if (s.cleaningPhotos) return false
-        if (!s.removeLocation || !locationCopies.needsCleaning(s.selectedFiles)) return true
-        remapSelection(enabled = true)
+        val uncleaned = s.removeLocation && locationCopies.needsCleaning(s.selectedFiles)
+        if (!com.fastshare.android.model.PhotoPrivacy.sendMustWait(phoneSends, s.cleaningPhotos, s.removeLocation, uncleaned)) return true
+        if (!s.cleaningPhotos) remapSelection(enabled = true)
         return false
     }
+
+    /** The device tapped while photos were being cleaned; sent to when cleaning ends, or forgotten. */
+    @Volatile private var waitingForCleaning: NearbyReceiver? = null
 
     /** The "Remove location from photos" switch. Photos already chosen follow it at once. */
     fun setRemoveLocation(enabled: Boolean) {
@@ -1396,12 +1401,12 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             }
             val s = _state.value
             if (!s.busy) locationCopies.deleteUnused(s.selectedFiles.map { it.uri })
-            // A device tapped while this ran gets the files now.
-            val waiting = pendingReceiver
-            if (waiting != null && s.selectedFiles.isNotEmpty() && !s.busy) {
-                pendingReceiver = null
-                sendTo(waiting)
-            }
+            // A device tapped while this ran gets the files now, through the usual tap on the main thread.
+            // Nothing to send (all left out) or something else started: it is forgotten, never sent to later by itself.
+            val waiting = waitingForCleaning
+            waitingForCleaning = null
+            _state.update { if (it.status == LOCATION_WAIT) it.copy(status = "Ready") else it }
+            if (waiting != null && s.selectedFiles.isNotEmpty() && !s.busy) freshStart.post { sendTo(waiting) }
         }
     }
 
@@ -1488,7 +1493,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         if (state.sending || state.turboActive || state.selectedFiles.isEmpty()) return
         // Photos still being cleaned never go with their location: this device is sent to when cleaning ends.
         if (!locationReady()) {
-            pendingReceiver = receiver
+            waitingForCleaning = receiver
             _state.update { it.copy(status = LOCATION_WAIT) }
             return
         }

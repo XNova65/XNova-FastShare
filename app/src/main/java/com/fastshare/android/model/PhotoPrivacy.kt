@@ -58,6 +58,97 @@ object PhotoPrivacy {
         return Scan(exif, xmp)
     }
 
+    private val pngSignature = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 0x0D, 0x0A, 0x1A, 0x0A)
+    /** No metadata worth reading is anywhere near this big; more is not kept. */
+    private const val MAX_METADATA = 8 * 1024 * 1024
+
+    /**
+     * Like [scan], but reads only where a photo keeps its details: a JPEG up to its image data (the start-of-scan marker),
+     * a PNG's chunks without the image data. Other kinds (HEIC, DNG, WebP) are read whole.
+     */
+    fun scanMetadata(input: InputStream): Scan {
+        // Pushed back after a look at the first bytes; skipping then skips in the file itself instead of reading.
+        val rest = java.io.PushbackInputStream(input, 8)
+        val head = ByteArray(8)
+        var got = 0
+        while (got < head.size) {
+            val n = rest.read(head, got, head.size - got)
+            if (n < 0) break
+            got += n
+        }
+        rest.unread(head, 0, got)
+        return when {
+            got >= 2 && head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte() -> {
+                rest.skip(2)
+                scan(jpegMetadata(java.io.DataInputStream(rest)).inputStream())
+            }
+            got == 8 && head.contentEquals(pngSignature) -> {
+                rest.skip(8)
+                scan(pngMetadata(java.io.DataInputStream(rest)).inputStream())
+            }
+            else -> scan(rest)
+        }
+    }
+
+    /** The JPEG's APPn and comment segments, read until the image data starts. */
+    private fun jpegMetadata(input: java.io.DataInputStream): ByteArray {
+        val meta = java.io.ByteArrayOutputStream()
+        try {
+            while (meta.size() < MAX_METADATA) {
+                if (input.readUnsignedByte() != 0xFF) continue
+                var marker = input.readUnsignedByte()
+                while (marker == 0xFF) marker = input.readUnsignedByte()
+                when {
+                    marker == 0xD8 || marker == 0x01 || marker in 0xD0..0xD7 || marker == 0x00 -> continue
+                    marker == 0xDA || marker == 0xD9 -> break
+                }
+                val length = input.readUnsignedShort() - 2
+                if (length < 0) break
+                if (marker in 0xE0..0xEF || marker == 0xFE) {
+                    val data = ByteArray(length)
+                    input.readFully(data)
+                    meta.write(data)
+                } else skipFully(input, length.toLong())
+            }
+        } catch (_: java.io.EOFException) {
+        }
+        return meta.toByteArray()
+    }
+
+    /** The PNG's chunks except the image data (IDAT), up to the end chunk. */
+    private fun pngMetadata(input: java.io.DataInputStream): ByteArray {
+        val meta = java.io.ByteArrayOutputStream()
+        try {
+            while (true) {
+                val length = input.readInt().toLong() and 0xFFFFFFFFL
+                val type = ByteArray(4).also(input::readFully).toString(Charsets.US_ASCII)
+                if (type == "IDAT" || meta.size() + length > MAX_METADATA) skipFully(input, length)
+                else ByteArray(length.toInt()).also(input::readFully).let(meta::write)
+                skipFully(input, 4)
+                if (type == "IEND") break
+            }
+        } catch (_: java.io.EOFException) {
+        }
+        return meta.toByteArray()
+    }
+
+    private fun skipFully(input: InputStream, count: Long) {
+        var left = count
+        while (left > 0) {
+            val skipped = input.skip(left)
+            if (skipped > 0) { left -= skipped; continue }
+            if (input.read() < 0) throw java.io.EOFException()
+            left--
+        }
+    }
+
+    /**
+     * Whether a send has to wait for the chosen photos to be cleaned. Only when this phone sends: receiving (a PC calling,
+     * an accepted offer) never waits.
+     */
+    fun sendMustWait(phoneSends: Boolean, cleaning: Boolean, switchOn: Boolean, uncleaned: Boolean): Boolean =
+        phoneSends && (cleaning || (switchOn && uncleaned))
+
     private fun contains(buffer: ByteArray, end: Int, pattern: ByteArray): Boolean {
         var i = 0
         while (i + pattern.size <= end) {
