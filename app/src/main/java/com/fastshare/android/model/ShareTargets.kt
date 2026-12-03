@@ -1,6 +1,10 @@
 package com.fastshare.android.model
 
 import com.fastshare.android.network.TrustedDevice
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -49,6 +53,27 @@ object ShareTargets {
     fun notFound(name: String) = "$name isn't nearby right now. Your files are still chosen."
 
     fun waitingLine(count: Int, name: String): String = "Waiting: ${if (count == 1) "1 file" else "$count files"} for $name"
+
+    /** What is kept of the waiting shares in case FastShare is ended: each device's name and how many files, nothing else. */
+    fun unsentNote(shares: List<Pair<String, Int>>): String = kotlinx.serialization.json.buildJsonArray {
+        shares.forEach { (name, count) ->
+            add(kotlinx.serialization.json.buildJsonObject {
+                put("name", kotlinx.serialization.json.JsonPrimitive(name))
+                put("count", kotlinx.serialization.json.JsonPrimitive(count))
+            })
+        }
+    }.toString()
+
+    /** What to say about the shares in a [note] left from before FastShare was ended; null when there is nothing to say. */
+    fun unsentMessage(note: String?): String? = runCatching {
+        kotlinx.serialization.json.Json.parseToJsonElement(note ?: return null).jsonArray.map { item ->
+            val name = item.jsonObject.getValue("name").jsonPrimitive.content
+            val count = item.jsonObject.getValue("count").jsonPrimitive.int
+            if (count == 1) "1 file for $name wasn't sent. Share it again." else "$count files for $name weren't sent. Share them again."
+        }.joinToString("\n").ifEmpty { null }
+    }.getOrNull()
+
+    fun stillWaiting(name: String) = "$name isn't nearby right now. Your files are waiting for it."
 
     fun notSentYet(name: String) = "Not sent to $name. Your files are still chosen."
 }

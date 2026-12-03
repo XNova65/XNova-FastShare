@@ -107,4 +107,18 @@ class ShareTargetsTest {
         assertEquals("Waiting: 1 file for Laptop", ShareTargets.waitingLine(1, "Laptop"))
         assertEquals("Waiting: 3 files for Desk PC", ShareTargets.waitingLine(3, "Desk PC"))
     }
+
+    @Test fun sharesThatWereWaitingWhenFastShareEndedAreMentionedOnce() {
+        val note = ShareTargets.unsentNote(listOf("Laptop" to 1, "Desk PC" to 3))
+        assertFalse(note.contains("content://"))
+        assertEquals("1 file for Laptop wasn't sent. Share it again.\n3 files for Desk PC weren't sent. Share them again.",
+            ShareTargets.unsentMessage(note))
+        assertNull(ShareTargets.unsentMessage(ShareTargets.unsentNote(emptyList())))
+        assertNull(ShareTargets.unsentMessage(null))
+        listOf("", "not json", "[{\"name\":5}]", "{}").forEach { assertNull(it, ShareTargets.unsentMessage(it)) }
+    }
+
+    @Test fun aWaitingShareWhoseDeviceIsNotFoundSaysItKeepsWaiting() {
+        assertEquals("Laptop isn't nearby right now. Your files are waiting for it.", ShareTargets.stillWaiting("Laptop"))
+    }
 }
