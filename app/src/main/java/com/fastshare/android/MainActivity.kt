@@ -101,6 +101,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.core.content.pm.ShortcutManagerCompat
 import com.fastshare.android.model.ShareTargets
 import androidx.compose.runtime.LaunchedEffect
@@ -388,7 +389,8 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
                 ) { current ->
                     when (current) {
                         0 -> SendTab(state, controller, onPick = { picker.launch(arrayOf("*/*")) }, onPickFolder = { folderPicker.launch(null) })
-                        1 -> ReceiveTab(state, controller, onSeeAll = { tab = 2 }, pickAsked = receivePick, onPickShown = { receivePick = false })
+                        1 -> ReceiveTab(state, controller, onSeeAll = { tab = 2 }, pickAsked = receivePick, onPickShown = { receivePick = false },
+                            onScan = { cameraPermission.launch(Manifest.permission.CAMERA) })
                         else -> HistoryTab(state)
                     }
                 }
@@ -1141,8 +1143,12 @@ private enum class ReceivePanel { None, Setup, Pick, Open }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll: () -> Unit, pickAsked: Boolean, onPickShown: () -> Unit) {
+private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll: () -> Unit, pickAsked: Boolean, onPickShown: () -> Unit,
+                       onScan: () -> Unit) {
     val context = LocalContext.current
+    val myCode by controller.myCode.collectAsStateWithLifecycle()
+    // The code is only up while this tab is on screen.
+    DisposableEffect(controller) { onDispose { controller.hideMyCode() } }
     val transfer = state.transfer?.takeIf { it.receiving }
     val done = state.doneTitle?.startsWith("Received") == true
     val connecting = transfer == null && !done && state.turboActive
@@ -1224,6 +1230,11 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
         AnimatedVisibility(panel == ReceivePanel.Setup && setup.needsAttention) { SetupPanel(setup) { panel = ReceivePanel.None } }
         AnimatedVisibility(panel == ReceivePanel.Pick && windowLeft == 0L) { WindowPickPanel(receiveChoice, controller) { panel = ReceivePanel.None } }
         AnimatedVisibility(panel == ReceivePanel.Open && windowLeft > 0L) { WindowOpenPanel(windowLeft, windowTotal, controller) { panel = ReceivePanel.None } }
+        if (!done && transfer == null && !connecting && state.incomingOffer == null) {
+            val shown = myCode
+            if (shown != null) MyCodeCard(shown, onScanInstead = { controller.hideMyCode(); onScan() }, onClose = controller::hideMyCode)
+            else QuietButton("Show my code", controller::showMyCode)
+        }
         if (!done && transfer == null && !connecting) RecentlyReceived(state, onSeeAll)
         ErrorLine(state.error.takeIf { state.activeDeviceId == null })
         Spacer(Modifier.weight(1f))
@@ -1260,9 +1271,10 @@ private fun ScannerScreen(onOffer: (TurboOffer) -> Unit, onClose: () -> Unit) {
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest).navigationBarsPadding().padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("Scan the code on your PC", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-            Text("For a PC that doesn't appear nearby, such as when you're not on the same Wi-Fi.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-            Text("On the PC, open FastShare, go to Settings, and under \"Direct link with a code\" choose Send with a code or Receive with a code. Then point this camera at the code.",
+            Text("Scan a FastShare code", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            Text("For a PC or phone that doesn't appear nearby, such as when you're not on the same Wi-Fi.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+            Text("On the PC, open FastShare, go to Settings, and under \"Direct link with a code\" choose Send with a code or Receive with a code. " +
+                "On another phone, open FastShare, go to Receive and tap Show my code. Then point this camera at the code.",
                 fontSize = 14.sp, lineHeight = 20.sp)
             QuietButton("Cancel", onClose)
         }

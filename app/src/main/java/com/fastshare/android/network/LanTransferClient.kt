@@ -110,6 +110,8 @@ class LanTransferClient(
         fileIds: List<String>,
         network: android.net.Network? = null,
         receiverName: String = "the device",
+        /** The token of the code this phone scanned off another phone's screen ([com.fastshare.android.turbo.PhoneCode]), if any. */
+        codeToken: String? = null,
     ): SendOutcome {
         var started = false
         require(files.isNotEmpty() && files.size <= 10_000) { "Choose between 1 and 10,000 files" }
@@ -146,6 +148,7 @@ class LanTransferClient(
                 put("sessionId", sessionId)
                 put("senderDeviceId", TransferTls.identity().deviceId)
                 put("senderName", senderName.take(80))
+                codeToken?.let { put("codeToken", it) }
             })
             val helloAck = readMessage(input)
             require(helloAck.string("type") == "helloAck" &&
