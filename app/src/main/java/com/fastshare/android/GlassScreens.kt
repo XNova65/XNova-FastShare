@@ -26,6 +26,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.horizontalScroll
@@ -201,18 +204,17 @@ private fun HistorySearchField(query: String, onQuery: (String) -> Unit) {
 /** 07 · History, in the app's glass style, with search (26 · 11). */
 @Composable
 fun HistoryTab(state: UiState) {
-    val side = com.fastshare.android.LocalScreenLayout.current.sideMarginDp.dp
     var filter by rememberSaveable { mutableStateOf(Filter.All) }
     var query by rememberSaveable { mutableStateOf("") }
     val shown = remember(state.history, query, filter) { History.filter(state.history, query, filter) }
     // A lazy list: only the rows on screen are built (and load their previews), not all 200 at once.
     androidx.compose.foundation.lazy.LazyColumn(
         Modifier.fillMaxSize(),
-        // On a wide window the side margins grow to centre a column of at most 600 dp; the whole width still scrolls.
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = side, end = side, top = 8.dp, bottom = 20.dp),
+        // Each item sits in the same centred column, at most 600 dp, as the other tabs; the whole width still scrolls.
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
     ) {
       item(key = "header") {
-       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+       Column(Modifier.fillMaxWidth().contentColumn(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         HistorySearchField(query) { query = it }
         // Each filter takes a quarter of the row; with large text they grow to fit their label and the row scrolls sideways.
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 44.dp).glass(CircleShape)) {
@@ -252,14 +254,15 @@ fun HistoryTab(state: UiState) {
       }
         shown.groupBy { dayLabel(it.time) }.forEach { (day, entries) ->
             item(key = "day-$day") {
-                Text(day, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 10.dp))
+                Text(day, color = Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.fillMaxWidth().contentColumn().fillMaxWidth().padding(start = 4.dp, top = 16.dp, bottom = 10.dp))
             }
             // One card per day, built a row at a time: only rows on screen are created.
             items(entries.size, key = { "e-$day-$it-${entries[it].time}" }) { i ->
                 val first = i == 0; val last = i == entries.lastIndex
                 val shape = RoundedCornerShape(topStart = if (first) 24.dp else 0.dp, topEnd = if (first) 24.dp else 0.dp,
                     bottomStart = if (last) 24.dp else 0.dp, bottomEnd = if (last) 24.dp else 0.dp)
-                Box(Modifier.fillMaxWidth().glassSlice(first, last).background(Veil, shape)
+                Box(Modifier.fillMaxWidth().contentColumn().fillMaxWidth().glassSlice(first, last).background(Veil, shape)
                     .padding(start = 16.dp, end = 16.dp, top = if (first) 13.dp else 3.dp, bottom = if (last) 13.dp else 3.dp)) {
                     HistoryRow(entries[i], short = false)
                 }
@@ -308,12 +311,65 @@ fun IncomingSheet(offer: IncomingOffer?, canTrust: Boolean, onAccept: () -> Unit
                 }
             }
             val riskyNote = com.fastshare.android.model.RiskyFiles.note(current.files.map { it.name })
-            Column(
-                Modifier.widthIn(max = com.fastshare.android.model.ScreenLayout.SHEET_MAX_DP.dp).fillMaxWidth().padding(12.dp)
-                    .glass(RoundedCornerShape(34.dp), strength = 1.6f).padding(horizontal = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // Who and what scroll when the window is short; Decline and Accept stay in view under them.
+            val layout = com.fastshare.android.LocalScreenLayout.current
+            // A short window, or text so large the buttons stack: the sheet drops its handle, the badge shrinks, the name leads,
+            // the risky-file note comes right under it, and the smaller links scroll with the details, so who is sending and
+            // any warning stay in view above Decline and Accept. Sideways, details and buttons sit side by side.
+            val tight = layout.short || layout.stackButtons
+            val sideBySide = tight && layout.heroBeside
+            val count = if (rows.size == 1) "1 item" else "${rows.size} items"
+            val total = groupBytes(current.files.sumOf { it.size })
+            val summary = if (current.paired) "$count · $total · to ${com.fastshare.android.model.SaveFolder.describe(current.files)}" else "Not paired · $count · $total"
+            val snap = current.sentWithSnap && onSnapCatch != null
+            val blockable = onBlock != null && !current.paired && current.senderFingerprint != null
+            val note: @Composable (Int) -> Unit = { lines ->
+                if (riskyNote != null) Text(riskyNote, color = Color(0xFFFFF1DC), fontSize = 13.sp, lineHeight = 18.sp, maxLines = lines, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x33F5A524))
+                        .border(1.dp, ChipAmber.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp))
+            }
+            val previews: @Composable () -> Unit = {
+                PreviewRow(rows.take(4).map { r ->
+                    PreviewRowTile(r.name, r.mime, r.folder, if (r.folder) null else pictures[r.name],
+                        if (!r.folder && com.fastshare.android.model.RiskyFiles.isRisky(r.name)) com.fastshare.android.model.RiskyFiles.label(r.name) else null)
+                })
+            }
+            val snapButton: @Composable () -> Unit = {
+                // The camera only starts when this is tapped, never on its own.
+                Button(onClick = { onSnapCatch?.invoke() }, modifier = Modifier.fillMaxWidth().heightIn(min = if (tight) 46.dp else 54.dp), shape = FsShape.Round,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB79BFF), contentColor = Color(0xFF14101F))) {
+                    Text("Snap to catch", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, softWrap = false)
+                }
+            }
+            val decline: @Composable (Modifier) -> Unit = { m ->
+                TextButton(onClick = onReject, modifier = m.heightIn(min = if (tight) 46.dp else 54.dp).glass(FsShape.Round), shape = FsShape.Round) {
+                    Text("Decline", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Color.White, maxLines = 1, softWrap = false)
+                }
+            }
+            val accept: @Composable (Modifier) -> Unit = { m ->
+                Button(onClick = onAccept, modifier = m.heightIn(min = if (tight) 46.dp else 54.dp), shape = FsShape.Round,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF101318))) {
+                    Text("Accept", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, softWrap = false)
+                }
+            }
+            val links: @Composable () -> Unit = {
+                if (canTrust) {
+                    TextButton(onClick = onAlways, modifier = Modifier.padding(top = 4.dp)) {
+                        Text("Always accept from ${current.senderName}", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    }
+                }
+                // Only for a device that isn't paired: a paired one is removed from My devices instead.
+                if (blockable) {
+                    TextButton(onClick = { onBlock?.invoke() }, modifier = Modifier.padding(top = if (canTrust) 0.dp else 4.dp)) {
+                        Text("Decline and block ${current.senderName}", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            val sheet = Modifier.widthIn(max = com.fastshare.android.model.ScreenLayout.SHEET_MAX_DP.dp).fillMaxWidth().padding(if (tight) 8.dp else 12.dp)
+                .glass(RoundedCornerShape(if (tight) 26.dp else 34.dp), strength = 1.6f).padding(horizontal = if (tight) 14.dp else 20.dp)
+            if (!tight) Column(sheet, horizontalAlignment = Alignment.CenterHorizontally) {
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                     Spacer(Modifier.height(12.dp))
                     Box(Modifier.size(40.dp, 5.dp).clip(CircleShape).background(Color(0x40FFFFFF)))
@@ -322,73 +378,66 @@ fun IncomingSheet(offer: IncomingOffer?, canTrust: Boolean, onAccept: () -> Unit
                     Spacer(Modifier.height(14.dp))
                     Text("${current.senderName} wants to share", fontWeight = FontWeight.SemiBold, fontSize = 22.sp, textAlign = TextAlign.Center)
                     // Double Snap: sent with a snap, and this phone catches snaps.
-                    if (current.sentWithSnap && onSnapCatch != null) {
+                    if (snap) {
                         Spacer(Modifier.height(6.dp))
                         Text("Your turn. Snap twice to catch.", color = Color(0xFFCDB8FF), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, textAlign = TextAlign.Center)
                     }
                     Spacer(Modifier.height(6.dp))
-                    val count = if (rows.size == 1) "1 item" else "${rows.size} items"
-                    val total = groupBytes(current.files.sumOf { it.size })
-                    Text(if (current.paired) "$count · $total · to ${com.fastshare.android.model.SaveFolder.describe(current.files)}" else "Not paired · $count · $total",
-                        color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+                    Text(summary, color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(18.dp))
-                    PreviewRow(rows.take(4).map { r ->
-                        PreviewRowTile(r.name, r.mime, r.folder, if (r.folder) null else pictures[r.name],
-                            if (!r.folder && com.fastshare.android.model.RiskyFiles.isRisky(r.name)) com.fastshare.android.model.RiskyFiles.label(r.name) else null)
-                    })
+                    previews()
                     if (riskyNote != null) {
                         Spacer(Modifier.height(14.dp))
-                        Text(riskyNote, color = Color(0xFFFFF1DC), fontSize = 13.sp, lineHeight = 18.sp,
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x33F5A524))
-                                .border(1.dp, ChipAmber.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                                .padding(horizontal = 14.dp, vertical = 10.dp))
+                        note(Int.MAX_VALUE)
                     }
                     Spacer(Modifier.height(18.dp))
                 }
-                if (current.sentWithSnap && onSnapCatch != null) {
-                    // The camera only starts when this is tapped, never on its own.
-                    Button(onClick = onSnapCatch, modifier = Modifier.fillMaxWidth().height(54.dp), shape = FsShape.Round,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB79BFF), contentColor = Color(0xFF14101F))) {
-                        Text("Snap to catch", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                    }
+                if (snap) {
+                    snapButton()
                     Spacer(Modifier.height(12.dp))
                 }
-                val decline: @Composable (Modifier) -> Unit = { m ->
-                    TextButton(onClick = onReject, modifier = m.heightIn(min = 54.dp).glass(FsShape.Round), shape = FsShape.Round) {
-                        Text("Decline", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Color.White, maxLines = 1, softWrap = false)
-                    }
-                }
-                val accept: @Composable (Modifier) -> Unit = { m ->
-                    Button(onClick = onAccept, modifier = m.heightIn(min = 54.dp), shape = FsShape.Round,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF101318))) {
-                        Text("Accept", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, softWrap = false)
-                    }
-                }
-                // Side by side as designed; stacked, Accept on top, when large text or a narrow window would cut the labels.
-                if (com.fastshare.android.LocalScreenLayout.current.stackButtons) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        accept(Modifier.fillMaxWidth())
-                        decline(Modifier.fillMaxWidth())
-                    }
-                } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     decline(Modifier.weight(1f))
                     accept(Modifier.weight(1f))
                 }
-                if (canTrust) {
-                    TextButton(onClick = onAlways, modifier = Modifier.padding(top = 4.dp)) {
-                        Text("Always accept from ${current.senderName}", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                    }
-                }
-                // Only for a device that isn't paired: a paired one is removed from My devices instead.
-                val blockable = onBlock != null && !current.paired && current.senderFingerprint != null
-                if (blockable) {
-                    TextButton(onClick = { onBlock?.invoke() }, modifier = Modifier.padding(top = if (canTrust) 0.dp else 4.dp)) {
-                        Text("Decline and block ${current.senderName}", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+                links()
                 Spacer(Modifier.height(if (canTrust || blockable) 6.dp else 20.dp))
+            } else {
+                val details: @Composable (Modifier) -> Unit = { m ->
+                    Column(m.verticalScroll(rememberScrollState()), horizontalAlignment = if (sideBySide) Alignment.Start else Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(Modifier.size(36.dp)) { Box(Modifier.requiredSize(60.dp).align(Alignment.Center).graphicsLayer { scaleX = 0.6f; scaleY = 0.6f }) { SenderBadge(senderIsPhone) } }
+                            Text(current.senderName, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        note(3)
+                        Text("wants to share · $summary", color = Muted, fontSize = 13.sp, textAlign = if (sideBySide) TextAlign.Start else TextAlign.Center)
+                        if (snap) Text("Your turn. Snap twice to catch.", color = Color(0xFFCDB8FF), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        previews()
+                        if (riskyNote != null) note(Int.MAX_VALUE)
+                        links()
+                        Spacer(Modifier.height(4.dp))
+                    }
+                }
+                if (sideBySide) Row(sheet.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    details(Modifier.weight(1f))
+                    Column(Modifier.width(150.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (snap) snapButton()
+                        accept(Modifier.fillMaxWidth())
+                        decline(Modifier.fillMaxWidth())
+                    }
+                } else Column(sheet.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    details(Modifier.weight(1f, fill = false))
+                    if (snap) snapButton()
+                    if (layout.stackButtons) {
+                        accept(Modifier.fillMaxWidth())
+                        decline(Modifier.fillMaxWidth())
+                    } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        decline(Modifier.weight(1f))
+                        accept(Modifier.weight(1f))
+                    }
+                }
             }
         }
     }

@@ -643,7 +643,8 @@ private fun FilesCard(
         Crossfade(files.isEmpty(), label = "files") { empty ->
             Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (empty) {
-                    Box(
+                    // So narrow (for the text size) that the box would squeeze "Choose files" into broken words: the words keep the room.
+                    if (!LocalScreenLayout.current.narrow) Box(
                         Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center,
                     ) { Icon(Glyphs.Add, null, tint = MaterialTheme.colorScheme.onPrimaryContainer) }

@@ -253,8 +253,14 @@ private fun makeBackdrop(source: Bitmap): Backdrop {
 /** [source] halved again and again (each step averages 2x2 pixels) and then scaled to [width] pixels wide. */
 private fun halvedTo(source: Bitmap, width: Int): Bitmap {
     var image = source
-    while (image.width / 2 >= width) image = Bitmap.createScaledBitmap(image, image.width / 2, (image.height / 2).coerceAtLeast(2), true)
-    return Bitmap.createScaledBitmap(image, width, (width.toFloat() * source.height / source.width).toInt().coerceAtLeast(2), true)
+    while (image.width / 2 >= width) {
+        val half = Bitmap.createScaledBitmap(image, image.width / 2, (image.height / 2).coerceAtLeast(2), true)
+        if (image !== source) image.recycle() // each step is needed only for the next: keep the peak memory low
+        image = half
+    }
+    val out = Bitmap.createScaledBitmap(image, width, (width.toFloat() * source.height / source.width).toInt().coerceAtLeast(2), true)
+    if (image !== source && image !== out) image.recycle()
+    return out
 }
 
 /** A soft blur of a small bitmap: [passes] box blurs of [radius] pixels across, then down (three come close to a Gaussian). */

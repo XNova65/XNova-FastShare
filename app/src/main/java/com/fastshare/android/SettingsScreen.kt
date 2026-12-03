@@ -174,7 +174,8 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
                 // From Android 13 an app installed outside a store can't be given Usage access until "restricted settings" are
                 // allowed for it in App info. Say how, step by step (Penpot 32 · B); "Not now" leaves the plain Allow button.
                 var notNow by rememberSaveable { mutableStateOf(false) }
-                if (!usage && !notNow && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) UsageAccessSteps(
+                val restricted = remember { com.fastshare.android.receive.HomeDetector.restrictedSettingsApply(context) }
+                if (!usage && !notNow && restricted) UsageAccessSteps(
                     onOpenAppInfo = {
                         runCatching {
                             context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))

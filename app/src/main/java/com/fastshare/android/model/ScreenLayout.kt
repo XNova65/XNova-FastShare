@@ -1,7 +1,5 @@
 package com.fastshare.android.model
 
-import kotlin.math.max
-
 /** Android's window width classes: compact under 600 dp, medium 600-839 dp, expanded from 840 dp. */
 enum class WindowWidth { Compact, Medium, Expanded }
 
@@ -32,7 +30,7 @@ data class ScreenLayout(val widthDp: Int, val heightDp: Int, val fontScale: Floa
     val thinBarSideBySide: Boolean get() = widthDp / fontScale.coerceAtLeast(1f) >= 360f
 
     /** On a wide, tall window the bottom bar floats under the content column instead of spanning the screen. */
-    val floatingBottomBar: Boolean get() = !short && widthDp >= 600
+    val floatingBottomBar: Boolean get() = !short && width != WindowWidth.Compact
 
     /** The Receive hero puts its icon beside the text when the window is short but has the width for it. */
     val heroBeside: Boolean get() = short && widthDp >= 480
@@ -40,8 +38,6 @@ data class ScreenLayout(val widthDp: Int, val heightDp: Int, val fontScale: Floa
     /** Enough height for the transfer view to fit without scrolling (more is needed as text grows). */
     val roomy: Boolean = heightDp >= 640f * fontScale.coerceAtLeast(1f)
 
-    /** Space on each side of the content column: 16 dp, or more to centre a column of [CONTENT_MAX_DP]. */
-    val sideMarginDp: Int get() = max(16, (widthDp - CONTENT_MAX_DP) / 2)
 
     companion object {
         /** Content never gets wider than this; cards stretched edge to edge on a tablet read badly. */

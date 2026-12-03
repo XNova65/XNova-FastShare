@@ -31,7 +31,6 @@ class ScreenLayoutTest {
             assertFalse(layout.floatingBottomBar)
             assertFalse(layout.heroBeside)
             assertTrue(layout.roomy)
-            assertEquals(16, layout.sideMarginDp)
         }
     }
 
@@ -74,10 +73,8 @@ class ScreenLayoutTest {
     fun wideWindowsCentreAColumnOfAtMost600Dp() {
         val tablet = ScreenLayout.from(800f, 1280f)
         assertEquals(600, ScreenLayout.CONTENT_MAX_DP)
-        assertEquals(100, tablet.sideMarginDp)
         assertTrue(tablet.floatingBottomBar)
-        assertEquals(16, ScreenLayout.from(620f, 1000f).sideMarginDp)
-        assertEquals(157, ScreenLayout.from(914f, 411f).sideMarginDp)
+        assertFalse(ScreenLayout.from(599f, 1000f).floatingBottomBar)
     }
 
     @Test

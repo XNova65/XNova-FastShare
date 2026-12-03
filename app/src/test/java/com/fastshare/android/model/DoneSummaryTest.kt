@@ -18,6 +18,18 @@ class DoneSummaryTest {
     }
 
     @Test
+    fun aBigTransferUnderASecondKeepsItsSpeed() {
+        assertEquals("Average 64.0 MB/s · Under 1 s", DoneSummary.text(64.0, 0.4, bytes = 25_600_000))
+        assertEquals(DoneSummary.Parts("64.0 MB/s", "Under 1 s"), DoneSummary.parts("Average 64.0 MB/s · Under 1 s"))
+    }
+
+    @Test
+    fun aSmallTransferUnderASecondStillHidesItsSpeed() {
+        assertEquals("Under 1 s", DoneSummary.text(12.0, 0.4, bytes = 4_800_000))
+        assertEquals("Under 1 s", DoneSummary.text(0.04, 0.9, bytes = 9_000_000))
+    }
+
+    @Test
     fun aSpeedThatRoundsToNothingIsHidden() {
         assertEquals("1.5 s", DoneSummary.text(0.01, 1.5))
     }

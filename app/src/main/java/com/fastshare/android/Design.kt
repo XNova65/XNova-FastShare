@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.layout
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
@@ -103,10 +104,18 @@ fun ChevronGlyph(modifier: Modifier = Modifier, color: Color = Color.White, size
 @Composable
 fun FitText(text: String, size: androidx.compose.ui.unit.TextUnit, modifier: Modifier = Modifier, color: Color = Color.Unspecified,
             weight: FontWeight? = null, minSize: androidx.compose.ui.unit.TextUnit = 8.sp) {
-    var shown by androidx.compose.runtime.remember(text, size) { androidx.compose.runtime.mutableStateOf(size) }
-    var ready by androidx.compose.runtime.remember(text, size) { androidx.compose.runtime.mutableStateOf(false) }
+    // Starts again from [size] whenever the space changes, so it grows back when the window gets wider.
+    var room by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+    var shown by androidx.compose.runtime.remember(text, size, room) { androidx.compose.runtime.mutableStateOf(size) }
+    var ready by androidx.compose.runtime.remember(text, size, room) { androidx.compose.runtime.mutableStateOf(false) }
     Text(
-        text, modifier.drawWithContent { if (ready) drawContent() }, color = color, fontSize = shown, fontWeight = weight,
+        text,
+        modifier.layout { measurable, constraints ->
+            if (constraints.maxWidth != room) room = constraints.maxWidth
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+        }.drawWithContent { if (ready) drawContent() },
+        color = color, fontSize = shown, fontWeight = weight,
         maxLines = 1, softWrap = false,
         onTextLayout = { layout ->
             if (layout.didOverflowWidth && shown.value > minSize.value) shown = (shown.value * 0.9f).coerceAtLeast(minSize.value).sp

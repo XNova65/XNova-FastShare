@@ -29,6 +29,22 @@ object HomeDetector {
         mode == AppOpsManager.MODE_ALLOWED
     }.getOrDefault(false)
 
+    /**
+     * Android 13+ blocks Usage access ("restricted settings") only for apps installed from a file: an APK opened from Files or
+     * a browser download. A store install, or Android 12 and older, never needs the extra App info step.
+     */
+    fun restrictedSettingsApply(sdk: Int, packageSource: Int?): Boolean =
+        sdk >= Build.VERSION_CODES.TIRAMISU && packageSource != null && packageSource in SIDELOADED_SOURCES
+
+    private val SIDELOADED_SOURCES = setOf(android.content.pm.PackageInstaller.PACKAGE_SOURCE_LOCAL_FILE,
+        android.content.pm.PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE)
+
+    fun restrictedSettingsApply(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        val source = runCatching { context.packageManager.getInstallSourceInfo(context.packageName).packageSource }.getOrNull()
+        return restrictedSettingsApply(Build.VERSION.SDK_INT, source)
+    }
+
     fun usageAccessIntent(context: Context): Intent =
         Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) data = Uri.parse("package:${context.packageName}")
