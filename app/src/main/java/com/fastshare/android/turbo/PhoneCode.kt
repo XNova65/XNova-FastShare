@@ -34,6 +34,16 @@ object PhoneCode {
 
     fun remainingMillis(expiresAtMillis: Long, nowMillis: Long): Long = (expiresAtMillis - nowMillis).coerceAtLeast(0L)
 
+    /**
+     * How many codes one "Show my code" shows before giving up when nobody scans: the first and two renewals, about 15
+     * minutes. Then the code comes down, so a phone left on the Receive tab can sleep, and its Wi-Fi Direct (and the
+     * PC's fast link) is free again.
+     */
+    const val MAX_CODES = 3
+
+    /** Whether a code that expired unscanned is replaced, after [codesShown] codes so far. */
+    fun mayRenew(codesShown: Int): Boolean = codesShown < MAX_CODES
+
     /** What the showing phone does with its code now. */
     enum class Step { SHOW, RENEW, USED }
 

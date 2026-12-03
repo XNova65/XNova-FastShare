@@ -1232,7 +1232,8 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
         AnimatedVisibility(panel == ReceivePanel.Open && windowLeft > 0L) { WindowOpenPanel(windowLeft, windowTotal, controller) { panel = ReceivePanel.None } }
         if (!done && transfer == null && !connecting && state.incomingOffer == null) {
             val shown = myCode
-            if (shown != null) MyCodeCard(shown, onScanInstead = { controller.hideMyCode(); onScan() }, onClose = controller::hideMyCode)
+            if (shown != null) MyCodeCard(shown, onScanInstead = { controller.hideMyCode(); onScan() }, onClose = controller::hideMyCode,
+                onShowAgain = controller::showMyCode)
             else QuietButton("Show my code", controller::showMyCode)
         }
         if (!done && transfer == null && !connecting) RecentlyReceived(state, onSeeAll)

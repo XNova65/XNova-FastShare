@@ -2351,6 +2351,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         /** Only the drawn modules, never the URI: it holds the link's password, which must stay inside the QR. */
         class Ready(val modules: com.fastshare.android.qr.BitMatrix, val expiresAtMillis: Long) : MyCode
         class Unavailable(val message: String) : MyCode
+        /** Nobody scanned it through [com.fastshare.android.turbo.PhoneCode.MAX_CODES] codes: taken down until asked again. */
+        data object Expired : MyCode
     }
 
     private val _myCode = MutableStateFlow<MyCode?>(null)
@@ -2406,7 +2408,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                         myCodeOwnsLink = false
                         if (myCodeStop === stop) myCodeStop = null
                         // Nothing behind it any more: never leave a spinner or a code on screen.
-                        if (stop.get() && !myCodeRestart && _myCode.value !is MyCode.Unavailable) _myCode.value = null
+                        if (stop.get() && !myCodeRestart && _myCode.value !is MyCode.Unavailable && _myCode.value !is MyCode.Expired) _myCode.value = null
                         myCodeRestart.also { myCodeRestart = false }
                     }
                     if (again) showMyCode()
@@ -2455,13 +2457,16 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         // link already running is let finish; new ones back off now that the code owns the link.
         releaseHeld()
         runCatching { formingHost?.close() }
-        val linkBusy = { holding.get() || turboServer != null || phoneLinkHost != null || phoneLinkActive || p2pHost != null }
+        // A PC receive that is still joining (turboActive, pendingJoin) has none of the link fields set yet: count it too.
+        val linkBusy = { holding.get() || turboServer != null || phoneLinkHost != null || phoneLinkActive || p2pHost != null ||
+            _state.value.turboActive || pendingJoin != null }
         while (linkBusy() && android.os.SystemClock.elapsedRealtime() - started < 4_000) Thread.sleep(100)
         if (linkBusy()) {
             publishCode(stop, MyCode.Unavailable("Another direct link is still closing. Try again in a moment."))
             return
         }
         phoneLinkActive = true
+        var codesShown = 0
         try {
             while (!stop.get()) {
                 val link = com.fastshare.android.turbo.PhoneLinkHost.open(context)
@@ -2484,6 +2489,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                     session.port, session.sessionId, session.certificateFingerprint, DeviceName.value, link.frequency, token, createdAt)
                 phoneLinkHost = link
                 turboServer = server
+                codesShown++
                 openWindowForCode()
                 publishCode(stop, MyCode.Ready(com.fastshare.android.turbo.PhoneCode.qr(code.toUri()),
                     com.fastshare.android.turbo.PhoneCode.expiresAtMillis(code)))
@@ -2506,10 +2512,21 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                         synchronized(myCodeLock) { stop.set(true); if (!myCodeRestart) _myCode.value = null }
                         val done = CountDownLatch(1)
                         turboDone = done
-                        watchPhoneLink(link, server, done, 60_000)
+                        // Short: a sender refused at once (blocked, no room) leaves nothing to wait for. One being asked
+                        // about, or sending, stays connected and keeps the link.
+                        watchPhoneLink(link, server, done, 15_000)
                         return
                     }
-                    if (step == com.fastshare.android.turbo.PhoneCode.Step.RENEW) AppLog.i("Phase: the code expired: making a new one")
+                    if (step == com.fastshare.android.turbo.PhoneCode.Step.RENEW) {
+                        if (!com.fastshare.android.turbo.PhoneCode.mayRenew(codesShown)) {
+                            // Nobody scanned it in about 15 minutes: take it down, so the screen may sleep and the link (and
+                            // the receive window it opened) is let go. The card offers to show it again.
+                            AppLog.i("Phase: nobody scanned the code: taking it down")
+                            synchronized(myCodeLock) { if (!stop.get()) { stop.set(true); _myCode.value = MyCode.Expired } }
+                            return
+                        }
+                        AppLog.i("Phase: the code expired: making a new one")
+                    }
                 } finally {
                     endPhoneLink(link, server, releaseActive = false)
                 }

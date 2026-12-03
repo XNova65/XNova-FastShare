@@ -44,7 +44,7 @@ import kotlinx.coroutines.delay
  * shared Wi-Fi. The QR is the only place the link's password appears.
  */
 @Composable
-fun MyCodeCard(code: TransferController.MyCode, onScanInstead: () -> Unit, onClose: () -> Unit) {
+fun MyCodeCard(code: TransferController.MyCode, onScanInstead: () -> Unit, onClose: () -> Unit, onShowAgain: () -> Unit) {
     val layout = LocalScreenLayout.current
     if (code is TransferController.MyCode.Ready) GuardWhileShown()
     Column(
@@ -54,6 +54,10 @@ fun MyCodeCard(code: TransferController.MyCode, onScanInstead: () -> Unit, onClo
         Text("Scan to send to me", fontWeight = FontWeight.Bold, fontSize = 18.sp)
         if (code is TransferController.MyCode.Unavailable) {
             Text(code.message, color = FsSoftText, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
+        } else if (code is TransferController.MyCode.Expired) {
+            // Nobody scanned it for a while, so it was taken down (the screen may sleep again). One tap brings a new one.
+            Text("Nobody scanned it, so it was taken down.", color = FsSoftText, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
+            FsChip("Code expired · Show again", ChipIcon.Timer, onClick = onShowAgain)
         } else {
             Box(
                 Modifier.size(if (layout.short) 168.dp else 200.dp).clip(RoundedCornerShape(20.dp)).background(Color.White).padding(12.dp),

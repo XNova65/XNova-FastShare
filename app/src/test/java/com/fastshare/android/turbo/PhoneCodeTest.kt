@@ -53,6 +53,16 @@ class PhoneCodeTest {
         assertEquals(PhoneCode.Step.USED, PhoneCode.step(offer, createdAt + PhoneCode.LIFETIME_MILLIS, connected = true))
     }
 
+    @Test fun aCodeNobodyScansIsRenewedTwiceThenTakenDown() {
+        // The first code, then two new ones: about 15 minutes in all, then the screen may sleep and the link is let go.
+        assertEquals(3, PhoneCode.MAX_CODES)
+        assertTrue(PhoneCode.mayRenew(codesShown = 1))
+        assertTrue(PhoneCode.mayRenew(codesShown = 2))
+        assertFalse(PhoneCode.mayRenew(codesShown = 3))
+        assertFalse(PhoneCode.mayRenew(codesShown = 10))
+        assertEquals(15 * 60_000L, PhoneCode.MAX_CODES * PhoneCode.LIFETIME_MILLIS)
+    }
+
     @Test fun theScanningPhoneRefusesAnOldCodeButAllowsForClockDifferences() {
         val offer = code()
         val expiry = createdAt + PhoneCode.LIFETIME_MILLIS
