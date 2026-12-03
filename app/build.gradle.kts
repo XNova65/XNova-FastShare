@@ -92,8 +92,6 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.1")
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
-    // Bundled model: scanning the Turbo code must work with no internet.
-    implementation("com.google.mlkit:barcode-scanning:17.3.0")
     // Double Snap (optional, off by default): hand tracking on the device, and the phone's own lock for the owner check.
     implementation("com.google.mediapipe:tasks-vision:0.10.14")
     implementation("androidx.biometric:biometric:1.1.0")

@@ -40,7 +40,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="QRCoder" Version="1.9.0" />
     <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 
