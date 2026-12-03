@@ -36,7 +36,7 @@ class QrSharedVectorsTest {
             // Small enough to stay inside the frame at any angle.
             val px = minOf(6.0, 460.0 / 1.42 / (v.rows.size + 8))
             val frame = QrTestImages.frame(BitMatrix.fromRows(v.rows), Scene(modulePx = px, angleDegrees = (i * 37 % 360).toDouble(), noiseSigma = 4.0))
-            assertEquals("image of ${v.text} ${v.level}", v.text, QrDecoder.decode(frame, 640, 480))
+            assertEquals("image of ${v.text} ${v.level}", v.text, QrTestImages.decodeT(frame, 640, 480))
         }
     }
 

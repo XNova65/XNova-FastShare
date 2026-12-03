@@ -14,12 +14,15 @@ import java.nio.charset.CodingErrorAction
  */
 object QrDecoder {
 
-    /** Time one frame may take in all; a camera sends another frame a moment later. */
-    const val DEFAULT_TIME_BUDGET_NANOS = 25_000_000L
+    /**
+     * Time the search may take per frame, counted after thresholding (which is a fixed cost per pixel).
+     * A camera sends another frame a moment later, so a hopeless frame is dropped rather than finished.
+     */
+    const val DEFAULT_TIME_BUDGET_NANOS = 50_000_000L
 
     /**
      * The text of the first QR code found in the frame, or null. Pass the same [scratch] for every frame
-     * of a camera stream to avoid allocating per frame. The search stops after [timeBudgetNanos].
+     * of a camera stream to avoid allocating per frame. The search after thresholding stops after [timeBudgetNanos].
      */
     fun decode(
         luminance: ByteArray,
@@ -29,9 +32,8 @@ object QrDecoder {
         scratch: QrScratch = QrScratch(),
         timeBudgetNanos: Long = DEFAULT_TIME_BUDGET_NANOS,
     ): String? {
-        val deadline = System.nanoTime() + timeBudgetNanos
         val image = Binarizer.binarize(luminance, width, height, rowStride, scratch)
-        return Detector(image, deadline).detectAndDecode()
+        return Detector(image, System.nanoTime() + timeBudgetNanos).detectAndDecode()
     }
 
     /** Reads a module grid (true = dark, no quiet zone). Null when it is not a readable code. */

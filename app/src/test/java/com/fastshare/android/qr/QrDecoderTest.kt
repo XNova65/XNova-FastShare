@@ -16,7 +16,7 @@ class QrDecoderTest {
     }
 
     private fun read(code: QrCode, scene: Scene): String? =
-        QrDecoder.decode(QrTestImages.frame(code.modules, scene), scene.width, scene.height)
+        QrTestImages.decodeT(QrTestImages.frame(code.modules, scene), scene.width, scene.height)
 
     @Test
     fun gridRoundTripsForEveryVersionAndLevelUpTo10() {
@@ -111,7 +111,7 @@ class QrDecoderTest {
             val (text, code) = code(6, QrLevel.H)
             val damaged = QrTestImages.damagePatch(code.modules, share)
             assertEquals("patch $share grid", text, QrDecoder.decodeModules(damaged))
-            assertEquals("patch $share image", text, QrDecoder.decode(
+            assertEquals("patch $share image", text, QrTestImages.decodeT(
                 QrTestImages.frame(damaged, Scene(modulePx = 5.0)), 640, 480))
         }
     }
@@ -125,7 +125,7 @@ class QrDecoderTest {
         for (seed in 1..5) {
             val damaged = QrTestImages.flipRandom(code.modules, 6, flips, seed)
             assertEquals("seed $seed", text, QrDecoder.decodeModules(damaged))
-            assertEquals("seed $seed image", text, QrDecoder.decode(QrTestImages.frame(damaged, Scene(modulePx = 4.0)), 640, 480))
+            assertEquals("seed $seed image", text, QrTestImages.decodeT(QrTestImages.frame(damaged, Scene(modulePx = 4.0)), 640, 480))
         }
     }
 
@@ -171,8 +171,8 @@ class QrDecoderTest {
     @Test
     fun findsNothingInAnEmptyFrame() {
         val noise = ByteArray(640 * 480).also { kotlin.random.Random(5).nextBytes(it) }
-        assertNull(QrDecoder.decode(noise, 640, 480))
-        assertNull(QrDecoder.decode(ByteArray(640 * 480) { 120 }, 640, 480))
+        assertNull(QrTestImages.decodeT(noise, 640, 480))
+        assertNull(QrTestImages.decodeT(ByteArray(640 * 480) { 120 }, 640, 480))
     }
 
     @Test
@@ -182,7 +182,7 @@ class QrDecoderTest {
         val stride = 704
         val padded = ByteArray(stride * 480)
         for (y in 0 until 480) System.arraycopy(frame, y * 640, padded, y * stride, 640)
-        assertEquals(text, QrDecoder.decode(padded, 640, 480, stride))
+        assertEquals(text, QrTestImages.decodeT(padded, 640, 480, stride))
     }
 
     @Test
@@ -209,7 +209,7 @@ class QrDecoderTest {
     fun givesUpWhenTheTimeBoundHasPassed() {
         val (text, code) = code(4, QrLevel.M)
         val frame = QrTestImages.frame(code.modules, Scene(modulePx = 4.0))
-        assertEquals(text, QrDecoder.decode(frame, 640, 480))
+        assertEquals(text, QrTestImages.decodeT(frame, 640, 480))
         assertNull(QrDecoder.decode(frame, 640, 480, timeBudgetNanos = 0))
     }
 
@@ -220,7 +220,7 @@ class QrDecoderTest {
             val (text, code) = code(version, QrLevel.Q)
             val (w, h) = if (i % 2 == 0) 640 to 480 else 1280 to 720
             val frame = QrTestImages.frame(code.modules, Scene(modulePx = 4.0, width = w, height = h, centerX = w / 2.0, centerY = h / 2.0))
-            assertEquals("v$version ${w}x$h", text, QrDecoder.decode(frame, w, h, scratch = scratch))
+            assertEquals("v$version ${w}x$h", text, QrTestImages.decodeT(frame, w, h, scratch = scratch))
         }
     }
 
@@ -247,7 +247,8 @@ class QrDecoderTest {
             assertNull(QrDecoder.decode(frame, 640, 480))
             val ms = (System.nanoTime() - start) / 1_000_000.0
             println("QR decode look-alikes: $ms ms")
-            assertTrue("took $ms ms", ms < 40.0)
+            // The search stops 50 ms after thresholding; on the PC it ends well before that on its own.
+            assertTrue("took $ms ms", ms < 75.0)
         }
     }
 

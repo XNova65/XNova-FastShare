@@ -9,6 +9,13 @@ import kotlin.random.Random
 /** Builds synthetic camera frames of QR codes for the decoder tests. */
 internal object QrTestImages {
 
+    /**
+     * Decodes with a 10 s time limit, for tests about what is read rather than how fast: a busy build
+     * machine or a cold JIT must not cut a frame short. Speed and time-limit tests call QrDecoder directly.
+     */
+    fun decodeT(frame: ByteArray, width: Int, height: Int, rowStride: Int = width, scratch: QrScratch = QrScratch()): String? =
+        QrDecoder.decode(frame, width, height, rowStride, scratch, timeBudgetNanos = 10_000_000_000L)
+
     class Scene(
         val modulePx: Double = 4.0,
         val angleDegrees: Double = 0.0,

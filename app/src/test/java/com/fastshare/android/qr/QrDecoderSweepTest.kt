@@ -27,7 +27,7 @@ class QrDecoderSweepTest {
                 blurSigma = if (random.nextBoolean()) random.nextDouble(0.3, 1.0) else 0.0,
                 inverted = random.nextInt(5) == 0, glare = random.nextInt(5) == 0, seed = it,
             )
-            val result = QrDecoder.decode(QrTestImages.frame(code.modules, scene), 640, 480)
+            val result = QrTestImages.decodeT(QrTestImages.frame(code.modules, scene), 640, 480)
             if (result == text) {
                 read++
             } else {

@@ -1,10 +1,12 @@
 package com.fastshare.android.turbo
 
+import android.util.Log
 import android.util.Size
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -28,20 +30,22 @@ fun TurboScanner(modifier: Modifier = Modifier, onOffer: (TurboOffer) -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val previewView = remember { PreviewView(context) }
-    val analyzerExecutor = remember { Executors.newSingleThreadExecutor() }
-    val frame = remember { FrameBuffer() }
     val delivered = remember { AtomicBoolean(false) }
 
     DisposableEffect(lifecycleOwner) {
+        // A fresh analysis thread and buffers for each setup, so a new lifecycle owner gets a live executor.
+        val analyzerExecutor = Executors.newSingleThreadExecutor()
+        val frame = FrameBuffer()
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener({
             val provider = providerFuture.get()
             val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
-            // FastShare's own QR reader works on the luminance plane. 1280x720 gives the PC's code about twice
-            // the pixels per module of the 640x480 default; a camera without it gives the closest size it has.
+            // FastShare's own QR reader works on the luminance plane. 16:9 at 1280x720 gives the PC's code about
+            // twice the pixels per module of the 640x480 default; a camera without it gives the closest size it has.
             val analysis = ImageAnalysis.Builder()
                 .setResolutionSelector(
                     ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
                         .setResolutionStrategy(
                             ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
                         )
@@ -65,6 +69,8 @@ fun TurboScanner(modifier: Modifier = Modifier, onOffer: (TurboOffer) -> Unit) {
     AndroidView(factory = { previewView }, modifier = modifier)
 }
 
+private const val QR_LOG_TAG = "FastShareQr"
+
 /** Reused copy of a frame's luminance plane and the reader's working memory, so frames do not allocate. */
 private class FrameBuffer {
     var bytes = ByteArray(0)
@@ -86,7 +92,14 @@ private fun analyze(
         val size = buffer.remaining()
         if (frame.bytes.size < size) frame.bytes = ByteArray(size)
         buffer.get(frame.bytes, 0, size)
-        val text = QrDecoder.decode(frame.bytes, image.width, image.height, plane.rowStride, frame.scratch) ?: return
+        val start = System.nanoTime()
+        val text = QrDecoder.decode(frame.bytes, image.width, image.height, plane.rowStride, frame.scratch)
+        // Per-frame time, for checking the budget on a phone. Off by default; turn on with
+        // `adb shell setprop log.tag.FastShareQr DEBUG`, then read with `adb logcat -s FastShareQr`.
+        if (Log.isLoggable(QR_LOG_TAG, Log.DEBUG)) {
+            Log.d(QR_LOG_TAG, "QR frame ${image.width}x${image.height}: ${(System.nanoTime() - start) / 1_000_000} ms, ${if (text != null) "read" else "none"}")
+        }
+        if (text == null) return
         val offer = TurboOffer.parse(text) ?: return
         if (delivered.compareAndSet(false, true)) onOffer(offer)
     } catch (_: RuntimeException) {

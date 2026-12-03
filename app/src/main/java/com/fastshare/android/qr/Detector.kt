@@ -277,6 +277,7 @@ internal class Detector(private val image: BitMatrix, private val deadline: Long
             val vx = affine.mapX(far, far + 1) - bx
             val vy = affine.mapY(far, far + 1) - by
             for ((du, dv) in JITTER) {
+                if (System.nanoTime() > deadline) break
                 val moved = doubleArrayOf(tl.x, tl.y, tr.x, tr.y, bl.x, bl.y, bx + du * ux + dv * vx, by + du * uy + dv * vy)
                 val transform = PerspectiveTransform.fromPoints(source, moved) ?: continue
                 val grid = sample(transform, size, ink) ?: break
