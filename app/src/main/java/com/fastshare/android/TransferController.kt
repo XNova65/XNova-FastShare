@@ -156,6 +156,10 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             _state.update { it.copy(error = "Turbo needs Android 10 or newer. Use the same Wi-Fi mode instead.") }
             return
         }
+        if (com.fastshare.android.turbo.PhoneCode.tooOld(offer, System.currentTimeMillis())) {
+            _state.update { it.copy(error = "That code has expired. Scan the new one on ${offer.pcName}.") }
+            return
+        }
         if (offer.pcReceives && _state.value.selectedFiles.isEmpty()) {
             pendingTurboOffer = offer
             _state.update { it.copy(turboNeedsFiles = true, turboStatus = "Choose the files to send to ${offer.pcName}") }
@@ -188,7 +192,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val joined = try {
             if (com.fastshare.android.turbo.P2pHost.isMarker(offer)) {
                 requireNotNull(p2p) { "Wi-Fi Direct isn't ready" }.connection(45_000, cancel)
-            } else TurboLink.join(context, offer, cancelled = cancel)
+            } else if (offer.isPhoneCode) joinPhoneCode(context, offer, cancel)
+            else TurboLink.join(context, offer, cancelled = cancel)
         } catch (error: Throwable) {
             p2p?.close()
             throw error
@@ -203,6 +208,25 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             else receiveOverTurbo(context, reached, connection, announce = !com.fastshare.android.turbo.P2pHost.isMarker(offer),
                 linkAlive = { p2p?.stillLinked() ?: true })
         }
+    }
+
+    /**
+     * A code scanned off another phone's screen: join its Wi-Fi Direct group the way phone-to-phone sends do, with no
+     * prompt. Some phones refuse that kind of join; then join it as a plain Wi-Fi network (Android asks once on screen).
+     */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun joinPhoneCode(context: Context, offer: TurboOffer, cancel: java.util.concurrent.atomic.AtomicBoolean): TurboConnection {
+        // Wi-Fi Direct does one group at a time: a PC link held or forming here gives way (it comes back later).
+        releaseHeld()
+        runCatching { formingHost?.close() }
+        val joined = runCatching {
+            com.fastshare.android.turbo.P2pJoin.join(context, offer.ssid, offer.passphrase, com.fastshare.android.turbo.P2pJoin.JOIN_MILLIS,
+                cancel, offer.frequency, stuckSearch(context))
+        }.onFailure { AppLog.w("Couldn't join the code's link directly", it) }.getOrNull()
+        if (joined != null) return joined
+        if (cancel.get()) throw com.fastshare.android.turbo.JoinCancelled()
+        AppLog.i("Phase: joining the code's link as a Wi-Fi network instead")
+        return TurboLink.join(context, offer, cancelled = cancel)
     }
 
     private fun runTurbo(offer: TurboOffer) {
@@ -276,7 +300,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         if (!force && (!appVisible || state.busy || state.linkMode != com.fastshare.android.model.LinkMode.DIRECT ||
                 android.os.SystemClock.elapsedRealtime() - lastHoldAttempt < 45_000)) return false
         // Wi-Fi Direct has one link at a time: never start one while a per-transfer link is in use.
-        if (p2pHost != null || turboServer != null || state.turboActive || phoneLinkActive) return false
+        if (p2pHost != null || turboServer != null || state.turboActive || phoneLinkActive || myCodeOwnsLink) return false
         if (!holding.compareAndSet(false, true)) return holdingFor == receiver.certificateFingerprint
         holdingFor = receiver.certificateFingerprint
         lastHoldAttempt = android.os.SystemClock.elapsedRealtime()
@@ -343,7 +367,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         _state.update { it.copy(sending = true, viaDirectLink = true) }
         try {
             return transferClient.send(offer.host, offer.port, offer.sessionId, offer.fingerprint,
-                DeviceName.value, files, ids, connection.network, offer.pcName)
+                DeviceName.value, files, ids, connection.network, offer.pcName, offer.token)
         } finally {
             client = null
         }
@@ -563,6 +587,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         appVisible = visible
         val now = android.os.SystemClock.elapsedRealtime()
         if (!visible) leftScreenAt = now
+        // A code is only ever up while someone can see it.
+        if (!visible) hideMyCode()
         // Back from elsewhere after a send: start fresh, ready to share again (like Quick Share), not on "Sent".
         // Only after a real absence: rotating the phone or a quick lock and unlock restarts the screen too,
         // and must not wipe the summary or the chosen files.
@@ -2245,12 +2271,14 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
 
     override fun canLinkForStranger(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
         _state.value.linkMode != com.fastshare.android.model.LinkMode.WIFI &&
-        !_state.value.sending && _state.value.transfer == null && !phoneLinkActive
+        !_state.value.sending && _state.value.transfer == null && !phoneLinkActive && !myCodeOwnsLink
 
     override fun onPhoneLinkRequested(peerFingerprint: String?, fromMyDevice: Boolean): String? {
         val context = appContext ?: return null
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || _state.value.linkMode == com.fastshare.android.model.LinkMode.WIFI) return null
         if (!fromMyDevice && !strangerMayLink(peerFingerprint)) return null
+        // A code on screen holds this phone's Wi-Fi Direct: the other phone sends over the shared Wi-Fi instead.
+        if (myCodeOwnsLink) { AppLog.i("Phase: phone link declined: a code is on screen"); return null }
         // A real transfer in progress wins; a background PC link (held, or still forming) gives way to this send.
         if (_state.value.sending || _state.value.transfer != null) return null
         val started = android.os.SystemClock.elapsedRealtime()
@@ -2275,37 +2303,261 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         // Keeps the link while files come; ends it when they're done, or if nothing starts within 30 seconds.
         Thread({
             try {
-                val deadline = System.currentTimeMillis() + 30_000
-                var overWifiSince = 0L
-                val watch = com.fastshare.android.turbo.LinkWatch()
-                while (!done.await(500, TimeUnit.MILLISECONDS)) {
-                    val group = link.groupState()
-                    val state = _state.value
-                    val reason = watch.closeReason(group, server.hasConnection(), state.transfer != null || state.receivingSoon,
-                        System.currentTimeMillis() > deadline, System.nanoTime())
-                    if (reason != null) { AppLog.i("Phase: closing the phone link: $reason"); break }
-                    // Files are arriving over the shared Wi-Fi (the sender couldn't use this link): an open group would
-                    // only compete with them for the radio, so let it go.
-                    if (state.transfer != null && !server.hasConnection()) {
-                        if (overWifiSince == 0L) overWifiSince = System.currentTimeMillis()
-                        if (System.currentTimeMillis() - overWifiSince > 2_000) { AppLog.i("Phase: files came over Wi-Fi; closing the phone link"); break }
-                    } else overWifiSince = 0L
-                }
+                watchPhoneLink(link, server, done, 30_000)
             } finally {
-                turboDone = null
-                turboServer = null
-                phoneLinkHost = null
-                server.close()
-                link.close()
-                phoneLinkActive = false
+                endPhoneLink(link, server)
             }
         }, "FastShare-PhoneLink").apply { isDaemon = true }.start()
-        return android.net.Uri.Builder().scheme("fastshare").authority("turbo")
-            .appendQueryParameter("v", "2").appendQueryParameter("mode", TurboOffer.MODE_RECEIVE)
-            .appendQueryParameter("ssid", link.ssid).appendQueryParameter("psk", link.passphrase)
-            .appendQueryParameter("host", link.localAddress.hostAddress).appendQueryParameter("port", session.port.toString())
-            .appendQueryParameter("sid", session.sessionId).appendQueryParameter("fp", session.certificateFingerprint)
-            .appendQueryParameter("name", DeviceName.value).appendQueryParameter("freq", link.frequency.toString()).build().toString()
+        return TurboOffer(TurboOffer.MODE_RECEIVE, link.ssid, link.passphrase, link.localAddress.hostAddress.orEmpty(), session.port,
+            session.sessionId, session.certificateFingerprint, DeviceName.value, link.frequency).toUri()
+    }
+
+    /**
+     * Keeps a hosted phone link while files come over it. Returns when they're done (or stopped), the group is gone, or
+     * nothing has started within [waitMillis].
+     */
+    private fun watchPhoneLink(link: com.fastshare.android.turbo.PhoneLinkHost, server: LanTransferServer, done: CountDownLatch, waitMillis: Long) {
+        val deadline = System.currentTimeMillis() + waitMillis
+        var overWifiSince = 0L
+        val watch = com.fastshare.android.turbo.LinkWatch()
+        while (!done.await(500, TimeUnit.MILLISECONDS)) {
+            val group = link.groupState()
+            val state = _state.value
+            val reason = watch.closeReason(group, server.hasConnection(), state.transfer != null || state.receivingSoon,
+                System.currentTimeMillis() > deadline, System.nanoTime())
+            if (reason != null) { AppLog.i("Phase: closing the phone link: $reason"); break }
+            // Files are arriving over the shared Wi-Fi (the sender couldn't use this link): an open group would
+            // only compete with them for the radio, so let it go.
+            if (state.transfer != null && !server.hasConnection()) {
+                if (overWifiSince == 0L) overWifiSince = System.currentTimeMillis()
+                if (System.currentTimeMillis() - overWifiSince > 2_000) { AppLog.i("Phase: files came over Wi-Fi; closing the phone link"); break }
+            } else overWifiSince = 0L
+        }
+    }
+
+    /** Lets go of a hosted phone link and its receiver, and of the shared fields only where they still point at them. */
+    private fun endPhoneLink(link: com.fastshare.android.turbo.PhoneLinkHost, server: LanTransferServer, releaseActive: Boolean = true) {
+        if (turboServer === server) { turboDone = null; turboServer = null }
+        if (phoneLinkHost === link) phoneLinkHost = null
+        server.close()
+        link.close()
+        if (releaseActive) phoneLinkActive = false
+    }
+
+    /** What the Receive tab's "Show my code" card shows. */
+    sealed interface MyCode {
+        /** Opening the link, or making a new code after the last one expired. */
+        data object Preparing : MyCode
+        /**
+         * Only the drawn modules, never the URI: it holds the link's password, which must stay inside the QR. [secure]
+         * keeps the window out of screenshots; only the debug preview (a made-up code) turns it off.
+         */
+        class Ready(val modules: com.fastshare.android.qr.BitMatrix, val expiresAtMillis: Long, val secure: Boolean = true) : MyCode
+        class Unavailable(val message: String) : MyCode
+        /**
+         * Nobody scanned it through [com.fastshare.android.turbo.PhoneCode.MAX_CODES] codes: taken down until asked again.
+         */
+        data object Expired : MyCode
+    }
+
+    private val _myCode = MutableStateFlow<MyCode?>(null)
+    val myCode: StateFlow<MyCode?> = _myCode.asStateFlow()
+    private val myCodeLock = Any()
+    /** The running code's stop flag (null when none runs); true once it is taken down or used up. */
+    @Volatile private var myCodeStop: java.util.concurrent.atomic.AtomicBoolean? = null
+    /** "Show my code" was tapped while the last code was still closing: start again once it has. */
+    @Volatile private var myCodeRestart = false
+    /**
+     * A code is up, being made or renewed, or its phone is sending: this phone's Wi-Fi Direct belongs to it. Other phone
+     * links, invites, PC links and held links back off meanwhile (their senders use the shared Wi-Fi).
+     */
+    @Volatile private var myCodeOwnsLink = false
+    /** When the receive window this code opened closes, or 0 if the code didn't open it. */
+    @Volatile private var codeWindowUntil = 0L
+
+    /**
+     * Shows a code another phone can scan to send here, with no pairing and no shared Wi-Fi: this phone hosts a
+     * Wi-Fi Direct group and listens on it (see [com.fastshare.android.turbo.PhoneCode]). The sender still gets the
+     * normal Accept unless paired.
+     */
+    fun showMyCode() {
+        val context = appContext ?: return
+        synchronized(myCodeLock) {
+            val running = myCodeStop
+            if (running != null) {
+                // The last code is still closing (taken down a moment ago): show the spinner and start once it has.
+                if (running.get()) { myCodeRestart = true; _myCode.value = MyCode.Preparing }
+                return
+            }
+            val state = _state.value
+            val problem = when {
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> "Showing a code needs Android 10 or newer."
+                state.linkMode == com.fastshare.android.model.LinkMode.WIFI -> "Showing a code needs the direct link. In Settings, choose a link other than Wi-Fi only."
+                state.busy -> "Wait for the current transfer to finish, then try again."
+                else -> null
+            }
+            if (problem != null) { _myCode.value = MyCode.Unavailable(problem); return }
+            val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+            myCodeStop = stop
+            myCodeOwnsLink = true
+            _myCode.value = MyCode.Preparing
+            Thread({
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) hostMyCode(context, stop)
+                } catch (error: Throwable) {
+                    AppLog.w("Showing the code failed", error)
+                    publishCode(stop, MyCode.Unavailable("Couldn't make a code right now. Try again in a moment."))
+                } finally {
+                    closeWindowForCode()
+                    val again = synchronized(myCodeLock) {
+                        myCodeOwnsLink = false
+                        if (myCodeStop === stop) myCodeStop = null
+                        // Nothing behind it any more: never leave a spinner or a code on screen.
+                        if (stop.get() && !myCodeRestart && _myCode.value !is MyCode.Unavailable && _myCode.value !is MyCode.Expired) _myCode.value = null
+                        myCodeRestart.also { myCodeRestart = false }
+                    }
+                    if (again) showMyCode()
+                }
+            }, "FastShare-MyCode").apply { isDaemon = true }.start()
+        }
+    }
+
+    /** Takes the code down (closed, or the app left the screen). Files already coming from a phone that scanned it keep coming. */
+    fun hideMyCode() {
+        synchronized(myCodeLock) {
+            myCodeRestart = false
+            myCodeStop?.set(true)
+            _myCode.value = null
+        }
+    }
+
+    /**
+     * Debug builds only (see MainActivity's test hook): shows the card as "live" or "expired" with a made-up code that
+     * no link stands behind, for screenshots on an emulator, which has no Wi-Fi Direct.
+     */
+    fun debugPreviewCode(which: String) {
+        val context = appContext ?: return
+        if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        hideMyCode()
+        val sample = com.fastshare.android.turbo.PhoneCode.offer("DIRECT-FS-preview", "preview-only-0000", "192.168.49.1", LanTransferServer.PORT,
+            "0".repeat(32), "0".repeat(64), DeviceName.value, null, com.fastshare.android.turbo.PhoneCode.newToken(), System.currentTimeMillis())
+        val modules = com.fastshare.android.turbo.PhoneCode.qr(sample.toUri())
+        _myCode.value = when (which) {
+            "expired" -> MyCode.Expired
+            "live" -> MyCode.Ready(modules, com.fastshare.android.turbo.PhoneCode.expiresAtMillis(sample) - 2_000, secure = false)
+            else -> null
+        }
+    }
+
+    /** Shows [value] on the card unless the code was taken down meanwhile. */
+    private fun publishCode(stop: java.util.concurrent.atomic.AtomicBoolean, value: MyCode?) {
+        synchronized(myCodeLock) { if (!stop.get()) _myCode.value = value }
+    }
+
+    /**
+     * With "Only my devices" on, a stranger who scans would be turned away without a word. So while a code is up the
+     * app's own receive window opens, the same one the Receive tab and the tile show, and it closes with the code. A
+     * window the person opened themselves is left alone.
+     */
+    private fun openWindowForCode() {
+        if (!_state.value.onlyMyDevices) return
+        if (receiveWindow.isOpen && receiveWindow.openUntil != codeWindowUntil) return
+        receiveWindow.open(com.fastshare.android.network.ReceiveWindow.DEFAULT_MINUTES)
+        codeWindowUntil = receiveWindow.openUntil
+        _state.update { it.copy(receiveOpenUntil = receiveWindow.openUntil) }
+    }
+
+    private fun closeWindowForCode() {
+        val until = codeWindowUntil
+        codeWindowUntil = 0L
+        if (until != 0L && receiveWindow.openUntil == until) closeReceiveWindow()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun hostMyCode(context: Context, stop: java.util.concurrent.atomic.AtomicBoolean) {
+        val started = android.os.SystemClock.elapsedRealtime()
+        // Wi-Fi Direct does one group at a time: a PC link (held or still forming) gives way; it comes back later. A phone
+        // link already running is let finish; new ones back off now that the code owns the link.
+        releaseHeld()
+        runCatching { formingHost?.close() }
+        // A PC receive that is still joining (turboActive, pendingJoin) has none of the link fields set yet: count it too.
+        val linkBusy = { holding.get() || turboServer != null || phoneLinkHost != null || phoneLinkActive || p2pHost != null ||
+            _state.value.turboActive || pendingJoin != null }
+        while (linkBusy() && android.os.SystemClock.elapsedRealtime() - started < 4_000) Thread.sleep(100)
+        if (linkBusy()) {
+            publishCode(stop, MyCode.Unavailable("Another direct link is still closing. Try again in a moment."))
+            return
+        }
+        phoneLinkActive = true
+        var codesShown = 0
+        try {
+            while (!stop.get()) {
+                val link = com.fastshare.android.turbo.PhoneLinkHost.open(context)
+                if (link == null) {
+                    publishCode(stop, MyCode.Unavailable("Couldn't start Wi-Fi Direct. Check Wi-Fi is on, then try again."))
+                    return
+                }
+                val server = LanTransferServer(context, this)
+                val createdAt = System.currentTimeMillis()
+                val token = com.fastshare.android.turbo.PhoneCode.newToken()
+                val gate = com.fastshare.android.turbo.CodeGate(token, createdAt + com.fastshare.android.turbo.PhoneCode.LIFETIME_MILLIS)
+                server.codeGate = gate
+                val session = runCatching { server.startTurbo(link.localAddress) }.getOrElse { error ->
+                    AppLog.w("The code's receiver couldn't start", error)
+                    server.close(); link.close()
+                    publishCode(stop, MyCode.Unavailable("Couldn't make a code right now. Try again in a moment."))
+                    return
+                }
+                val code = com.fastshare.android.turbo.PhoneCode.offer(link.ssid, link.passphrase, link.localAddress.hostAddress.orEmpty(),
+                    session.port, session.sessionId, session.certificateFingerprint, DeviceName.value, link.frequency, token, createdAt)
+                phoneLinkHost = link
+                turboServer = server
+                codesShown++
+                openWindowForCode()
+                publishCode(stop, MyCode.Ready(com.fastshare.android.turbo.PhoneCode.qr(code.toUri()),
+                    com.fastshare.android.turbo.PhoneCode.expiresAtMillis(code)))
+                // The network name only (never the password), to check on each phone that every code gets a new one.
+                AppLog.i("Phase: showing a code on ${link.ssid} (${link.frequency} MHz, ready in ${android.os.SystemClock.elapsedRealtime() - started} ms)")
+                try {
+                    var step = com.fastshare.android.turbo.PhoneCode.Step.SHOW
+                    var groupGone = false
+                    // Only the code's own reasons end this: taken down, used up, expired, or its group gone. Transfers
+                    // elsewhere ending (they count down the shared latch) don't renew it.
+                    while (!stop.get()) {
+                        Thread.sleep(500)
+                        step = com.fastshare.android.turbo.PhoneCode.step(code, System.currentTimeMillis(), gate.isUsed)
+                        if (step != com.fastshare.android.turbo.PhoneCode.Step.SHOW) break
+                        if (link.groupState() == com.fastshare.android.turbo.GroupState.GONE) { AppLog.i("Phase: the code's link went away"); groupGone = true; break }
+                    }
+                    val next = com.fastshare.android.turbo.PhoneCode.next(step, groupGone, codesShown)
+                    if (next == com.fastshare.android.turbo.PhoneCode.Next.USED) {
+                        // A phone brought this code's token: the code is used up. Take it off the screen (the Accept prompt
+                        // follows for a stranger) and keep the link only for that phone's files.
+                        AppLog.i("Phase: a phone sent with the code")
+                        synchronized(myCodeLock) { stop.set(true); if (!myCodeRestart) _myCode.value = null }
+                        val done = CountDownLatch(1)
+                        turboDone = done
+                        // Short: a sender refused at once (blocked, no room) leaves nothing to wait for. One being asked
+                        // about, or sending, stays connected and keeps the link.
+                        watchPhoneLink(link, server, done, 15_000)
+                        return
+                    }
+                    if (next == com.fastshare.android.turbo.PhoneCode.Next.TAKE_DOWN) {
+                        // Nobody scanned it in about 15 minutes (or its group kept vanishing): take it down, so the screen
+                        // may sleep and the link (and the receive window it opened) is let go. The card offers to show it again.
+                        AppLog.i("Phase: nobody scanned the code: taking it down")
+                        synchronized(myCodeLock) { if (!stop.get()) { stop.set(true); _myCode.value = MyCode.Expired } }
+                        return
+                    }
+                    if (next == com.fastshare.android.turbo.PhoneCode.Next.REOPEN) AppLog.i("Phase: making a new code")
+                } finally {
+                    endPhoneLink(link, server, releaseActive = false)
+                }
+                publishCode(stop, MyCode.Preparing)
+            }
+        } finally {
+            phoneLinkActive = false
+        }
     }
 
     /** Test builds only (see TransferService): removes the hosted group mid-transfer, so the link dies without a word. */
@@ -2328,6 +2580,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || _state.value.linkMode == com.fastshare.android.model.LinkMode.WIFI) { AppLog.i("Phase: invite declined: Wi-Fi only mode or old Android"); return null }
         if (!fromMyDevice && !strangerMayLink(peerFingerprint)) { AppLog.i("Phase: invite declined: not my device, and nothing accepted from it"); return null }
         if (_state.value.sending || _state.value.transfer != null) { AppLog.i("Phase: invite declined: busy (sending=${_state.value.sending})"); return null }
+        if (myCodeOwnsLink) { AppLog.i("Phase: invite declined: a code is on screen"); return null }
         val started = android.os.SystemClock.elapsedRealtime()
         phoneLinkActive = true
         // Wi-Fi Direct does one group at a time: a PC link, or the group this phone opened for this same send, gives way.
@@ -2387,7 +2640,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val offer = TurboOffer.parse(uri) ?: return false
         // Joining a stranger's own network makes Android ask on screen; Wi-Fi Direct doesn't, so only that works unseen.
         if (accepted && !appVisible && !com.fastshare.android.turbo.P2pHost.isMarker(offer)) return false
-        if (offer.pcReceives || !TurboLink.isSupported() || _state.value.turboActive || _state.value.sending) return false
+        if (offer.pcReceives || !TurboLink.isSupported() || _state.value.turboActive || _state.value.sending || myCodeOwnsLink) return false
         if (com.fastshare.android.turbo.P2pHost.isMarker(offer)) {
             val context = appContext ?: return false
             p2pHost?.close()

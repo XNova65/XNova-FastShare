@@ -54,6 +54,21 @@ A paired phone may ask a PC to lock Windows. It is the first and only frame on a
 
 PCs that predate this message treat it as a bad `hello` and close the connection without an answer; phones then say the PC needs an update. The PC logs only the paired device's name and the outcome.
 
+### Phone code (optional)
+
+An Android phone can show a QR code so another phone sends to it with no pairing and no shared Wi-Fi. The code is the usual `fastshare://turbo?v=2&mode=recv&…` offer for a Wi-Fi Direct group the phone hosts, with optional extra query fields that older readers ignore:
+
+- `freq`: the group's channel in MHz.
+- `t`: the code's one-time token, 32 lowercase hexadecimal characters (128 random bits). It also marks the offer as a phone's code.
+- `exp`: when the code expires, in Unix seconds. A code lasts 5 minutes. Scanners refuse one more than 2 minutes past `exp`, to allow for clock differences.
+
+A sender that joined from such a code adds an optional `codeToken` (the code's `t`) to its `hello`. The receiver behind a code accepts only these first frames:
+
+- a `hello` whose `codeToken` matches the code on screen;
+- a `dataJoin` for the transfer that hello started.
+
+Anything else is closed without an answer. That includes a `hello` without `codeToken` (an older phone), a token from an earlier code, an expired unused code, and every other request type. The first sender with the right token uses the code up. After that, only the same certificate is let in again, so a resumed send still works. The person still accepts or declines a sender that isn't paired. Normal LAN and direct-link receivers ignore `codeToken`.
+
 ## Resume and file safety
 
 - The receiver reports the current private partial-file length as the resume offset. The sender must confirm that the source can seek there before sending `fileStart`.

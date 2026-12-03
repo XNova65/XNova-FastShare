@@ -159,6 +159,12 @@ class LanTransferServer(
 
     @Volatile private var linkOnly = false
 
+    /**
+     * Set on the receiver behind a code this phone shows: only a plain file send carrying that code's token gets in
+     * (plus the extra data connections of the transfer it started). Every other request is refused on this link.
+     */
+    @Volatile var codeGate: com.fastshare.android.turbo.CodeGate? = null
+
     private fun startInternal(bindAddress: InetAddress?, advertise: Boolean = true): ReceiverSession {
         check(running.compareAndSet(false, true)) { "Receiver is already running" }
         // Stable, so a paired PC can reach this phone straight away, even before hearing a beacon.
@@ -351,6 +357,13 @@ class LanTransferServer(
             val input = secure.inputStream
             val output = secure.outputStream
             val hello = readMessage(input)
+            codeGate?.let { gate ->
+                val type = hello.string("type")
+                val token = (hello["codeToken"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+                require(type == "dataJoin" || (type == "hello" && gate.admit(token, peerFingerprint))) {
+                    "Not this code's sender"
+                }
+            }
             secure.soTimeout = 130_000
             if (hello.string("type") == "dataJoin") {
                 // Part of a transfer already accepted: no offer, prompt or turn of its own.
