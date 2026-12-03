@@ -1028,8 +1028,10 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     fun selectUris(uris: List<Uri>, target: TrustedDevice? = null) {
         val context = appContext ?: return
         val share = Any()
-        // Anything newly chosen ends a share that is still looking for its device.
+        // Anything newly chosen ends a share that is still looking for its device, and a device tapped while the files
+        // chosen before were cleaned: these are not what it was tapped for.
         latestShare = if (target != null) share else null
+        waitingForCleaning = null
         if (target != null) {
             // The device chosen now is the one these go to, not one tapped earlier that still waited for files.
             pendingReceiver = null
@@ -1209,6 +1211,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         latestShare = token
         pendingReceiver = null
         pendingTurboOffer = null
+        // A device tapped while photos were being cleaned was for the files chosen then, never for this share's.
+        waitingForCleaning = null
         AppLog.i("Phase: a waiting share goes to ${share.target.name}")
         _state.update {
             it.copy(selectedFiles = share.files, addedNotice = null, error = null, transfer = null, doneTitle = null,
@@ -1219,11 +1223,51 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             // Whatever happens, a share whose send did not start is never left half out of the line.
             var started = false
             try {
-                started = sendWhenFound(context, share.target, share.files, token, queued = share.id)
+                val files = cleanedShareFiles(context, share, token) ?: return@Thread
+                started = sendWhenFound(context, share.target, files, token, queued = share.id)
             } finally {
                 if (!started) backInLine(share.id)
             }
         }, "FastShare-WaitingShare").start()
+    }
+
+    /**
+     * A waiting share's own files, ready to go. With "Remove location from photos" on, photos that still have their location
+     * (shared while the switch was off) are swapped for copies first, on the selection thread like any choice; the share keeps
+     * the copies, in its place in line. Null when it must not go now: something else was chosen meanwhile (it goes back in
+     * line), or every photo had to be left out (the share ends, and says so).
+     */
+    private fun cleanedShareFiles(context: Context, share: com.fastshare.android.transfer.WaitingShares.Share<SelectedFile, TrustedDevice>, token: Any): List<SelectedFile>? {
+        if (!_state.value.removeLocation || !locationCopies.needsCleaning(share.files)) return share.files
+        AppLog.i("Phase: removing location from the photos of a waiting share")
+        val (cleaned, leftOut) = runCatching {
+            selectionWorker.submit<Pair<List<SelectedFile>, Int>> { withoutLocation(context, share.files) }.get()
+        }.getOrElse {
+            AppLog.w("Couldn't remove location from a waiting share", it)
+            return null
+        }
+        waitingShares.replace(share.id, cleaned)
+        val notice = if (leftOut > 0) com.fastshare.android.model.PhotoPrivacy.leftOutNotice(leftOut) else null
+        if (cleaned.isEmpty()) {
+            // Nothing left that may go: the share is over, rather than tried again and again.
+            waitingShares.finished(share.id, sent = true)
+            heldBack.remove(share.id)
+            if (latestShare === token) latestShare = null
+            val said = listOfNotNull(notice, "Nothing was sent to ${share.target.name}.").joinToString(" ")
+            _state.update { s -> s.copy(selectedFiles = if (s.selectedFiles === share.files) emptyList() else s.selectedFiles, error = said) }
+            showWaiting()
+            dropUnusedCopies()
+            sendWaiting()
+            return null
+        }
+        // The copies take the originals' place on screen, unless something else was chosen meanwhile.
+        var chosen = false
+        _state.update { s ->
+            chosen = latestShare === token && s.selectedFiles === share.files
+            if (chosen) s.copy(selectedFiles = cleaned, error = notice ?: s.error) else s
+        }
+        showWaiting()
+        return if (chosen) cleaned else null
     }
 
     /** The paired device a share sheet id stands for, or null when it is not (or no longer) paired. */
@@ -1424,6 +1468,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
 
     fun clearSelection() {
         latestShare = null
+        waitingForCleaning = null
         _state.update { it.copy(selectedFiles = emptyList(), transfer = null, addedNotice = null) }
         dropUnusedCopies()
         // Nothing chosen any more: a share waiting for its device can go.
@@ -1518,6 +1563,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     fun stopTransfer() {
         AppLog.i("Phase: stop requested")
         latestShare = null
+        waitingForCleaning = null
         cancelSend()
         cancelTurbo()
         // Incoming files over Wi-Fi stop too, and the floating card goes away.
@@ -1529,6 +1575,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
 
     fun dismissDone() {
         latestShare = null
+        waitingForCleaning = null
         _state.update { it.copy(doneTitle = null, turboSummary = null, transfer = null, selectedFiles = emptyList(), error = null, activeDeviceId = null,
             receivedContact = null) }
         dropUnusedCopies()
@@ -1776,7 +1823,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             kotlinx.coroutines.withTimeoutOrNull(com.fastshare.android.tap.TapConfirmRule.TIMEOUT_MILLIS) {
                 state.first { s ->
                     s.tapConfirm !== receiver || com.fastshare.android.tap.TapConfirmRule.shouldClose(
-                        openedAt, android.os.SystemClock.elapsedRealtime(), files, s.selectedFiles,
+                        // The chosen photos swapped for copies without location are still the same choice.
+                        openedAt, android.os.SystemClock.elapsedRealtime(), files.map { originalUri(it.uri) }, s.selectedFiles.map { originalUri(it.uri) },
                         receiving = s.transfer?.receiving == true || s.receivingSoon, incomingOffer = s.incomingOffer != null)
                 }
             }
@@ -1849,9 +1897,10 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val state = _state.value
         if (state.sending || state.turboActive || state.selectedFiles.isEmpty()) return false
         // Photos still being cleaned never go with their location: this device is sent to when cleaning ends (a touch
-        // stays a touch). A waiting share's own send is not: it goes back in line, and is never also sent from here.
+        // stays a touch). A waiting share's own send is not: it goes back in line, is never also sent from here, and
+        // leaves a device tapped earlier for the same cleaning as it was.
         if (!locationReady()) {
-            waitingForCleaning = if (queuedSendRunning == null) CleaningWait(receiver, withSnap, viaTap) else null
+            if (queuedSendRunning == null) waitingForCleaning = CleaningWait(receiver, withSnap, viaTap)
             _state.update { it.copy(status = LOCATION_WAIT) }
             return false
         }

@@ -108,4 +108,40 @@ class WaitingSharesTest {
         assertTrue("only files added later are left", WaitingShares.shareDelivered(listOf("photo"), leftOver = listOf("added")))
         assertFalse(WaitingShares.shareDelivered(listOf("photo", "video"), leftOver = listOf("video")))
     }
+
+    @Test fun aShareCanBeGivenCleanedFilesAndKeepsItsPlaceAndDevice() {
+        val b = waiting.hold(listOf("photo"), "B")
+        val c = waiting.hold(listOf("video"), "C")
+        assertTrue(waiting.replace(b.id, listOf("photo copy")))
+        assertEquals(listOf(WaitingShares.Share(b.id, listOf("photo copy"), "B"), c), waiting.waiting)
+        assertEquals("the copies are what is kept for it", listOf("photo copy", "video"), waiting.files)
+    }
+
+    @Test fun theShareBeingSentSeesItsNewFilesAndGoesBackInLineWithThem() {
+        val b = waiting.hold(listOf("photo"), "B")
+        waiting.startFirst()
+        assertTrue(waiting.replace(b.id, listOf("photo copy")))
+        assertEquals(listOf("photo copy"), waiting.sending?.files)
+        assertNull("still being sent: nothing else starts", waiting.startFirst())
+        waiting.finished(b.id, sent = false)
+        assertEquals(listOf(WaitingShares.Share(b.id, listOf("photo copy"), "B")), waiting.waiting)
+    }
+
+    @Test fun replacingAShareThatIsGoneChangesNothing() {
+        val b = waiting.hold(listOf("photo"), "B")
+        waiting.startFirst()
+        waiting.finished(b.id, sent = true)
+        assertFalse(waiting.replace(b.id, listOf("photo copy")))
+        assertFalse(waiting.replace(99, emptyList()))
+        assertTrue(waiting.all.isEmpty())
+    }
+
+    @Test fun everyPhotoLeftOutEmptiesTheShareWhichThenLeavesTheLine() {
+        val b = waiting.hold(listOf("photo"), "B")
+        waiting.startFirst()
+        assertTrue(waiting.replace(b.id, emptyList()))
+        waiting.finished(b.id, sent = true)
+        assertTrue(waiting.all.isEmpty())
+        assertTrue(waiting.files.isEmpty())
+    }
 }

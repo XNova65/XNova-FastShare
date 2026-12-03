@@ -53,6 +53,18 @@ class WaitingShares<F, T> {
         if (sent) line.removeAll { it.id == id }
     }
 
+    /**
+     * Gives a share in line new files in place of its own (its photos swapped for copies without location), keeping its place,
+     * its device and whether it is being sent. False when it is no longer in line.
+     */
+    @Synchronized
+    fun replace(id: Long, files: List<F>): Boolean {
+        val index = line.indexOfFirst { it.id == id }
+        if (index < 0) return false
+        line[index] = line[index].copy(files = files)
+        return true
+    }
+
     /** Removes a waiting share without sending it. */
     @Synchronized
     fun remove(id: Long): Boolean {
