@@ -49,14 +49,14 @@ internal object ReedSolomon {
      * Corrects [codeword] (data then [ecLen] error correction words) in place.
      * Returns false, leaving the array as it was, when the errors are more than the code can fix.
      */
-    fun correct(codeword: IntArray, ecLen: Int): Boolean {
+    fun correct(codeword: IntArray, ecLen: Int, maxErrors: Int = ecLen / 2): Boolean {
         val n = codeword.size
         val syndromes = syndromes(codeword, ecLen)
         if (syndromes.all { it == 0 }) return true
 
         val locator = berlekampMassey(syndromes)
         val errorCount = locator.size - 1
-        if (errorCount == 0 || errorCount * 2 > ecLen) return false
+        if (errorCount == 0 || errorCount * 2 > ecLen || errorCount > maxErrors) return false
 
         // Positions whose inverse locator value is a root of the locator polynomial.
         val powers = IntArray(errorCount)

@@ -19,7 +19,7 @@ import kotlin.math.roundToInt
  *    alignment pattern is searched near where it should be, giving a fourth point for the perspective.
  * 4. Each module is sampled at five points (majority vote) and the grid is decoded.
  */
-internal class Detector(private val image: BitMatrix) {
+internal class Detector(private val image: BitMatrix, private val deadline: Long = Long.MAX_VALUE) {
     private val width = image.width
     private val height = image.height
 
@@ -28,12 +28,17 @@ internal class Detector(private val image: BitMatrix) {
     private val finders = ArrayList<Finder>()
     private var modulesLeft = MODULE_BUDGET
 
+    /** Out of time or out of module reads for this frame: stop searching. */
+    private fun spent(size: Int = QrSpec.size(1)): Boolean = modulesLeft < size * size || System.nanoTime() > deadline
+
     fun detectAndDecode(): String? {
+        if (spent()) return null
         findFinders()
         for (ink in booleanArrayOf(true, false)) {
             val candidates = finders.filter { it.ink == ink }.sortedByDescending { it.count }.take(MAX_CANDIDATES)
             if (candidates.size < 3) continue
             for (triple in rankTriples(candidates).take(MAX_TRIPLES)) {
+                if (spent()) return null
                 decodeTriple(triple[0], triple[1], triple[2], ink)?.let { return it }
             }
         }
@@ -48,6 +53,7 @@ internal class Detector(private val image: BitMatrix) {
     private fun findFinders() {
         val runs = IntArray(width + 1)
         for (y in 0 until height) {
+            if (y % 32 == 0 && System.nanoTime() > deadline) return
             var count = 0
             var length = 1
             for (x in 1 until width) {
@@ -81,13 +87,13 @@ internal class Detector(private val image: BitMatrix) {
             }
         }
         val limit = rowTotal * 2
-        val vertical = crossCheck(rowX, rowY, 0, 1, ink, limit) ?: return
+        val vertical = verifyAcross(rowX, rowY, 0, 1, ink, limit) ?: return
         if (vertical.total < rowTotal * 0.5 || vertical.total > rowTotal * 2.0) return
         val y = rowY + vertical.offset
-        val horizontal = crossCheck(rowX, y, 1, 0, ink, limit) ?: return
+        val horizontal = verifyAcross(rowX, y, 1, 0, ink, limit) ?: return
         val x = rowX + horizontal.offset
-        crossCheck(x, y, 1, 1, ink, limit) ?: return
-        crossCheck(x, y, 1, -1, ink, limit) ?: return
+        verifyAcross(x, y, 1, 1, ink, limit) ?: return
+        verifyAcross(x, y, 1, -1, ink, limit) ?: return
         val moduleSize = (horizontal.total + vertical.total) / 14.0
         for (f in finders) {
             if (f.ink == ink && abs(f.x - x) < f.moduleSize * 2.5 && abs(f.y - y) < f.moduleSize * 2.5 &&
@@ -110,7 +116,7 @@ internal class Detector(private val image: BitMatrix) {
      * Walks both ways from (x, y) along (dx, dy) through the centre block, the gap and the outer ring.
      * Returns where the centre block's middle is (as a step offset) and the pattern's length in steps.
      */
-    private fun crossCheck(x: Double, y: Double, dx: Int, dy: Int, ink: Boolean, limit: Int): Cross? {
+    private fun verifyAcross(x: Double, y: Double, dx: Int, dy: Int, ink: Boolean, limit: Int): Cross? {
         val cx = floor(x).toInt()
         val cy = floor(y).toInt()
         if (!isInk(cx, cy, ink)) return null
@@ -207,6 +213,7 @@ internal class Detector(private val image: BitMatrix) {
         var i = 0
         while (i < sizes.size && i < 6) {
             val size = sizes[i++]
+            if (spent(size)) return null
             val result = readAt(topLeft, topRight, bottomLeft, size, moduleSize, ink)
             if (result.text != null) return result.text
             val stated = result.statedVersion
@@ -218,6 +225,7 @@ internal class Detector(private val image: BitMatrix) {
     private class Attempt(val text: String?, val statedVersion: Int)
 
     private fun readAt(tl: Finder, tr: Finder, bl: Finder, size: Int, moduleSize: Double, ink: Boolean): Attempt {
+        if (spent(size)) return Attempt(null, -1)
         val far = size - 3.5
         val source = doubleArrayOf(3.5, 3.5, far, 3.5, 3.5, far, far, far)
         val corners = doubleArrayOf(tl.x, tl.y, tr.x, tr.y, bl.x, bl.y, tr.x + bl.x - tl.x, tr.y + bl.y - tl.y)
@@ -238,7 +246,8 @@ internal class Detector(private val image: BitMatrix) {
         if (QrSpec.versionForSize(size) >= 2) {
             var best = scored.first()
             repeat(2) {
-                val refined = refine(best.first, tl, tr, bl, size, ink) ?: return@repeat
+                if (System.nanoTime() > deadline) return@repeat
+                val refined = refine(best.first, tl, tr, bl, size, moduleSize, ink) ?: return@repeat
                 val fit = patternFit(refined, size, ink)
                 if (fit > best.second) {
                     best = refined to fit
@@ -314,7 +323,7 @@ internal class Detector(private val image: BitMatrix) {
     private fun findAlignments(
         px: Double, py: Double, moduleSize: Double, ink: Boolean, radiusModules: Double = 7.0,
     ): List<Pair<Double, Double>> {
-        val radius = (moduleSize * radiusModules).roundToInt().coerceAtLeast(4)
+        val radius = (moduleSize * radiusModules).roundToInt().coerceAtLeast(4).coerceAtMost(maxOf(width, height) / 6)
         val x0 = maxOf(0, px.roundToInt() - radius)
         val x1 = minOf(width - 1, px.roundToInt() + radius)
         val y0 = maxOf(0, py.roundToInt() - radius)
@@ -401,7 +410,7 @@ internal class Detector(private val image: BitMatrix) {
     private fun inside(x: Int, y: Int) = x in 0 until width && y in 0 until height
 
     private fun refine(
-        transform: PerspectiveTransform, tl: Finder, tr: Finder, bl: Finder, size: Int, ink: Boolean,
+        transform: PerspectiveTransform, tl: Finder, tr: Finder, bl: Finder, size: Int, moduleSize: Double, ink: Boolean,
     ): PerspectiveTransform? {
         val far = size - 3.5
         val source = arrayListOf(3.5, 3.5, far, 3.5, 3.5, far)
@@ -413,7 +422,8 @@ internal class Detector(private val image: BitMatrix) {
             val v = cy + 0.5
             val px = transform.mapX(u, v)
             val py = transform.mapY(u, v)
-            val local = hypot(transform.mapX(u + 1, v) - px, transform.mapY(u + 1, v) - py)
+            // A skewed wrong mapping can claim huge modules; the search stays near the finders' own module size.
+            val local = hypot(transform.mapX(u + 1, v) - px, transform.mapY(u + 1, v) - py).coerceAtMost(moduleSize * 2)
             val found = findAlignments(px, py, local, ink, radiusModules = 2.5).firstOrNull() ?: continue
             source.add(u); source.add(v)
             destination.add(found.first); destination.add(found.second)

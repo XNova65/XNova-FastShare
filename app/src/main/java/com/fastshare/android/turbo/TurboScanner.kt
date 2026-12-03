@@ -1,9 +1,12 @@
 package com.fastshare.android.turbo
 
+import android.util.Size
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.Composable
@@ -15,6 +18,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.fastshare.android.qr.QrDecoder
+import com.fastshare.android.qr.QrScratch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -33,8 +37,16 @@ fun TurboScanner(modifier: Modifier = Modifier, onOffer: (TurboOffer) -> Unit) {
         providerFuture.addListener({
             val provider = providerFuture.get()
             val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
-            // FastShare's own QR reader works on the luminance plane of CameraX's default 640x480 analysis frames.
+            // FastShare's own QR reader works on the luminance plane. 1280x720 gives the PC's code about twice
+            // the pixels per module of the 640x480 default; a camera without it gives the closest size it has.
             val analysis = ImageAnalysis.Builder()
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setResolutionStrategy(
+                            ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
+                        )
+                        .build(),
+                )
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
             val mainExecutor = ContextCompat.getMainExecutor(context)
@@ -53,9 +65,10 @@ fun TurboScanner(modifier: Modifier = Modifier, onOffer: (TurboOffer) -> Unit) {
     AndroidView(factory = { previewView }, modifier = modifier)
 }
 
-/** Reused copy of a frame's luminance plane, so each frame does not allocate. */
+/** Reused copy of a frame's luminance plane and the reader's working memory, so frames do not allocate. */
 private class FrameBuffer {
     var bytes = ByteArray(0)
+    val scratch = QrScratch()
 }
 
 private fun analyze(
@@ -73,7 +86,7 @@ private fun analyze(
         val size = buffer.remaining()
         if (frame.bytes.size < size) frame.bytes = ByteArray(size)
         buffer.get(frame.bytes, 0, size)
-        val text = QrDecoder.decode(frame.bytes, image.width, image.height, plane.rowStride) ?: return
+        val text = QrDecoder.decode(frame.bytes, image.width, image.height, plane.rowStride, frame.scratch) ?: return
         val offer = TurboOffer.parse(text) ?: return
         if (delivered.compareAndSet(false, true)) onOffer(offer)
     } catch (_: RuntimeException) {

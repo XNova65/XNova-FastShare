@@ -92,6 +92,23 @@ internal object QrSpec {
         return Blocks(t[at], t[at + 1], t[at + 2], t[at + 3], t[at + 4])
     }
 
+    /**
+     * Most codeword errors one block may have corrected. In a few small symbols the standard keeps some error
+     * correction words for detection only (1-L: 3, 1-M: 2, 2-L: 2, 1-Q, 1-H and 3-L: 1), so a damaged code is
+     * refused rather than "corrected" into the wrong text; elsewhere it is half the error correction words.
+     */
+    fun maxCorrectable(version: Int, level: QrLevel): Int {
+        val ec = blocks(version, level).ecPerBlock
+        val detectionOnly = when {
+            version == 1 && level == QrLevel.L -> 3
+            version == 1 && level == QrLevel.M -> 2
+            version == 2 && level == QrLevel.L -> 2
+            version == 1 || (version == 3 && level == QrLevel.L) -> 1
+            else -> 0
+        }
+        return (ec - detectionOnly) / 2
+    }
+
     /** Row and column centres of the alignment patterns (empty for version 1). */
     fun alignmentCenters(version: Int): IntArray = ALIGNMENT[version - 1]
 

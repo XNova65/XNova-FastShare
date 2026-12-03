@@ -14,10 +14,24 @@ import java.nio.charset.CodingErrorAction
  */
 object QrDecoder {
 
-    /** The text of the first QR code found in the frame, or null. */
-    fun decode(luminance: ByteArray, width: Int, height: Int, rowStride: Int = width): String? {
-        val image = Binarizer.binarize(luminance, width, height, rowStride)
-        return Detector(image).detectAndDecode()
+    /** Time one frame may take in all; a camera sends another frame a moment later. */
+    const val DEFAULT_TIME_BUDGET_NANOS = 25_000_000L
+
+    /**
+     * The text of the first QR code found in the frame, or null. Pass the same [scratch] for every frame
+     * of a camera stream to avoid allocating per frame. The search stops after [timeBudgetNanos].
+     */
+    fun decode(
+        luminance: ByteArray,
+        width: Int,
+        height: Int,
+        rowStride: Int = width,
+        scratch: QrScratch = QrScratch(),
+        timeBudgetNanos: Long = DEFAULT_TIME_BUDGET_NANOS,
+    ): String? {
+        val deadline = System.nanoTime() + timeBudgetNanos
+        val image = Binarizer.binarize(luminance, width, height, rowStride, scratch)
+        return Detector(image, deadline).detectAndDecode()
     }
 
     /** Reads a module grid (true = dark, no quiet zone). Null when it is not a readable code. */
@@ -100,9 +114,10 @@ object QrDecoder {
             words[b][blocks.dataLength(b) + i] = message[at++]
         }
         val data = IntArray(blocks.dataCodewords)
+        val maxErrors = QrSpec.maxCorrectable(version, level)
         var out = 0
         for (b in 0 until blocks.count) {
-            if (!ReedSolomon.correct(words[b], blocks.ecPerBlock)) return null
+            if (!ReedSolomon.correct(words[b], blocks.ecPerBlock, maxErrors)) return null
             for (i in 0 until blocks.dataLength(b)) data[out++] = words[b][i]
         }
         return data
@@ -111,8 +126,19 @@ object QrDecoder {
     private fun parse(data: IntArray, version: Int): String? {
         val reader = BitReader(data)
         val text = StringBuilder()
+        // Bytes of consecutive byte segments are decoded together, so a character split between two
+        // segments survives. ECI 3 means Latin-1, ECI 26 UTF-8; with no ECI, UTF-8 is tried first.
+        val pending = java.io.ByteArrayOutputStream()
+        var charset: Charset? = null
+        fun flush() {
+            if (pending.size() == 0) return
+            text.append(bytesToText(pending.toByteArray(), charset))
+            pending.reset()
+        }
         while (reader.left >= 4) {
-            when (val mode = reader.read(4)) {
+            val mode = reader.read(4)
+            if (mode != QrSpec.MODE_BYTE) flush()
+            when (mode) {
                 QrSpec.MODE_TERMINATOR -> break
                 QrSpec.MODE_NUMERIC -> {
                     var count = reader.readOrNull(QrSpec.countBits(mode, version)) ?: return null
@@ -142,8 +168,7 @@ object QrDecoder {
                 }
                 QrSpec.MODE_BYTE -> {
                     val count = reader.readOrNull(QrSpec.countBits(mode, version)) ?: return null
-                    val bytes = ByteArray(count) { (reader.readOrNull(8) ?: return null).toByte() }
-                    text.append(bytesToText(bytes))
+                    repeat(count) { pending.write(reader.readOrNull(8) ?: return null) }
                 }
                 QrSpec.MODE_KANJI -> {
                     val count = reader.readOrNull(QrSpec.countBits(mode, version)) ?: return null
@@ -158,14 +183,18 @@ object QrDecoder {
                     text.append(String(bytes, Charset.forName("Shift_JIS")))
                 }
                 QrSpec.MODE_ECI -> {
-                    // The designator is 1, 2 or 3 bytes long, told by its leading bits. Text is read as UTF-8 anyway.
+                    // FastShare's own codes never carry ECI. The designator is 1, 2 or 3 bytes, told by its leading bits.
                     val first = reader.readOrNull(8) ?: return null
-                    val extra = when {
-                        first and 0x80 == 0 -> 0
-                        first and 0xC0 == 0x80 -> 8
-                        else -> 16
+                    val designator = when {
+                        first and 0x80 == 0 -> first
+                        first and 0xC0 == 0x80 -> ((first and 0x3F) shl 8) or (reader.readOrNull(8) ?: return null)
+                        else -> ((first and 0x1F) shl 16) or (reader.readOrNull(16) ?: return null)
                     }
-                    reader.readOrNull(extra) ?: return null
+                    charset = when (designator) {
+                        1, 3 -> Charsets.ISO_8859_1
+                        26 -> Charsets.UTF_8
+                        else -> null
+                    }
                 }
                 QrSpec.MODE_STRUCTURED_APPEND -> reader.readOrNull(16) ?: return null
                 QrSpec.MODE_FNC1_FIRST -> Unit
@@ -173,16 +202,20 @@ object QrDecoder {
                 else -> return null
             }
         }
+        flush()
         return text.toString()
     }
 
-    private fun bytesToText(bytes: ByteArray): String = try {
-        Charsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(bytes)).toString()
-    } catch (_: CharacterCodingException) {
-        String(bytes, Charsets.ISO_8859_1)
+    private fun bytesToText(bytes: ByteArray, charset: Charset?): String {
+        if (charset != null) return String(bytes, charset)
+        return try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: CharacterCodingException) {
+            String(bytes, Charsets.ISO_8859_1)
+        }
     }
 
     private class BitReader(private val bytes: IntArray) {

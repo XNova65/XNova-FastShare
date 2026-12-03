@@ -101,7 +101,7 @@ Mockups 26·6. Simplest compatible design: added files are queued and sent right
 Mockups 26·2 tile, 26·2 share menu. `ReceiveTileService` (tap = open to anyone with last choice, long-press = app picker), `ShortcutManagerCompat` share targets for paired devices; chosen shortcut pre-selects that device.
 
 ### Task 10: Phone shows a QR code
-Mockup 26·8. Phone receive host renders `fastshare://turbo` offer (existing `TurboOffer`) as QR (ZXing core) with 5-minute token; existing scanner joins phone-to-phone.
+Mockup 26·8. Phone receive host renders `fastshare://turbo` offer (existing `TurboOffer`) as QR (`com.fastshare.android.qr.QrEncoder`, Task 19) with 5-minute token; existing scanner joins phone-to-phone.
 
 ### Task 11: Lock the PC from the phone
 Mockup 26·12. New request type `lockPc` over the existing paired TLS channel; PC calls `LockWorkStation()` only for trusted fingerprints; phone shows "Studio PC is locked".
