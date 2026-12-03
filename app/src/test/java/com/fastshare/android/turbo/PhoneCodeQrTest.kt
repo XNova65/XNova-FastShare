@@ -17,6 +17,16 @@ class PhoneCodeQrTest {
         assertEquals(uri, QrDecoder.decodeModules(PhoneCode.qr(uri)))
     }
 
+    @Test fun theExpiredCardsPictureIsAFixedPatternThatIsNoCodeAtAll() {
+        val first = PhoneCode.expiredPlaceholder()
+        val again = PhoneCode.expiredPlaceholder()
+        assertEquals(first.width, again.width)
+        for (y in 0 until first.width) for (x in 0 until first.width) assertEquals(first[x, y], again[x, y])
+        // It looks like a QR (three finder squares) but nothing can read it.
+        assertTrue(first[0, 0])
+        assertEquals(null, QrDecoder.decodeModules(first))
+    }
+
     @Test fun theCodeStaysCoarseEnoughToScanOffAnotherPhoneAt200dp() {
         // At most 65 modules (version 12), about 3 dp each inside the 200 dp card.
         val modules = PhoneCode.qr(uri)

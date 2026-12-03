@@ -44,6 +44,48 @@ object PhoneCode {
     /** Whether a code that expired unscanned is replaced, after [codesShown] codes so far. */
     fun mayRenew(codesShown: Int): Boolean = codesShown < MAX_CODES
 
+    /** What the showing phone does once a code's poll ends. */
+    enum class Next { USED, REOPEN, TAKE_DOWN, STOP }
+
+    /**
+     * After a code ends: a used one keeps its link for that phone; one that expired or whose group vanished is replaced
+     * only while [mayRenew] allows, whatever the reason, so a group that keeps dropping can't keep a code up for ever.
+     * Anything else (taken down) just stops.
+     */
+    fun next(step: Step, groupGone: Boolean, codesShown: Int): Next = when {
+        step == Step.USED -> Next.USED
+        step == Step.RENEW || groupGone -> if (mayRenew(codesShown)) Next.REOPEN else Next.TAKE_DOWN
+        else -> Next.STOP
+    }
+
+    /**
+     * What the expired card draws, faded: a fixed QR-like pattern (three finder squares and made-up modules), never the
+     * last real code, which held the link's password. It has no format information, so nothing can read it.
+     */
+    fun expiredPlaceholder(): com.fastshare.android.qr.BitMatrix {
+        val n = 25
+        val m = com.fastshare.android.qr.BitMatrix(n)
+        var seed = 0x2F6B_1D3A
+        for (y in 0 until n) for (x in 0 until n) {
+            seed = seed * 1_103_515_245 + 12_345
+            m[x, y] = (seed ushr 16) and 1 == 1
+        }
+        fun finder(left: Int, top: Int) {
+            for (dy in -1..7) for (dx in -1..7) {
+                val x = left + dx
+                val y = top + dy
+                if (x !in 0 until n || y !in 0 until n) continue
+                val ring = maxOf(kotlin.math.abs(dx - 3), kotlin.math.abs(dy - 3))
+                m[x, y] = ring != 2 && ring != 4
+            }
+        }
+        finder(0, 0); finder(n - 7, 0); finder(0, n - 7)
+        // Where a real code keeps its format information: left light, so no reader takes this for a code.
+        for (i in 0..8) { m[8, i] = false; m[i, 8] = false }
+        for (i in 0 until 8) { m[n - 1 - i, 8] = false; m[8, n - 1 - i] = false }
+        return m
+    }
+
     /** What the showing phone does with its code now. */
     enum class Step { SHOW, RENEW, USED }
 

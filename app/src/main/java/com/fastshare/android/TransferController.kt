@@ -2356,9 +2356,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         class Unavailable(val message: String) : MyCode
         /**
          * Nobody scanned it through [com.fastshare.android.turbo.PhoneCode.MAX_CODES] codes: taken down until asked again.
-         * [modules] is the last code, drawn faded; its link is already closed, so it opens nothing.
          */
-        class Expired(val modules: com.fastshare.android.qr.BitMatrix?) : MyCode
+        data object Expired : MyCode
     }
 
     private val _myCode = MutableStateFlow<MyCode?>(null)
@@ -2444,7 +2443,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             "0".repeat(32), "0".repeat(64), DeviceName.value, null, com.fastshare.android.turbo.PhoneCode.newToken(), System.currentTimeMillis())
         val modules = com.fastshare.android.turbo.PhoneCode.qr(sample.toUri())
         _myCode.value = when (which) {
-            "expired" -> MyCode.Expired(modules)
+            "expired" -> MyCode.Expired
             "live" -> MyCode.Ready(modules, com.fastshare.android.turbo.PhoneCode.expiresAtMillis(sample) - 2_000, secure = false)
             else -> null
         }
@@ -2521,15 +2520,17 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 AppLog.i("Phase: showing a code on ${link.ssid} (${link.frequency} MHz, ready in ${android.os.SystemClock.elapsedRealtime() - started} ms)")
                 try {
                     var step = com.fastshare.android.turbo.PhoneCode.Step.SHOW
+                    var groupGone = false
                     // Only the code's own reasons end this: taken down, used up, expired, or its group gone. Transfers
                     // elsewhere ending (they count down the shared latch) don't renew it.
                     while (!stop.get()) {
                         Thread.sleep(500)
                         step = com.fastshare.android.turbo.PhoneCode.step(code, System.currentTimeMillis(), gate.isUsed)
                         if (step != com.fastshare.android.turbo.PhoneCode.Step.SHOW) break
-                        if (link.groupState() == com.fastshare.android.turbo.GroupState.GONE) { AppLog.i("Phase: the code's link went away: making a new one"); break }
+                        if (link.groupState() == com.fastshare.android.turbo.GroupState.GONE) { AppLog.i("Phase: the code's link went away"); groupGone = true; break }
                     }
-                    if (step == com.fastshare.android.turbo.PhoneCode.Step.USED) {
+                    val next = com.fastshare.android.turbo.PhoneCode.next(step, groupGone, codesShown)
+                    if (next == com.fastshare.android.turbo.PhoneCode.Next.USED) {
                         // A phone brought this code's token: the code is used up. Take it off the screen (the Accept prompt
                         // follows for a stranger) and keep the link only for that phone's files.
                         AppLog.i("Phase: a phone sent with the code")
@@ -2541,18 +2542,14 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                         watchPhoneLink(link, server, done, 15_000)
                         return
                     }
-                    if (step == com.fastshare.android.turbo.PhoneCode.Step.RENEW) {
-                        if (!com.fastshare.android.turbo.PhoneCode.mayRenew(codesShown)) {
-                            // Nobody scanned it in about 15 minutes: take it down, so the screen may sleep and the link (and
-                            // the receive window it opened) is let go. The card offers to show it again.
-                            AppLog.i("Phase: nobody scanned the code: taking it down")
-                            synchronized(myCodeLock) {
-                                if (!stop.get()) { stop.set(true); _myCode.value = MyCode.Expired((_myCode.value as? MyCode.Ready)?.modules) }
-                            }
-                            return
-                        }
-                        AppLog.i("Phase: the code expired: making a new one")
+                    if (next == com.fastshare.android.turbo.PhoneCode.Next.TAKE_DOWN) {
+                        // Nobody scanned it in about 15 minutes (or its group kept vanishing): take it down, so the screen
+                        // may sleep and the link (and the receive window it opened) is let go. The card offers to show it again.
+                        AppLog.i("Phase: nobody scanned the code: taking it down")
+                        synchronized(myCodeLock) { if (!stop.get()) { stop.set(true); _myCode.value = MyCode.Expired } }
+                        return
                     }
+                    if (next == com.fastshare.android.turbo.PhoneCode.Next.REOPEN) AppLog.i("Phase: making a new code")
                 } finally {
                     endPhoneLink(link, server, releaseActive = false)
                 }

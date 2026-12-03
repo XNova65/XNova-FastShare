@@ -63,6 +63,19 @@ class PhoneCodeTest {
         assertEquals(15 * 60_000L, PhoneCode.MAX_CODES * PhoneCode.LIFETIME_MILLIS)
     }
 
+    @Test fun theLimitHoldsWhateverEndedTheLastCode() {
+        // Expired unscanned, or its group vanished: either way a new code is opened only while fewer than three were shown.
+        for (groupGone in listOf(false, true)) {
+            assertEquals(PhoneCode.Next.REOPEN, PhoneCode.next(PhoneCode.Step.RENEW.takeUnless { groupGone } ?: PhoneCode.Step.SHOW, groupGone, codesShown = 1))
+            assertEquals(PhoneCode.Next.REOPEN, PhoneCode.next(PhoneCode.Step.RENEW.takeUnless { groupGone } ?: PhoneCode.Step.SHOW, groupGone, codesShown = 2))
+            assertEquals(PhoneCode.Next.TAKE_DOWN, PhoneCode.next(PhoneCode.Step.RENEW.takeUnless { groupGone } ?: PhoneCode.Step.SHOW, groupGone, codesShown = 3))
+            assertEquals(PhoneCode.Next.TAKE_DOWN, PhoneCode.next(PhoneCode.Step.RENEW.takeUnless { groupGone } ?: PhoneCode.Step.SHOW, groupGone, codesShown = 40))
+        }
+        // A used code keeps its link for that phone; one taken down (still SHOW, group fine) just stops.
+        assertEquals(PhoneCode.Next.USED, PhoneCode.next(PhoneCode.Step.USED, groupGone = false, codesShown = 3))
+        assertEquals(PhoneCode.Next.STOP, PhoneCode.next(PhoneCode.Step.SHOW, groupGone = false, codesShown = 1))
+    }
+
     @Test fun theScanningPhoneRefusesAnOldCodeButAllowsForClockDifferences() {
         val offer = code()
         val expiry = createdAt + PhoneCode.LIFETIME_MILLIS

@@ -65,9 +65,11 @@ fun MyCodeCard(code: TransferController.MyCode, onScanInstead: () -> Unit, onClo
             is TransferController.MyCode.Unavailable ->
                 Text(code.message, color = FsSoftText, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
             is TransferController.MyCode.Expired -> {
-                // The last code, faded, with a pill on it: nothing behind it works any more.
+                // A faded QR-like picture with a pill on it, as in the mockup.
                 Box(Modifier.size(qrSize), contentAlignment = Alignment.Center) {
-                    QrPlate(code.modules, Modifier.fillMaxSize().alpha(0.15f))
+                    // A made-up pattern, never the last real code: that one held the link's password.
+                    val placeholder = remember { com.fastshare.android.turbo.PhoneCode.expiredPlaceholder() }
+                    QrPlate(placeholder, Modifier.fillMaxSize().alpha(0.15f))
                     Text(
                         "Code expired", color = QrInk, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
                         modifier = Modifier.clip(FsShape.Round).background(Color.White).padding(horizontal = 22.dp, vertical = 8.dp),
