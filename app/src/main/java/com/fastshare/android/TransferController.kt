@@ -18,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.fastshare.android.model.IncomingOffer
 import com.fastshare.android.model.NearbyReceiver
@@ -1335,13 +1336,43 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         tapSendOnce.started(fingerprint)
         // Your own phone: at once. Any other phone: the person sees who it is first, since anything can answer a touch.
         if (trust?.get(fingerprint) != null) startTapSend(receiver)
-        else _state.update { it.copy(tapConfirm = receiver) }
+        else openTapConfirm(receiver)
+    }
+
+    /** Shows "Send to <name>?" and closes it by itself (as Cancel) once it no longer fits; see [com.fastshare.android.tap.TapConfirmRule]. */
+    private fun openTapConfirm(receiver: NearbyReceiver) {
+        val files = _state.value.selectedFiles
+        val openedAt = android.os.SystemClock.elapsedRealtime()
+        _state.update { it.copy(tapConfirm = receiver) }
+        controllerScope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(com.fastshare.android.tap.TapConfirmRule.TIMEOUT_MILLIS) {
+                state.first { s ->
+                    s.tapConfirm !== receiver || com.fastshare.android.tap.TapConfirmRule.shouldClose(
+                        openedAt, android.os.SystemClock.elapsedRealtime(), files, s.selectedFiles,
+                        receiving = s.transfer?.receiving == true || s.receivingSoon, incomingOffer = s.incomingOffer != null)
+                }
+            }
+            if (takeTapConfirm(receiver)) {
+                AppLog.i("Phase: Send to ${receiver.displayName}? closed by itself")
+                tapSendOnce.ended(receiver.certificateFingerprint)
+            }
+        }
+    }
+
+    /** Clears "Send to <name>?" if it is still this one; true when it was. Safe against an answer arriving at the same moment. */
+    private fun takeTapConfirm(receiver: NearbyReceiver? = null): Boolean {
+        var taken = false
+        _state.update {
+            taken = it.tapConfirm != null && (receiver == null || it.tapConfirm === receiver)
+            if (taken) it.copy(tapConfirm = null) else it
+        }
+        return taken
     }
 
     /** Tap to Share: the answer to "Send to <name>?" for a phone that isn't paired. */
     fun answerTapConfirm(send: Boolean) {
         val receiver = _state.value.tapConfirm ?: return
-        _state.update { it.copy(tapConfirm = null) }
+        if (!takeTapConfirm(receiver)) return
         if (send) startTapSend(receiver) else tapSendOnce.ended(receiver.certificateFingerprint)
     }
 

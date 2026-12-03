@@ -138,7 +138,8 @@ fun TapToShare(state: UiState) {
  */
 @Composable
 fun TapConfirmSheet(state: UiState, onAnswer: (Boolean) -> Unit) {
-    val target = state.tapConfirm
+    // Never under an incoming Accept sheet: the controller closes it then, and it is hidden in the meantime.
+    val target = state.tapConfirm?.takeIf { state.incomingOffer == null }
     var shown by remember { mutableStateOf(target) }
     if (target != null) shown = target
     if (target != null) BackHandler { onAnswer(false) }
