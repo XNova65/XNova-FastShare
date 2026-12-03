@@ -18,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.fastshare.android.model.IncomingOffer
 import com.fastshare.android.model.NearbyReceiver
@@ -1505,8 +1506,132 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     /** Double Snap: whether the send in progress was started with a double snap (marks the offer for catching). */
     @Volatile private var sendingWithSnap = false
 
+    /** Tap to Share, sending side: another phone is touching this one and is being read. */
+    fun tapHolding(holding: Boolean) {
+        _state.update { if (it.tapHolding == holding) it else it.copy(tapHolding = holding) }
+    }
+
+    /** Tap to Share: the touched phone won't take files from this one now (it's busy, or takes files only from its own devices). */
+    fun tapRefused() {
+        AppLog.i("Phase: the touched phone isn't taking files from this one now")
+        tapProblem("The other phone can't take files from this one right now.")
+    }
+
+    /** Tap to Share: the touched phone has a newer FastShare whose answer this one can't read. */
+    fun tapNeedsUpdate() = tapProblem("The other phone has a newer FastShare. Update FastShare here to tap it.")
+
+    private fun tapProblem(message: String) {
+        _state.update { if (it.busy || it.selectedFiles.isEmpty()) it else it.copy(error = message) }
+    }
+
+    /** Tap to Share: tokens already acted on, so phones held together send once, not every time they are read. */
+    private val tapTokens = com.fastshare.android.tap.TapTokens()
+
+    /**
+     * Tap to Share, sending side: the touched phone handed over how to reach it. Sends the chosen files there the usual way: to a
+     * paired phone as always, to any other phone only after it accepts, over the direct link when that is worth it.
+     */
+    fun sendByTap(record: com.fastshare.android.tap.HandoverRecord) {
+        val state = _state.value
+        if (state.selectedFiles.isEmpty() || state.busy || state.doneTitle != null || state.tapConfirm != null) return
+        // A device id is the first half of the certificate fingerprint; anything else did not come from FastShare.
+        if (record.deviceId != record.certificateFingerprint.take(32)) return
+        val fingerprint = record.certificateFingerprint
+        // Phones held together are read again and again: one touch, one send (or one question).
+        if (!tapSendOnce.mayStart(fingerprint) || !tapTokens.use(record.token)) return
+        AppLog.i("Phase: phones touched (receiver on Wi-Fi = ${record.address != null}, can host a link = ${record.canHostDirectLink})")
+        val address = record.address
+        if (address == null) {
+            tapSendOnce.ended(fingerprint)
+            _state.update { it.copy(error = "${record.displayName} isn't on Wi-Fi. Connect both phones to the same Wi-Fi and try again.") }
+            return
+        }
+        val known = state.nearbyReceivers.firstOrNull { it.certificateFingerprint == fingerprint }
+        // What the touch just said is the freshest way to reach it; the name and photo already shown stay.
+        val receiver = NearbyReceiver(record.deviceId, known?.displayName ?: record.displayName, address, record.port, record.sessionId,
+            fingerprint, "android", known?.avatarTag)
+        tapSendOnce.started(fingerprint)
+        // Your own phone: at once. Any other phone: the person sees who it is first, since anything can answer a touch.
+        if (trust?.get(fingerprint) != null) startTapSend(receiver)
+        else openTapConfirm(receiver)
+    }
+
+    /** Shows "Send to <name>?" and closes it by itself (as Cancel) once it no longer fits; see [com.fastshare.android.tap.TapConfirmRule]. */
+    private fun openTapConfirm(receiver: NearbyReceiver) {
+        val files = _state.value.selectedFiles
+        val openedAt = android.os.SystemClock.elapsedRealtime()
+        _state.update { it.copy(tapConfirm = receiver) }
+        controllerScope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(com.fastshare.android.tap.TapConfirmRule.TIMEOUT_MILLIS) {
+                state.first { s ->
+                    s.tapConfirm !== receiver || com.fastshare.android.tap.TapConfirmRule.shouldClose(
+                        openedAt, android.os.SystemClock.elapsedRealtime(), files, s.selectedFiles,
+                        receiving = s.transfer?.receiving == true || s.receivingSoon, incomingOffer = s.incomingOffer != null)
+                }
+            }
+            if (takeTapConfirm(receiver)) {
+                AppLog.i("Phase: Send to ${receiver.displayName}? closed by itself")
+                tapSendOnce.ended(receiver.certificateFingerprint)
+            }
+        }
+    }
+
+    /** Clears "Send to <name>?" if it is still this one; true when it was. Safe against an answer arriving at the same moment. */
+    private fun takeTapConfirm(receiver: NearbyReceiver? = null): Boolean {
+        var taken = false
+        _state.update {
+            taken = it.tapConfirm != null && (receiver == null || it.tapConfirm === receiver)
+            if (taken) it.copy(tapConfirm = null) else it
+        }
+        return taken
+    }
+
+    /** Tap to Share: the answer to "Send to <name>?" for a phone that isn't paired. */
+    fun answerTapConfirm(send: Boolean) {
+        val receiver = _state.value.tapConfirm ?: return
+        if (!takeTapConfirm(receiver)) return
+        if (send) startTapSend(receiver) else tapSendOnce.ended(receiver.certificateFingerprint)
+    }
+
+    private fun startTapSend(receiver: NearbyReceiver) {
+        // Listed while it is sent to, so the sending screen can name it; the next scan keeps it only if it is really nearby.
+        _state.update { s ->
+            s.copy(nearbyReceivers = (s.nearbyReceivers.filterNot { it.deviceId == receiver.deviceId } + receiver).sortedBy { it.displayName.lowercase() })
+        }
+        sendTo(receiver, viaTap = true)
+        // It didn't start (nothing chosen any more, or a file can't be read): the touch is over.
+        if (!_state.value.sendingByTap) tapSendOnce.ended(receiver.certificateFingerprint)
+    }
+
+    /** Tap to Share: one send per touch, by the touched phone's certificate. */
+    private val tapSendOnce = com.fastshare.android.tap.TapSendOnce()
+
+    /**
+     * Tap to Share, receiving side: what to hand over to a phone touching this one, or null to stay silent. Only while the receiver
+     * is running and nothing else is moving, and never to a sender this phone would turn away ("Only my devices", or blocked).
+     */
+    fun tapHandover(senderFingerprint: String): com.fastshare.android.tap.HandoverRecord? {
+        val context = appContext ?: return null
+        val state = _state.value
+        val session = state.receiverSession?.takeIf { server != null } ?: return null
+        val paired = trust?.get(senderFingerprint) != null
+        if (!paired && (onlyMyDevices() || com.fastshare.android.network.BlockList.get(context).isBlocked(senderFingerprint))) {
+            AppLog.i("Phase: touched by a phone that isn't one of mine: not answering")
+            return null
+        }
+        if (state.busy) return null
+        AppLog.i("Phase: touched by another phone: handing over how to reach this one")
+        val wifiDirect = context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WIFI_DIRECT)
+        return com.fastshare.android.tap.HandoverRecord(
+            deviceId = session.deviceId, displayName = session.displayName, sessionId = session.sessionId,
+            certificateFingerprint = session.certificateFingerprint, token = com.fastshare.android.tap.TapTokens.newToken(),
+            address = session.address.takeIf(com.fastshare.android.tap.HandoverRecord::isUsableAddress), port = session.port,
+            canHostDirectLink = wifiDirect && TurboLink.isSupported(),
+        )
+    }
+
     /** False when the send could not start. */
-    fun sendTo(receiver: NearbyReceiver, withSnap: Boolean = false): Boolean {
+    fun sendTo(receiver: NearbyReceiver, withSnap: Boolean = false, viaTap: Boolean = false): Boolean {
         // A send started here, by hand or for a share, ends any other share still looking for its device.
         latestShare = null
         val context = appContext ?: return false
@@ -1523,7 +1648,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         addedLeftOut = 0
         beginSend(state.selectedFiles, listOf(receiver))
         // The results of an earlier send to several give way, so this device's own progress shows.
-        _state.update { it.copy(addedCount = addedFiles.waiting, addedNotice = null, turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…", multiSend = null) }
+        _state.update { it.copy(addedCount = addedFiles.waiting, addedNotice = null, turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…", multiSend = null, sendingByTap = viaTap, tapHolding = false) }
         Thread({
             var endedWell = false
             try {
@@ -1540,9 +1665,11 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 keepAdded(addedFiles.finish(emptyList(), stopped = true))
                 // Whatever happened, the screen is usable again: no device left stuck on "Connecting".
                 _state.update {
-                    it.copy(addedCount = null, turboActive = false, turboStatus = null, sending = false, viaDirectLink = false,
+                    it.copy(addedCount = null, turboActive = false, turboStatus = null, sending = false, viaDirectLink = false, sendingByTap = false,
                         activeDeviceId = if (it.doneTitle != null) it.activeDeviceId else null)
                 }
+                // Done, declined, failed or stopped: the touched phone stays quiet a moment, so a touch still held doesn't send again.
+                if (viaTap) tapSendOnce.ended(receiver.certificateFingerprint)
                 sendEnded(endedWell)
             }
         }, "FastShare-TapToSend").start()

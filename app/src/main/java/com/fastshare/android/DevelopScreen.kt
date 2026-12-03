@@ -267,6 +267,7 @@ fun DevelopScreen(state: UiState, onStop: () -> Unit, onDone: () -> Unit, onAdd:
                 when {
                     done -> if (receiving) "Received from ${state.lastSender ?: "nearby device"}" else "Delivered to ${peer ?: "nearby device"}"
                     transfer == null -> state.turboStatus ?: "Connecting…"
+                    state.sendingByTap && !receiving -> "Phones touched — sending over " + if (state.viaDirectLink) "the direct link" else "Wi-Fi"
                     else -> (if (state.viaDirectLink) "Direct link" else "Same Wi-Fi") + if (receiving) " · from ${state.lastSender ?: "nearby"}" else ""
                 },
                 accent, peerIsPhone,
