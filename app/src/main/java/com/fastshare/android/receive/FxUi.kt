@@ -134,7 +134,6 @@ private fun T(text: String, size: TextUnit, modifier: Modifier = Modifier, color
 }
 
 private fun bytes(value: Long) = Content.bytesShort(value)
-private fun speed(value: Long) = if (value <= 0) "0.0" else String.format(Locale.US, "%.1f", value / 1e6)
 
 private fun FxState.countLabel(): String =
     if (files.size == 1) files.first().name else "${files.size} ${FileKind.plural(batchKind, files.size)}"
@@ -550,9 +549,8 @@ private fun Bar(s: FxState) {
                     14.sp, weight = FontWeight.SemiBold)
                 T(if (s.phase == FxPhase.ARRIVING) "${s.sender} · starting" else "${s.sender} · ${(s.fraction * 100).toInt()}%", 11.sp, color = V.ink.copy(alpha = 0.7f))
             }
-            // Too quick for a speed reading: the real average so far, never 0.0.
-            val shownSpeed = if (s.speed > 0) s.speed else s.completed * 1000 / (System.currentTimeMillis() - s.session).coerceAtLeast(1)
-            T("${speed(shownSpeed)} MB/s", 13.sp, weight = FontWeight.SemiBold, family = V.mono)
+            // Only a speed the receiver measured: files too quick to time show none rather than a guess.
+            BarReadings.speed(s.speed)?.let { T(it, 13.sp, weight = FontWeight.SemiBold, family = V.mono) }
             // Stop right here, without opening the bar first.
             if (s.phase == FxPhase.ARRIVING || s.phase == FxPhase.RECEIVING) Box(
                 Modifier.padding(start = 8.dp).size(30.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.10f))
@@ -579,8 +577,8 @@ private fun LiquidFill(level: Float, start: Color, end: Color, modifier: Modifie
     val sheen by rememberInfiniteTransition(label = "sheen").animateFloat(-0.3f, 1.3f, infiniteRepeatable(tween(2200, easing = LinearEasing)), label = "sheen")
     val bubbles = remember { List(9) { Triple(kotlin.random.Random.nextFloat(), kotlin.random.Random.nextFloat(), 1.2f + kotlin.random.Random.nextFloat() * 1.8f) } }
     Canvas(modifier) {
-        val front = size.width * level
         val amp = 4.dp.toPx(); val wavelength = 22.dp.toPx()
+        val front = BarReadings.front(level, size.width, amp, 1.4.dp.toPx())
         val body = Path().apply {
             moveTo(0f, 0f)
             lineTo(front, 0f)
@@ -633,7 +631,7 @@ internal fun OpenCard(s: FxState) {
                 T("From ${s.sender}${if (s.files.size > 1) " · ${file.kind.noun.lowercase()} ${s.index + 1} of ${s.files.size}" else ""}",
                     12.sp, Modifier.padding(top = 2.dp), color = V.mute)
             }
-            T("${speed(s.speed)} MB/s", 15.sp, weight = FontWeight.SemiBold, family = V.mono)
+            BarReadings.speed(s.speed)?.let { T(it, 15.sp, weight = FontWeight.SemiBold, family = V.mono) }
         }
         Box(Modifier.fillMaxWidth().padding(top = 12.dp, start = 4.dp, end = 4.dp).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f))) {
             Box(Modifier.fillMaxWidth(s.fraction.coerceIn(0.01f, 1f)).fillMaxHeight().clip(CircleShape)
