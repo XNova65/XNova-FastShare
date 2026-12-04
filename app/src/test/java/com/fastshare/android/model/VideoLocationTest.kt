@@ -433,6 +433,10 @@ class VideoLocationTest {
 
     @Test fun wordsCountOnlyWhole() {
         assertFalse("velocity, allocation", plan(withSampleTrack("text", "tx3g", "Velocity and allocation")).malformed)
+        // A speed cue is not a place: 'loci' counts only as a whole word in samples too, so it goes as it is.
+        val speed = withSampleTrack("text", "tx3g", "Velocity 12 km/h", "VELOCITY 14")
+        assertFalse("not blanked", (prepare(speed) as VideoLocation.Prepared).blankedSamples)
+        assertArrayEquals("sent unchanged", speed, streamed(speed))
         val comment = box("udta", box(byteArrayOf(0xA9.toByte()) + latin1("cmt"), latin1("velocity and allocation")))
         val result = prepare(ftyp + box("moov", mvhd, videoTrak, comment) + mdat)
         assertTrue("refused: " + (result as? VideoLocation.Refused)?.reason, result is VideoLocation.Prepared)
@@ -488,7 +492,7 @@ class VideoLocationTest {
             assertBlanked(text, withSampleTrack("text", "tx3g", text), text.length)
         }
         // Outside the media a match leaves the video out; only loci and location keep to whole words there.
-        for (text in listOf("gpsinfo", "gpslatitude 48.85", "MYGPS", "geolatitude")) {
+        for (text in listOf("gpsinfo", "gpslatitude 48.85", "MYGPS", "geolatitude", "geolocation", "userGeolocation")) {
             assertTrue(text, plan(ftyp + box("moov", mvhd, videoTrak, box("udta", box("note", latin1(text)))) + mdat).malformed)
         }
     }
@@ -498,6 +502,8 @@ class VideoLocationTest {
         assertBlanked("UTF-16 without a mark", withSamples("text", box("tx3g", ByteArray(8)), listOf(utf16)), utf16.size)
         val marked = byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + "Hi".toByteArray(Charsets.UTF_16BE)
         assertBlanked("UTF-16 with a mark", withSamples("text", box("tx3g", ByteArray(8)), listOf(marked)), marked.size)
+        val digits = "+48.8577-002.2950".toByteArray(Charsets.UTF_16BE)
+        assertBlanked("UTF-16 digits only, no mark", withSamples("text", box("tx3g", ByteArray(8)), listOf(digits)), digits.size)
     }
 
     @Test fun aPlaceSplitBetweenTwoSamplesIsFound() {

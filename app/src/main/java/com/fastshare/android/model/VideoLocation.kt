@@ -261,7 +261,11 @@ object VideoLocation {
             fun head(i: Int) = bytes.copyOfRange(from(i), from(i) + minOf(SEAM, length(i)))
             fun tail(i: Int) = bytes.copyOfRange(from(i) + length(i) - minOf(SEAM, length(i)), from(i) + length(i))
         }
-        /** Two text samples next to each other in the file, both fine alone: a place split between them zeroes both. */
+        /**
+         * Two text samples that follow each other among the samples read (in file order: touching within a run, or the last
+         * of one run and the first of the next, even with media between them), both fine alone: the last [SEAM] bytes of
+         * the first and the first [SEAM] of the second are checked together, and a place split between them zeroes both.
+         */
         fun seam(a: Judged, i: Int, b: Judged, j: Int) {
             if (a.run[i].kind != Kind.TEXT || b.run[j].kind != Kind.TEXT || !a.fine[i] || !b.fine[j]) return
             if (located(a.tail(i) + b.head(j), emptyList(), sample = true) != null) {
@@ -680,20 +684,23 @@ object VideoLocation {
         if (text.contains("\u00A9xyz")) return "a place box is left"
         val lower = text.lowercase()
         (if (sample) SAMPLE_WORDS else DETAIL_WORDS).firstOrNull { lower.contains(it) }?.let { return "\"$it\" is left" }
-        if (!sample) WHOLE_WORD.findAll(text).firstOrNull { whole(text, it.range) }?.let { return "\"${it.value}\" is left" }
+        (if (sample) WHOLE_IN_SAMPLES else WHOLE_WORD).findAll(text).firstOrNull { whole(text, it.range) }?.let { return "\"${it.value}\" is left" }
         if (LAT_LON.containsMatchIn(text)) return "a latitude or longitude is left"
         if (ISO6709.containsMatchIn(text)) return "a place written as text is left"
         return null
     }
 
-    private val SAMPLE_WORDS = listOf("gps", "location", "iso6709", "latitude", "longitude", "loci")
-    private val DETAIL_WORDS = listOf("gps", "iso6709", "latitude", "longitude")
+    private val SAMPLE_WORDS = listOf("gps", "location", "iso6709", "latitude", "longitude")
+    private val DETAIL_WORDS = listOf("gps", "iso6709", "latitude", "longitude", "geolocation")
     /** In the details, 'loci' and 'location' only as whole words (see [whole]). */
     private val WHOLE_WORD = Regex("(?i)(?:location|loci)s?")
+    /** In samples, 'loci' only as a whole word, so a speed cue ("Velocity") goes as it is. */
+    private val WHOLE_IN_SAMPLES = Regex("(?i)locis?")
 
     /** Text that isn't one byte a letter (UTF-16 with or without its mark) can't be matched as words: sent as zeros. */
     private fun wide(bytes: ByteArray, from: Int, length: Int): Boolean {
-        fun letter(at: Int) = bytes[at].toInt().toChar().let { it in 'A'..'Z' || it in 'a'..'z' }
+        // Digits and the signs of a coordinate count too, so UTF-16 numbers without a mark are caught.
+        fun letter(at: Int) = bytes[at].toInt().toChar().let { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '-' || it == '.' }
         for (i in from until from + length) {
             val b = bytes[i].toInt() and 0xFF
             if (i + 1 < from + length) {
