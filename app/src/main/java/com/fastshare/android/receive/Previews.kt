@@ -49,15 +49,30 @@ object Previews {
         }?.asImageBitmap()
     }.getOrNull()
 
+    /** The power-of-two step that decodes a [width] x [height] picture with its long side still at least [edge]. */
+    fun sampleSize(width: Int, height: Int, edge: Int): Int {
+        var sample = 1
+        while (maxOf(width, height) / (sample * 2) >= edge) sample *= 2
+        return sample
+    }
+
     private fun thumbnail(context: Context, uri: Uri, video: Boolean): Bitmap? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching { return context.contentResolver.loadThumbnail(uri, Size(EDGE, EDGE), null) }
         }
+        // The fallback stays small too: a scaled video frame, and a photo decoded at a fraction of its size.
         if (video) return MediaMetadataRetriever().run {
-            try { setDataSource(context, uri); getFrameAtTime(1_000_000) } finally { release() }
+            try {
+                setDataSource(context, uri)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) getScaledFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, EDGE, EDGE)
+                else getFrameAtTime(1_000_000)
+            } finally { release() }
         }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0) return null
         return context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 4 })
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, EDGE) })
         }
     }
 
@@ -82,11 +97,26 @@ object Previews {
             }
         }
 
+    /** Newest first; copies saved in the same second (DATE_ADDED is in seconds) are kept in a fixed order. */
+    const val SAVED_ORDER = "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC"
+
+    /** The DATE_ADDED (seconds) a copy saved by the receive begun at [sessionMillis] has at least, with 2 s to spare. */
+    fun addedSince(sessionMillis: Long): Long = sessionMillis / 1000 - 2
+
     /** Where FastShare saved files with these names, newest first, so several photos can be shown. */
-    fun findSaved(context: Context, names: List<String>): Map<String, Uri> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || names.isEmpty()) return emptyMap()
-        val wanted = names.toSet()
-        val found = LinkedHashMap<String, Uri>()
+    fun findSaved(context: Context, names: List<String>): Map<String, Uri> =
+        findSavedAll(context, names.associateWith { 1 }).mapValues { it.value.first() }
+
+    /**
+     * Up to [counts] saved copies of each name, newest first: a name sent twice in one transfer was saved twice
+     * (the second as "name (1)"), and each file gets its own copy.
+     */
+    fun findSavedAll(context: Context, counts: Map<String, Int>, addedSinceSeconds: Long? = null): Map<String, List<Uri>> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || counts.isEmpty()) return emptyMap()
+        val wanted = counts.keys
+        val needed = counts.values.sum()
+        val found = LinkedHashMap<String, MutableList<Uri>>()
+        var total = 0
         // Photos and videos are saved in Pictures and Movies, everything else in Download.
         val places = listOf(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI to "Download/FastShare%",
@@ -96,18 +126,24 @@ object Previews {
         // A name already taken is saved as "name (1).ext", so match on the name without that.
         val copy = Regex(" \\(\\d+\\)(?=\\.[^.]+$|$)")
         for ((collection, path) in places) {
-            if (found.size >= wanted.size) break
+            if (total >= needed) break
             runCatching {
                 context.contentResolver.query(
                     collection,
                     arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
-                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf(path),
-                    "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+                    // With [addedSinceSeconds], only copies saved since then (this receive's own).
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?" +
+                        (if (addedSinceSeconds != null) " AND ${MediaStore.MediaColumns.DATE_ADDED} >= ?" else ""),
+                    listOfNotNull(path, addedSinceSeconds?.toString()).toTypedArray(),
+                    SAVED_ORDER,
                 )?.use { cursor ->
-                    while (cursor.moveToNext() && found.size < wanted.size) {
+                    while (cursor.moveToNext() && total < needed) {
                         val name = copy.replace(cursor.getString(1) ?: continue, "")
-                        if (name in wanted && name !in found) {
-                            found[name] = ContentUris.withAppendedId(collection, cursor.getLong(0))
+                        if (name !in wanted) continue
+                        val list = found.getOrPut(name) { ArrayList() }
+                        if (list.size < counts.getValue(name)) {
+                            list += ContentUris.withAppendedId(collection, cursor.getLong(0))
+                            total++
                         }
                     }
                 }

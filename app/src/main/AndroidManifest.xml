@@ -57,6 +57,14 @@
     <!-- Send a contact: only asked for when the picked contact's numbers can't be read without it. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
 
+    <!-- Android 11+ hides the launcher unless asked: HomeDetector needs it to know the phone is on its home screen. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
