@@ -98,7 +98,7 @@ object VideoLocation {
     const val MAX_DETAILS = 64L * 1024 * 1024
     private const val MAX_XMP = 4 * 1024 * 1024
     /** Samples of text and metadata tracks bigger than this in all are not read: such a video is left out. */
-    private const val MAX_SAMPLES = 4L * 1024 * 1024
+    private const val MAX_SAMPLES = 16L * 1024 * 1024
     private const val MAX_DEPTH = 12
 
     private fun code(text: String): Int = text.toByteArray(Charsets.ISO_8859_1).let { int(it, 0) }
@@ -111,15 +111,46 @@ object VideoLocation {
     private val XML = code("xml "); private val XMP_ = code("XMP_")
     private val LOCI = code("loci"); private val GPS_ = code("gps "); private val GPS0 = code("gps0")
     private val XYZ = 0xA978797A.toInt() // ©xyz (the © is the single byte 0xA9)
-    private val CONTAINERS = setOf(MOOV, MDIA, MINF, STBL, UDTA, code("edts"), code("dinf"), code("moof"), code("traf"), code("mvex"), code("mfra"))
-    /** Tables of numbers (sample sizes, offsets, times): never read as text. */
-    private val BINARY = listOf("stts", "stss", "stsz", "stz2", "stsc", "stco", "co64", "ctts", "sdtp", "sbgp", "sgpd", "subs",
-        "saiz", "saio", "stps", "cslg", "elst", "trun", "tfhd", "tfdt", "senc", "sidx", "tfra", "mfhd").map(::code).toSet()
+    private val EDTS = code("edts"); private val MOOF = code("moof"); private val TRAF = code("traf")
+    private val MVEX = code("mvex"); private val MFRA = code("mfra")
+    private val CONTAINERS = setOf(MOOV, MDIA, MINF, STBL, UDTA, EDTS, code("dinf"), MOOF, TRAF, MVEX, MFRA)
+    /**
+     * Tables of numbers (sample sizes, offsets, times), each by the boxes it belongs in (0: the top of the file): never
+     * read as text there. The same name anywhere else is checked like any other box.
+     */
+    private val BINARY: Map<Int, Set<Int>> = HashMap<Int, Set<Int>>().apply {
+        fun add(parent: Int, vararg names: String) = names.forEach { name -> merge(code(name), setOf(parent)) { a, b -> a + b } }
+        add(STBL, "stts", "stss", "stsz", "stz2", "stsc", "stco", "co64", "ctts", "sdtp", "sbgp", "sgpd", "subs", "saiz", "saio", "stps", "cslg")
+        add(TRAF, "trun", "tfhd", "tfdt", "senc", "sdtp", "sbgp", "sgpd", "subs", "saiz", "saio")
+        add(EDTS, "elst")
+        add(MOOF, "mfhd")
+        add(MFRA, "tfra")
+        add(0, "sidx")
+    }
     /** Track kinds that hold pictures and sound only. */
     private val MEDIA_HANDLERS = listOf("vide", "soun", "hint", "tmcd", "auxv").map(::code).toSet()
     /** Track kinds whose samples are read and checked like the details: metadata and text (subtitles, captions). */
     private val READ_HANDLERS = listOf("meta", "text", "sbtl", "subt", "clcp").map(::code).toSet()
     private val MEBX = code("mebx")
+    private val METT = code("mett")
+    /** Sample formats of text: subtitles, captions, WebVTT, TTML, XML metadata. Read and checked as text. */
+    private val TEXT_ENTRIES = listOf("tx3g", "text", "wvtt", "stpp", "c608", "metx").map(::code).toSet()
+    /**
+     * Android's own binary timed metadata (MIME application/octet-stream), as its recorder writes it: a 16-byte mark,
+     * then a count and that many 8-byte values; the second kind has a 4-byte number and an 8-byte value before the count.
+     */
+    private val ANDROID_ONE = "#VV1NSC0PET1ME!#".toByteArray(Charsets.ISO_8859_1)
+    private val ANDROID_TWO = "#VV1NSC0PET1ME2#".toByteArray(Charsets.ISO_8859_1)
+
+    /** How a metadata or text track's samples are checked. */
+    private enum class Kind { TEXT, ANDROID }
+    private class Sample(val range: LongRange, val kind: Kind)
+    /** What the walk of the details found, across all of them. */
+    private class Found {
+        val samples = ArrayList<Sample>()
+        var sampleTracks = 0
+        var fragmented = false
+    }
     private val STSZ = code("stsz"); private val STZ2 = code("stz2"); private val STSC = code("stsc")
     private val STCO = code("stco"); private val CO64 = code("co64")
     /** Sample kinds that carry GPS: GoPro's metadata and camera motion metadata. */
@@ -144,7 +175,7 @@ object VideoLocation {
         val end = source.size
         if (end <= 0) throw Malformed("empty")
         val regions = ArrayList<Region>()
-        val samples = ArrayList<LongRange>()
+        val found = Found()
         var position = 0L
         var moovs = 0
         var detailBytes = 0L
@@ -172,14 +203,17 @@ object VideoLocation {
                     if (detailBytes > maxDetails) throw Malformed("too much outside the media")
                     if (type == MOOV) moovs++
                     val rest = if (size > header.size) source.readAt(position + header.size, (size - header.size).toInt()) ?: throw Malformed("cut short") else ByteArray(0)
-                    regions.add(details(header + rest, position, header.size, type, samples))
+                    regions.add(details(header + rest, position, header.size, type, found))
                 }
             }
             position += size
         }
         if (moovs != 1) throw Malformed("$moovs moov boxes")
         if (source.readAt(end, 1) != null) throw Malformed("longer than its size")
-        if (samples.isNotEmpty()) regions.addAll(checkedSamples(open, end, samples, regions))
+        // In a fragmented video the samples are listed in the fragments, which this doesn't follow: a text or metadata
+        // track there can't be checked, so the video is left out. Pictures and sound only still go.
+        if (found.fragmented && found.sampleTracks > 0) throw Malformed("a fragmented video with text or metadata")
+        if (found.samples.isNotEmpty()) regions.addAll(checkedSamples(open, end, found.samples, regions))
         return Prepared(end, regions.sortedBy { it.start })
     }
 
@@ -187,33 +221,58 @@ object VideoLocation {
      * The samples of metadata and text tracks, read in a second pass and checked like the details: a place in them and the
      * video is not sent. Each part becomes a region, so the send checks it is still the same.
      */
-    private fun checkedSamples(open: () -> Source, end: Long, ranges: List<LongRange>, details: List<Region>): List<Region> {
-        val merged = ArrayList<LongRange>()
-        ranges.sortedBy { it.first }.forEach { range ->
-            val last = merged.lastOrNull()
-            if (last != null && range.first <= last.last + 1) merged[merged.size - 1] = last.first..maxOf(last.last, range.last)
-            else merged.add(range)
-        }
-        if (merged.sumOf { it.last - it.first + 1 } > MAX_SAMPLES) throw Malformed("too many samples to check")
-        merged.forEach { range ->
+    private fun checkedSamples(open: () -> Source, end: Long, samples: List<Sample>, details: List<Region>): List<Region> {
+        val sorted = samples.sortedBy { it.range.first }
+        if (sorted.sumOf { it.range.last - it.range.first + 1 } > MAX_SAMPLES) throw Malformed("too many samples to check")
+        sorted.forEach { sample ->
+            val range = sample.range
             if (range.first < 0 || range.last >= end) throw Malformed("a sample outside the file")
             if (details.any { it.start <= range.last && range.first < it.start + it.length }) throw Malformed("a sample inside the details")
         }
+        sorted.zipWithNext().forEach { (a, b) -> if (b.range.first <= a.range.last) throw Malformed("samples overlap") }
+        // Samples next to each other are read, checked one by one, and kept as one region.
+        val runs = ArrayList<MutableList<Sample>>()
+        sorted.forEach { sample ->
+            val run = runs.lastOrNull()
+            if (run != null && run.last().range.last + 1 == sample.range.first) run.add(sample) else runs.add(mutableListOf(sample))
+        }
         val source = open()
-        if (source.size != end) throw Malformed("the size changed")
-        return merged.map { range ->
-            val bytes = source.readAt(range.first, (range.last - range.first + 1).toInt()) ?: throw Malformed("cut short")
-            located(bytes, emptyList())?.let { throw Malformed("a track's samples: $it") }
-            Region(range.first, bytes.size.toLong(), false, sha256(bytes), emptyList())
+        return runs.map { run ->
+            val start = run.first().range.first
+            val bytes = source.readAt(start, (run.last().range.last - start + 1).toInt()) ?: throw Malformed("cut short")
+            run.forEach { sample ->
+                val from = (sample.range.first - start).toInt()
+                val length = (sample.range.last - sample.range.first + 1).toInt()
+                when (sample.kind) {
+                    Kind.TEXT -> located(bytes.copyOfRange(from, from + length), emptyList())?.let { throw Malformed("a track's samples: $it") }
+                    Kind.ANDROID -> if (!androidShape(bytes, from, length)) throw Malformed("metadata of a shape not known here")
+                }
+            }
+            Region(start, bytes.size.toLong(), false, sha256(bytes), emptyList())
+        }
+    }
+
+    /**
+     * Android's binary metadata, judged by its shape: the mark, then exactly as many 8-byte values as the count says.
+     * Numbers only, so not searched for words (random values would match by chance).
+     */
+    private fun androidShape(bytes: ByteArray, from: Int, length: Int): Boolean {
+        fun starts(mark: ByteArray) = length >= mark.size && mark.indices.all { bytes[from + it] == mark[it] }
+        fun le32(at: Int) = (0..3).fold(0L) { value, i -> value or ((bytes[from + at + i].toLong() and 0xFF) shl (8 * i)) }
+        return when {
+            starts(ANDROID_ONE) && length >= 20 -> length.toLong() == 20 + 8 * le32(16)
+            starts(ANDROID_TWO) && length >= 32 -> length.toLong() == 32 + 8 * le32(28)
+            else -> false
         }
     }
 
     /** One box outside the media: patched in memory, walked again, then checked byte by byte. */
-    private fun details(bytes: ByteArray, base: Long, headerSize: Int, type: Int, samples: MutableList<LongRange>): Region {
+    private fun details(bytes: ByteArray, base: Long, headerSize: Int, type: Int, found: Found): Region {
         val digest = sha256(bytes)
         val first = Walk(bytes, base)
         first.box(0, bytes.size, headerSize, type, 0, 0)
-        samples.addAll(first.checkTracks())
+        first.checkTracks(found)
+        if (first.fragmented) found.fragmented = true
         val patched = bytes.copyOf()
         first.patches.forEach { it.bytes.copyInto(patched, (it.position - base).toInt()) }
         val again = Walk(patched, base)
@@ -231,6 +290,8 @@ object VideoLocation {
         class Track {
             var handler = 0
             val entries = ArrayList<Int>()
+            /** For each entry, the MIME type it names, if any (timed metadata, 'mett'). */
+            val mimes = ArrayList<String?>()
             /** Its sample tables (sizes, chunks, offsets) by type, read only if its samples must be checked. */
             val tables = HashMap<Int, IntRange>()
             var sizes: LongArray? = null
@@ -239,11 +300,14 @@ object VideoLocation {
         }
         private val tracks = ArrayList<Track>()
         private var track: Track? = null
+        /** A movie in fragments: moov has mvex, or this is a fragment (moof). */
+        var fragmented = false
 
         /** Handles the box at [start] that ends at [end], whose header (already checked) is [headerSize] long. */
         fun box(start: Int, end: Int, headerSize: Int, type: Int, depth: Int, parent: Int) {
             if (depth > MAX_DEPTH) throw Malformed("boxes nested too deep")
             val payload = start + headerSize
+            if (type == MVEX || type == MOOF) fragmented = true
             when (type) {
                 TRAK -> {
                     val outer = track
@@ -264,13 +328,27 @@ object VideoLocation {
                 }
                 STSD -> if (parent == STBL) {
                     if (end - payload < 8) throw Malformed("a sample description cut short")
-                    forEachChild(payload + 8, end, type) { _, _, _, entry -> track?.entries?.add(entry) }
+                    forEachChild(payload + 8, end, type) { entryStart, entryEnd, entryHeader, entry ->
+                        track?.entries?.add(entry)
+                        track?.mimes?.add(if (entry == METT) mime(entryStart + entryHeader, entryEnd) else null)
+                    }
                 }
-                in BINARY -> {
+                else -> if (BINARY[type]?.contains(parent) == true) {
                     if (end > payload) binary.add(payload until end)
                     if (parent == STBL) track?.tables?.put(type, payload until end)
                 }
             }
+        }
+
+        /**
+         * The MIME type a 'mett' entry names: its last text. ISO puts 6 reserved bytes and a data reference first; Android's
+         * recorder writes the two texts straight away.
+         */
+        fun mime(from: Int, to: Int): String? {
+            var at = from
+            if (to - from >= 8 && (0 until 6).all { bytes[from + it].toInt() == 0 }) at += 8
+            val texts = String(bytes, at, to - at, Charsets.ISO_8859_1).split('\u0000')
+            return texts.lastOrNull { it.isNotEmpty() }?.takeIf { text -> text.all { it in ' '..'~' } }
         }
 
         /** Reads a track's sample sizes, samples per chunk and chunk offsets, to find its samples when they must be checked. */
@@ -325,7 +403,7 @@ object VideoLocation {
             }
         }
 
-        /** Where a track's samples are in the file: for each chunk, its offset and the sizes of its samples. */
+        /** Where each of a track's samples is in the file, from its chunk offsets, samples per chunk and sample sizes. */
         fun sampleRanges(t: Track): List<LongRange> {
             t.tables.forEach { (type, range) -> sampleTable(t, type, range.first, range.last + 1) }
             val sizes = t.sizes ?: throw Malformed("a track without sample sizes")
@@ -336,13 +414,14 @@ object VideoLocation {
             for (chunk in offsets.indices) {
                 val number = chunk + 1L
                 val perChunk = runs.lastOrNull { it.first <= number }?.second ?: throw Malformed("a chunk without samples")
-                var length = 0L
+                var at = offsets[chunk]
                 repeat(perChunk.coerceAtMost(sizes.size.toLong()).toInt()) {
                     if (sample >= sizes.size) return@repeat
-                    length += sizes[sample++]
+                    val size = sizes[sample++]
+                    if (size > MAX_SAMPLES) throw Malformed("too many samples")
+                    if (size > 0) ranges.add(at until at + size)
+                    at += size
                 }
-                if (length > MAX_SAMPLES) throw Malformed("too many samples")
-                if (length > 0) ranges.add(offsets[chunk] until offsets[chunk] + length)
                 if (sample >= sizes.size) break
             }
             if (sample < sizes.size) throw Malformed("samples without a chunk")
@@ -352,15 +431,28 @@ object VideoLocation {
         /**
          * Tracks that could carry a place in their samples. GPS samples (GoPro, camera motion) and unknown track kinds: never
          * sent. Apple's 'mebx' metadata is judged by the key names in its description (checked with the details). Other
-         * metadata and text tracks: where their samples are, to be read and checked.
+         * metadata and text tracks: only formats known here, their samples to be read and checked; any other format, and
+         * the video is left out.
          */
-        fun checkTracks(): List<LongRange> = tracks.flatMap { t ->
+        fun checkTracks(found: Found) = tracks.forEach { t ->
             if (t.entries.any { it in GPS_SAMPLES }) throw Malformed("a GPS track")
             when (t.handler) {
-                in MEDIA_HANDLERS -> emptyList()
-                in READ_HANDLERS -> if (t.entries.isNotEmpty() && t.entries.all { it == MEBX }) emptyList() else sampleRanges(t)
+                in MEDIA_HANDLERS -> Unit
+                in READ_HANDLERS -> if (t.entries.isEmpty() || !t.entries.all { it == MEBX }) {
+                    val kinds = t.entries.indices.map { kindOf(t.entries[it], t.mimes[it]) }.toSet()
+                    val kind = kinds.singleOrNull() ?: throw Malformed(if (kinds.isEmpty()) "a track without a format" else "a track of mixed formats")
+                    found.sampleTracks++
+                    sampleRanges(t).forEach { found.samples.add(Sample(it, kind)) }
+                }
                 else -> throw Malformed("a track of an unknown kind")
             }
+        }
+
+        private fun kindOf(entry: Int, mime: String?): Kind = when {
+            entry in TEXT_ENTRIES -> Kind.TEXT
+            entry == METT && mime != null && (mime.startsWith("text/") || mime == "application/xml") -> Kind.TEXT
+            entry == METT && mime == "application/octet-stream" -> Kind.ANDROID
+            else -> throw Malformed("a metadata format not known here")
         }
 
         /** Walks the boxes from [from] to [to] inside a box of type [parent], calling [each] with (start, end, header size, type). */
@@ -485,11 +577,28 @@ object VideoLocation {
         val copy = bytes.copyOf()
         skip.forEach { java.util.Arrays.fill(copy, it.first, it.last + 1, 0) }
         val text = String(copy, Charsets.ISO_8859_1)
-        if (text.contains("\u00A9xyz") || text.contains("loci")) return "a place box is left"
-        val lower = text.lowercase()
-        for (word in listOf("gps", "location", "iso6709")) if (lower.contains(word)) return "\"$word\" is left in the details"
+        if (text.contains("\u00A9xyz")) return "a place box is left"
+        PLACE_WORD.findAll(text).firstOrNull { whole(text, it.range) }?.let { return "\"${it.value}\" is left" }
+        if (LAT_LON.containsMatchIn(text)) return "a latitude or longitude is left"
         if (ISO6709.containsMatchIn(text)) return "a place written as text is left"
         return null
+    }
+
+    /** Words that name a place, and the place box 'loci'. Found only as whole words (see [whole]). */
+    private val PLACE_WORD = Regex("(?i)(?:gps|location|iso6709|latitude|longitude|loci)s?")
+    private val LAT_LON = Regex("(?i)(?<![a-z])(?:lat|lon|lng)\\s*[=:]\\s*[+-]?\\d")
+
+    /**
+     * Whether [range] is a word of its own in [text], not part of a longer one ("loci" in "velocity", "location" in
+     * "allocation"). A word may start a new part of a joined name, as in GPSLatitude or myLocation.
+     */
+    private fun whole(text: String, range: IntRange): Boolean {
+        val first = text[range.first]
+        val before = text.getOrNull(range.first - 1)
+        val after = text.getOrNull(range.last + 1)
+        val startsWord = before == null || !before.isLetter() || (first.isUpperCase() && before.isLowerCase())
+        val endsWord = after == null || !after.isLowerCase()
+        return startsWord && endsWord
     }
 
     /**

@@ -354,17 +354,86 @@ class VideoLocationTest {
         assertTrue("timed location", plan(ftyp + box("moov", mvhd, videoTrak, located) + mdat).malformed)
     }
 
-    /** A file whose [handler] track has one chunk of samples, [samples], in its mdat. */
-    private fun withSampleTrack(handler: String, entry: String, vararg samples: String): ByteArray {
-        val sizes = samples.map { it.length.toLong() }
+    /** A timed metadata entry as ISO writes it: reserved bytes, data reference 1, an empty encoding, then the [mime] type. */
+    private fun mettEntry(mime: String) = box("mett", ByteArray(6), byteArrayOf(0, 1), byteArrayOf(0), latin1(mime), byteArrayOf(0))
+
+    /** A file whose [handler] track has one chunk of samples, [samples], in its mdat. A "mett" entry holds plain text. */
+    private fun withSampleTrack(handler: String, entry: String, vararg samples: String): ByteArray =
+        withSamples(handler, if (entry == "mett") mettEntry("text/plain") else box(entry, ByteArray(8)), samples.map(::latin1), moovExtra = ByteArray(0))
+
+    private fun withSamples(handler: String, entry: ByteArray, samples: List<ByteArray>, moovExtra: ByteArray = ByteArray(0), after: ByteArray = ByteArray(0)): ByteArray {
+        val sizes = samples.map { it.size.toLong() }
         fun track(offset: Long) = box("trak", box("tkhd", ByteArray(84)), box("mdia", handlerBox(handler), box("minf", box("stbl",
-            stsd(box(entry, ByteArray(8))),
+            stsd(entry),
             box("stsz", ByteArray(4), int32(0), int32(sizes.size.toLong()), *sizes.map { int32(it) }.toTypedArray()),
             box("stsc", ByteArray(4), int32(1), int32(1), int32(sizes.size.toLong()), int32(1)),
             box("stco", ByteArray(4), int32(1), int32(offset))))))
-        val moovSize = box("moov", mvhd, videoTrak, track(0)).size
+        val moovSize = box("moov", mvhd, videoTrak, track(0), moovExtra).size
         val offset = (ftyp.size + moovSize + 8).toLong()
-        return ftyp + box("moov", mvhd, videoTrak, track(offset)) + box("mdat", latin1(samples.joinToString("")), ByteArray(32))
+        return ftyp + box("moov", mvhd, videoTrak, track(offset), moovExtra) + box("mdat", join(samples.toTypedArray()), ByteArray(32)) + after
+    }
+
+    /** Android's own binary metadata sample, as in the real recording: a 16-byte mark, a count, then 8-byte values. */
+    private fun androidSample(values: Int, random: java.util.Random = java.util.Random(1)): ByteArray {
+        val count = byteArrayOf(values.toByte(), (values shr 8).toByte(), (values shr 16).toByte(), (values shr 24).toByte())
+        return latin1("#VV1NSC0PET1ME!#") + count + ByteArray(values * 8).also { random.nextBytes(it) }
+    }
+    private val octetStream = "application/octet-stream"
+
+    @Test fun androidBinaryMetadataIsCheckedByItsShapeNotBySearchingItsBytes() {
+        // 4 MB of random values: a byte search would find "gps" or ISO 6709 in it by chance; the shape is what counts.
+        val big = withSamples("meta", mettEntry(octetStream), listOf(androidSample((4 * 1024 * 1024 - 20) / 8)))
+        val result = prepare(big)
+        assertTrue("refused: " + (result as? VideoLocation.Refused)?.reason, result is VideoLocation.Prepared)
+        // The same values with words in them are still only numbers to the shape check.
+        val words = androidSample(4).also { latin1("gps location").copyInto(it, 20) }
+        assertFalse(plan(withSamples("meta", mettEntry(octetStream), listOf(words))).malformed)
+        // Binary data that isn't that shape is a format not known here: never sent.
+        val other = ByteArray(64).also { java.util.Random(2).nextBytes(it) }
+        assertTrue("unknown binary", plan(withSamples("meta", mettEntry(octetStream), listOf(other))).malformed)
+        val counted = androidSample(4).copyOf(20 + 8 * 3)
+        assertTrue("count doesn't match the size", plan(withSamples("meta", mettEntry(octetStream), listOf(counted))).malformed)
+    }
+
+    @Test fun onlyKnownMetadataFormatsAreSent() {
+        assertTrue("DJI's metadata", plan(withSamples("meta", box("djmd", ByteArray(8)), listOf(latin1("frame")))).malformed)
+        assertTrue("an unknown mime", plan(withSamples("meta", mettEntry("application/x-drone"), listOf(latin1("frame")))).malformed)
+        assertTrue("no mime", plan(withSamples("meta", box("mett", ByteArray(8)), listOf(latin1("frame")))).malformed)
+        assertFalse("plain text", plan(withSamples("meta", mettEntry("text/plain"), listOf(latin1("frame 1")))).malformed)
+        assertFalse("WebVTT", plan(withSamples("text", box("wvtt", ByteArray(8)), listOf(latin1("Hello")))).malformed)
+    }
+
+    @Test fun latitudeAndLongitudeInTextAreFound() {
+        assertTrue(plan(withSampleTrack("meta", "mett", "lat=22.54 lon=113.95")).malformed)
+        assertTrue(plan(withSampleTrack("meta", "mett", "Latitude: 22.54")).malformed)
+        assertTrue(plan(withSampleTrack("text", "tx3g", "longitude 113.95")).malformed)
+        assertTrue(plan(withSampleTrack("text", "tx3g", "GPSLatitude")).malformed)
+    }
+
+    @Test fun wordsCountOnlyWhole() {
+        assertFalse("velocity, allocation", plan(withSampleTrack("text", "tx3g", "Velocity and allocation")).malformed)
+        val comment = box("udta", box(byteArrayOf(0xA9.toByte()) + latin1("cmt"), latin1("velocity and allocation")))
+        val result = prepare(ftyp + box("moov", mvhd, videoTrak, comment) + mdat)
+        assertTrue("refused: " + (result as? VideoLocation.Refused)?.reason, result is VideoLocation.Prepared)
+        assertTrue("whole words are still found", plan(ftyp + box("moov", mvhd, videoTrak, box("udta", box("note", latin1("my location")))) + mdat).malformed)
+    }
+
+    private val mvex = box("mvex", box("trex", ByteArray(24)))
+    private val moof = box("moof", box("mfhd", ByteArray(8)), box("traf", box("tfhd", ByteArray(8)), box("trun", ByteArray(12))))
+
+    @Test fun aFragmentedVideoWithTextOrMetadataIsLeftOut() {
+        val fragmented = withSamples("text", box("tx3g", ByteArray(8)), listOf(latin1("Hello")), moovExtra = mvex, after = moof + mdat)
+        assertTrue("its samples are in fragments, not checked", plan(fragmented).malformed)
+        val sound = trak("soun", box("mp4a", ByteArray(28)))
+        val plain = ftyp + box("moov", mvhd, videoTrak, sound, mvex) + moof + mdat
+        val result = prepare(plain)
+        assertTrue("refused: " + (result as? VideoLocation.Refused)?.reason, result is VideoLocation.Prepared)
+    }
+
+    @Test fun numberTablesAreSkippedOnlyWhereTheyBelong() {
+        // An "stco" in udta is not a chunk table: its bytes are checked like any others.
+        val fake = box("udta", box("stco", ByteArray(4), int32(1), latin1(" location here")))
+        assertTrue(plan(ftyp + box("moov", mvhd, videoTrak, fake) + mdat).malformed)
     }
 
     @Test fun textAndMetadataTracksAreReadAndChecked() {

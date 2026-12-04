@@ -400,13 +400,20 @@ private fun PrivacySection(state: UiState, controller: TransferController) {
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Privacy", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
-        Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(horizontal = 16.dp, vertical = 8.dp)) {
             SwitchRow("Send location with photos and videos", com.fastshare.android.model.LocationSetting.subtitle(state.sendLocation, allowed),
                 state.sendLocation) { on ->
                 controller.setSendLocation(on)
                 if (on && !allowed && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                     ask.launch(android.Manifest.permission.ACCESS_MEDIA_LOCATION)
                 }
+            }
+            // After "Don't ask again" Android won't ask any more: the app's settings are the way left to allow it.
+            if (com.fastshare.android.model.LocationSetting.showSettingsLink(state.sendLocation, allowed)) {
+                TextButton(onClick = {
+                    context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }) { Text("Open settings") }
             }
         }
     }

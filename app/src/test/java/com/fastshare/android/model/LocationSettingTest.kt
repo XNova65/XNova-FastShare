@@ -32,9 +32,18 @@ class LocationSettingTest {
     }
 
     @Test fun theOnTextSaysWhenLocationCantBeIncluded() {
-        assertEquals("Off: where they were taken is removed before sending", LocationSetting.subtitle(on = false, allowed = false))
-        assertEquals("Off: where they were taken is removed before sending", LocationSetting.subtitle(on = false, allowed = true))
+        // WebM and MKV videos are not cleaned, so the Off text names only what is.
+        val off = "Off: location is removed from photos and from MP4 and MOV videos before sending"
+        assertEquals(off, LocationSetting.subtitle(on = false, allowed = false))
+        assertEquals(off, LocationSetting.subtitle(on = false, allowed = true))
         assertEquals("On: photos and videos go with where they were taken", LocationSetting.subtitle(on = true, allowed = true))
         assertEquals("On: location can't be included until you allow it", LocationSetting.subtitle(on = true, allowed = false))
+    }
+
+    @Test fun aWayToSettingsWhenLocationIsntAllowed() {
+        // After "Don't ask again" the app can't ask any more: the only way left is the app's settings.
+        assertTrue(LocationSetting.showSettingsLink(on = true, allowed = false))
+        assertFalse(LocationSetting.showSettingsLink(on = true, allowed = true))
+        assertFalse(LocationSetting.showSettingsLink(on = false, allowed = false))
     }
 }

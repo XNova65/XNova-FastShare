@@ -13,10 +13,17 @@ object LocationSetting {
     fun staleKeys(saved: Map<String, *>): List<String> = listOf(OLD_KEY).filter { it in saved }
 
     fun subtitle(on: Boolean, allowed: Boolean): String = when {
-        !on -> "Off: where they were taken is removed before sending"
+        // Only what is cleaned is named: WebM and MKV videos go as they are.
+        !on -> "Off: location is removed from photos and from MP4 and MOV videos before sending"
         allowed -> "On: photos and videos go with where they were taken"
         else -> "On: location can't be included until you allow it"
     }
+
+    /**
+     * Whether to offer the app's settings under the switch. Once "Don't ask again" was picked the app can't ask any more,
+     * and it can't tell that apart from never having asked, so the way to settings shows whenever it isn't allowed.
+     */
+    fun showSettingsLink(on: Boolean, allowed: Boolean): Boolean = on && !allowed
 
     enum class Open { WithoutLocation, CleanNow, WithLocation, AsItIs }
 

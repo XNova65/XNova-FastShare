@@ -147,6 +147,14 @@ class LocationCopies {
      * was found can never go as the original. One that can't be read, or still looks located, is left out.
      */
     private fun cleanVideo(context: Context, file: SelectedFile): SelectedFile? {
+        val prepared = prepareVideo(context, file) ?: return null
+        val uri = NoLocationVideos.add(context, file, prepared)
+        originals[uri] = file
+        return file.copy(uri = uri, size = prepared.size, sizeKnown = true)
+    }
+
+    /** Reads and checks a video's details from the original, as it will be opened when sent; null if it can't go. */
+    private fun prepareVideo(context: Context, file: SelectedFile): VideoLocation.Prepared? {
         val size = if (file.sizeKnown) file.size else measuredSize(context, file.uri) ?: return null
         val opened = ArrayList<java.io.InputStream>()
         val result = try {
@@ -165,10 +173,7 @@ class LocationCopies {
             }
             is VideoLocation.Prepared -> {
                 AppLog.i("Phase: video ready to send without location (location found: ${result.hadLocation}, ${result.regions.size} checked parts)")
-                val uri = NoLocationVideos.add(context, file, result)
-                val view = file.copy(uri = uri, size = result.size, sizeKnown = true)
-                originals[uri] = file
-                view
+                result
             }
         }
     }
@@ -182,9 +187,11 @@ class LocationCopies {
     fun openCleanedNow(context: Context, file: SelectedFile): java.io.InputStream {
         val refused = java.io.IOException("Couldn't remove location from ${file.name}, so it wasn't sent")
         if (VideoLocation.isVideo(file.name, file.mimeType)) {
-            val view = runCatching { cleanVideo(context, file) }.getOrNull() ?: throw refused
-            if (view.size != file.size) throw refused
-            return NoLocationVideos.open(context, view.uri)
+            // Opened straight away and never chosen, so nothing is registered that would be left behind.
+            val prepared = runCatching { prepareVideo(context, file) }.getOrNull() ?: throw refused
+            if (prepared.size != file.size) throw refused
+            val original = context.contentResolver.openInputStream(file.uri) ?: throw refused
+            return VideoLocation.PatchedStream(original, prepared)
         }
         if (!PhotoPrivacy.canRead(file.name, file.mimeType, Build.VERSION.SDK_INT)) throw refused
         val directory = File(root(context), UUID.randomUUID().toString()).apply { mkdirs() }
