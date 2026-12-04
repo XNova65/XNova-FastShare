@@ -227,13 +227,14 @@ fun PixelAssembleScreen() {
                     }
                 }
                 if (gridIn > 0f) {
+                    val totalTiles = tiles.shown + (if (tiles.extra > 0) 1 else 0)
                     for (k in 0 until tiles.shown) {
-                        val r = gridRect(k, gridX.toPx(), gridY.toPx(), gridTile.toPx(), gridGap.toPx())
+                        val r = gridRect(k, totalTiles, gridX.toPx(), gridY.toPx(), gridTile.toPx(), gridGap.toPx())
                         val lift = if (reduce) 0f else (1f - gridIn) * 18.dp.toPx()
                         drawTile(images[k], r.translate(0f, lift), 12.dp.toPx(), gridIn, items[k].kind == FileKind.VIDEO, 0.8f)
                     }
                     if (tiles.extra > 0) {
-                        val r = gridRect(tiles.shown, gridX.toPx(), gridY.toPx(), gridTile.toPx(), gridGap.toPx())
+                        val r = gridRect(tiles.shown, totalTiles, gridX.toPx(), gridY.toPx(), gridTile.toPx(), gridGap.toPx())
                         glow(r, 12.dp.toPx(), gridIn * 0.8f)
                         drawRoundRect(Color(0xFF15204F).copy(alpha = gridIn), r.topLeft, r.size, CornerRadius(12.dp.toPx()))
                         drawRoundRect(PA.edge.copy(alpha = gridIn), r.topLeft, r.size, CornerRadius(12.dp.toPx()), style = Stroke(1.5.dp.toPx()))
@@ -280,10 +281,13 @@ fun PixelAssembleScreen() {
     }
 }
 
-private fun gridRect(k: Int, x0: Float, y0: Float, tile: Float, gap: Float): Rect {
+/** Tile [k] of [total] in the done grid; a last row that isn't full sits in the middle. */
+private fun gridRect(k: Int, total: Int, x0: Float, y0: Float, tile: Float, gap: Float): Rect {
     val col = k % GRID_COLS
     val row = k / GRID_COLS
-    return Rect(Offset(x0 + col * (tile + gap), y0 + row * (tile + gap)), Size(tile, tile))
+    val inRow = min(GRID_COLS, total - row * GRID_COLS)
+    val shift = (GRID_COLS - inRow) * (tile + gap) / 2
+    return Rect(Offset(x0 + shift + col * (tile + gap), y0 + row * (tile + gap)), Size(tile, tile))
 }
 
 private fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t
@@ -292,12 +296,14 @@ private fun ease(t: Float) = 1f - (1f - t) * (1f - t) * (1f - t)
 /** The blue and purple light around a card or tile: a few soft rings, no blur needed (works on every Android version). */
 private fun DrawScope.glow(r: Rect, radius: Float, strength: Float) {
     if (strength <= 0f) return
-    val rings = 5
+    val rings = 8
+    val step = 2.5.dp.toPx()
     for (k in 0 until rings) {
-        val spread = (k + 1) * 4.dp.toPx()
+        val spread = (k + 1) * step
         val col = lerp(PA.glowBlue, PA.glowPurple, k / (rings - 1f))
-        drawRoundRect(col.copy(alpha = strength * 0.20f * (1f - k / rings.toFloat())), Offset(r.left - spread, r.top - spread),
-            Size(r.width + 2 * spread, r.height + 2 * spread), CornerRadius(radius + spread), style = Stroke(4.5.dp.toPx()))
+        val fade = 1f - k / rings.toFloat()
+        drawRoundRect(col.copy(alpha = strength * 0.13f * fade * fade), Offset(r.left - spread, r.top - spread),
+            Size(r.width + 2 * spread, r.height + 2 * spread), CornerRadius(radius + spread), style = Stroke(step * 1.6f))
     }
 }
 
