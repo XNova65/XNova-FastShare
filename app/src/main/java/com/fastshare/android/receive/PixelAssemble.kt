@@ -189,6 +189,20 @@ object PixelAssemble {
     fun picturePlan(candidates: List<Int>, saved: Set<Int>, final: Boolean): PicturePlan =
         PicturePlan(candidates.filter { it in saved }, if (final) candidates.filter { it !in saved } else emptyList())
 
+    /** What a finished read leaves: pictures [givenUp] (file-type tiles) and pictures to [readAgain] as part of the end. */
+    class ReadEnd(val givenUp: Set<Int>, val readAgain: List<Int>)
+
+    /**
+     * A picture read of receive [jobSession] has ended. Only a read made once all files were saved ([jobWasFinal]) gives
+     * pictures up. An earlier read that saw the end come meanwhile ([endCameFor] is its receive) has what it missed read
+     * again, unless a newer receive ([currentSession]) has begun since: the old places mean nothing to it.
+     */
+    fun readEnd(jobWasFinal: Boolean, endCameFor: Long, jobSession: Long, currentSession: Long, wanted: List<Int>, found: Set<Int>): ReadEnd {
+        val missed = wanted.filter { it !in found }
+        val again = !jobWasFinal && endCameFor == jobSession && currentSession == jobSession
+        return ReadEnd(givenUp(jobWasFinal, wanted, found), if (again) missed else emptyList())
+    }
+
     /** The pictures a read gives up on (their cards then use the file-type tile): only a read made once all are saved. */
     fun givenUp(jobWasFinal: Boolean, wanted: List<Int>, found: Set<Int>): Set<Int> =
         if (jobWasFinal) (wanted - found).toSet() else emptySet()

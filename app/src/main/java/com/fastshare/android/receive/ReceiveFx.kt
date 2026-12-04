@@ -610,8 +610,10 @@ object ReceiveFx {
     private fun loadThumbs(context: Context, upTo: Int, final: Boolean = false) =
         loadThumbs(context, (0 until upTo.coerceAtMost(_state.value.files.size)).toList(), final)
 
-    private fun loadThumbs(context: Context, indices: List<Int>, final: Boolean = false) {
+    private fun loadThumbs(context: Context, indices: List<Int>, final: Boolean = false, forSession: Long? = null) {
         val now = _state.value
+        // A read again for one receive never touches a newer one.
+        if (forSession != null && now.session != forSession) return
         val session = now.session
         val loading = thumbsLoading
         val written = savedUris
@@ -658,20 +660,21 @@ object ReceiveFx {
                     image?.let { i to shrink(it) }
                 }.toMap()
             } finally {
-                val (missing, readAgain) = synchronized(loading) {
+                val end = synchronized(loading) {
                     loading.removeAll(wanted.toSet())
                     // A read begun before all files were saved never gives a picture up; if the end came meanwhile,
-                    // what it didn't get is read once more as part of the end.
-                    val notFound = wanted.filter { it !in found }
-                    PixelAssemble.givenUp(final, wanted, found.keys) to (if (!final && thumbsFinalFor == session) notFound else emptyList())
+                    // what it didn't get is read once more as part of the end (this receive's only).
+                    PixelAssemble.readEnd(final, thumbsFinalFor, session, _state.value.session, wanted, found.keys)
                 }
+                val missing = end.givenUp
+                val readAgain = end.readAgain
                 if (missing.isNotEmpty()) AppLog.w("Pixel Assemble: ${missing.size} of ${names.size} pictures given up, shown as file-type tiles")
                 // A picture landing after a tap-away, a dismiss or a newer receive is let go, not kept.
                 _state.update {
                     if (PixelAssemble.keepLoaded(it.session, session, it.visible, it.assemble)) it.copy(thumbs = it.thumbs + found, thumbMissing = it.thumbMissing + missing)
                     else it
                 }
-                if (readAgain.isNotEmpty()) loadThumbs(context, readAgain, final = true)
+                if (readAgain.isNotEmpty()) loadThumbs(context, readAgain, final = true, forSession = session)
             }
         }
     }
