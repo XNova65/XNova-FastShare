@@ -11,7 +11,7 @@ object AddedFilesCopy {
     /** Added files that could not be opened when their turn came, or null when all could. */
     fun leftOut(count: Int): String? = when {
         count <= 0 -> null
-        count == 1 -> "1 added file could not be read and was left out"
-        else -> "$count added files could not be read and were left out"
+        count == 1 -> "1 added file couldn't be read and was left out."
+        else -> "$count added files couldn't be read and were left out."
     }
 }

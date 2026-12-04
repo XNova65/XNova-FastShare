@@ -1480,8 +1480,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             com.fastshare.android.transfer.AddedFiles.Join.Joined -> {
                 // What was left out goes into the send's tally (unreadable files too), so a later part's count keeps it.
                 val added = com.fastshare.android.model.LeftOutNote.route(com.fastshare.android.model.LeftOutNote.SelectionPath.JoinedRunningSend, null, leftOut).added
-                val tallied = if (unreadable > 0 || added != null || aside != null) tallyAdded(unreadable, added, aside) else null
-                _state.update { it.copy(addedCount = addedFiles.waiting, addedNotice = tallied ?: it.addedNotice) }
+                tallyAdded(unreadable, added, aside, addedCount = { addedFiles.waiting })
                 return false
             }
             com.fastshare.android.transfer.AddedFiles.Join.Refused -> {
@@ -1800,12 +1799,11 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 }
                 val note = locationNote(leftOutPhotos, leftOutVideos)?.copy(notSent = true)
                 _state.update { s ->
-                    // A transfer that started meanwhile keeps its files, but the person is still told what was left out.
-                    s.copy(
-                        selectedFiles = if (s.busy) s.selectedFiles else s.selectedFiles.mapNotNull { if (it.uri in replaced) replaced[it.uri] else it },
-                        leftOutNote = if (note != null) com.fastshare.android.model.LeftOutNote.after(s.leftOutNote,
-                            com.fastshare.android.model.LeftOutNote.Event.LeftOut(note)) else s.leftOutNote,
-                    )
+                    // A receive that started meanwhile doesn't stop the swap (the note and the chosen files agree);
+                    // only a send moving these very files leaves them alone.
+                    val r = com.fastshare.android.model.LeftOutNote.remapped(busy = s.busy, sending = s.sending || s.multiSend?.running == true,
+                        files = s.selectedFiles, key = { it.uri }, replaced = replaced, current = s.leftOutNote, leftOut = note)
+                    s.copy(selectedFiles = r.files, leftOutNote = r.note)
                 }
             } catch (error: Throwable) {
                 AppLog.w("Couldn't update the chosen photos for the location switch", error)
@@ -2052,10 +2050,13 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         sentShown = null
         firstProgressNanos = 0L
         stopFlag = java.util.concurrent.atomic.AtomicBoolean(false)
-        synchronized(addedTallyLock) { addedTally = com.fastshare.android.model.AddedLeftOut() }
-        beginSend(state.selectedFiles, listOf(receiver))
-        // The results of an earlier send to several give way, so this device's own progress shows.
-        _state.update { it.copy(addedCount = addedFiles.waiting, addedNotice = null, turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…", multiSend = null, sendingByTap = viaTap, tapHolding = false) }
+        // The tally and the notice built from it start over together.
+        synchronized(addedTallyLock) {
+            addedTally = com.fastshare.android.model.AddedLeftOut()
+            beginSend(state.selectedFiles, listOf(receiver))
+            // The results of an earlier send to several give way, so this device's own progress shows.
+            _state.update { it.copy(addedCount = addedFiles.waiting, addedNotice = null, turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…", multiSend = null, sendingByTap = viaTap, tapHolding = false) }
+        }
         Thread({
             var endedWell = false
             try {
@@ -2091,17 +2092,25 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     @Volatile private var addedTally = com.fastshare.android.model.AddedLeftOut()
     private val addedTallyLock = Any()
 
-    /** Adds to the tally and returns the notice built from all of it (the send thread and the selection thread both add). */
-    private fun tallyAdded(unreadable: Int, noLocation: com.fastshare.android.model.LeftOutNote?, aside: String? = null): String? =
+    /**
+     * Adds to the tally and shows the notice built from all of it, in one locked step so an older notice never
+     * overwrites a newer one (the send thread and the selection thread both add). [addedCount] goes with it when given.
+     */
+    private fun tallyAdded(unreadable: Int, noLocation: com.fastshare.android.model.LeftOutNote?, aside: String? = null,
+                           addedCount: (() -> Int?)? = null) {
         synchronized(addedTallyLock) {
-            addedTally = addedTally.add(unreadable, noLocation, aside)
-            addedTally.notice
+            if (unreadable > 0 || noLocation != null || aside != null) addedTally = addedTally.add(unreadable, noLocation, aside)
+            val notice = addedTally.notice
+            _state.update { s ->
+                val withNotice = if (notice != null) s.copy(addedNotice = notice) else s
+                if (addedCount != null) withNotice.copy(addedCount = addedCount()) else withNotice
+            }
         }
+    }
 
     private fun noteLeftOut(count: Int, noLocation: com.fastshare.android.model.LeftOutNote? = null) {
         if (count <= 0 && noLocation == null) return
-        val notice = tallyAdded(count, noLocation)
-        _state.update { it.copy(addedNotice = notice) }
+        tallyAdded(count, noLocation)
     }
 
     /**
@@ -3016,11 +3025,14 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val run = com.fastshare.android.transfer.MultiSend<String>()
         multiSend = run
         sentShown = null
-        synchronized(addedTallyLock) { addedTally = com.fastshare.android.model.AddedLeftOut() }
-        beginSend(state.selectedFiles, targets)
-        _state.update {
-            it.copy(addedCount = addedFiles.waiting, addedNotice = null, multiSend = com.fastshare.android.model.MultiSendState(targets.map { t -> t.deviceId }, eachBytes = it.selectedFiles.sumOf { f -> f.size }),
-                doneTitle = null, turboSummary = null, transfer = null, error = null, activeDeviceId = null)
+        // The tally and the notice built from it start over together.
+        synchronized(addedTallyLock) {
+            addedTally = com.fastshare.android.model.AddedLeftOut()
+            beginSend(state.selectedFiles, targets)
+            _state.update {
+                it.copy(addedCount = addedFiles.waiting, addedNotice = null, multiSend = com.fastshare.android.model.MultiSendState(targets.map { t -> t.deviceId }, eachBytes = it.selectedFiles.sumOf { f -> f.size }),
+                    doneTitle = null, turboSummary = null, transfer = null, error = null, activeDeviceId = null)
+            }
         }
         Thread({
             var allDone = false

@@ -61,6 +61,9 @@ data class LeftOutNote(val photos: Int, val videos: Int, val noSpace: Boolean = 
     data class Routed(val note: LeftOutNote?, val added: LeftOutNote?)
 
     /** What a waiting share's cleaning leaves: the Send screen's note, and a message for when it isn't (or no longer) on screen. */
+    /** The chosen files after the location switch's cleaning, the note, and whether unused copies may be deleted now. */
+    data class Remapped<F>(val files: List<F>, val note: LeftOutNote?, val deleteUnused: Boolean)
+
     data class ShareResult(val note: LeftOutNote?, val message: String?)
 
     companion object {
@@ -84,12 +87,29 @@ data class LeftOutNote(val photos: Int, val videos: Int, val noSpace: Boolean = 
                 Routed(if (leftOut != null) after(current, Event.LeftOut(leftOut)) else current, null)
         }
 
+        /**
+         * The location switch's cleaning of the chosen [files] ended: [replaced] maps a file's [key] to its new version, or
+         * null for one left out. The files are swapped (even while a receive runs) unless a send is moving them ([sending]).
+         * [leftOut] is added to the note only when the swap really takes a file out, so the same photo is never counted twice.
+         * Unused copies may be deleted only when nothing is [busy].
+         */
+        fun <F, K> remapped(busy: Boolean, sending: Boolean, files: List<F>, key: (F) -> K, replaced: Map<K, F?>,
+                            current: LeftOutNote?, leftOut: LeftOutNote?): Remapped<F> {
+            if (sending) return Remapped(files, current, deleteUnused = false)
+            val takesOut = files.any { key(it).let { k -> k in replaced && replaced[k] == null } }
+            return Remapped(
+                files.mapNotNull { key(it).let { k -> if (k in replaced) replaced[k] else it } },
+                if (leftOut != null && takesOut) after(current, Event.LeftOut(leftOut)) else current,
+                deleteUnused = !busy,
+            )
+        }
+
         /** Of [chosen] files none of which could be chosen, those that couldn't be read (the rest were left out for location). */
         fun unreadable(chosen: Int, leftOut: LeftOutNote?): Int = (chosen - (leftOut?.count ?: 0)).coerceAtLeast(0)
 
         /** The running send's notice for added files left out: unreadable ones and those left out for their location. */
         fun addedNotice(unreadable: Int, noLocation: LeftOutNote?): String? =
-            listOfNotNull(AddedFilesCopy.leftOut(unreadable), noLocation?.line).joinToString(". ").ifEmpty { null }
+            listOfNotNull(AddedFilesCopy.leftOut(unreadable), noLocation?.line).joinToString(" ").ifEmpty { null }
 
         /**
          * A waiting share whose photos and videos were cleaned and [leftOut] some. Shown in the note only when the share is
@@ -121,13 +141,6 @@ data class AddedLeftOut(val unreadable: Int = 0, val noLocation: LeftOutNote? = 
     )
 
     /** The running send's notice, or null when nothing was left out. */
-    val notice: String? get() {
-        val base = LeftOutNote.addedNotice(unreadable, noLocation)
-        return when {
-            base == null -> aside
-            aside == null -> base
-            base.endsWith(".") -> "$base $aside"
-            else -> "$base. $aside"
-        }
-    }
+    val notice: String? get() =
+        listOfNotNull(LeftOutNote.addedNotice(unreadable, noLocation), aside).joinToString(" ").ifEmpty { null }
 }

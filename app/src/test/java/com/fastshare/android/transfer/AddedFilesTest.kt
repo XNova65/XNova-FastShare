@@ -109,8 +109,8 @@ class AddedFilesTest {
     @Test
     fun filesLeftOutAreCounted() {
         assertNull(AddedFilesCopy.leftOut(0))
-        assertEquals("1 added file could not be read and was left out", AddedFilesCopy.leftOut(1))
-        assertEquals("2 added files could not be read and were left out", AddedFilesCopy.leftOut(2))
+        assertEquals("1 added file couldn't be read and was left out.", AddedFilesCopy.leftOut(1))
+        assertEquals("2 added files couldn't be read and were left out.", AddedFilesCopy.leftOut(2))
     }
 
     @Test
