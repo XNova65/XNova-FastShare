@@ -603,21 +603,37 @@ class VideoLocationTest {
         return latin1("Exif") + ByteArray(2) + latin1("MM") + u16(42) + int32(8) + ifd0 + gpsIfd
     }
 
-    /** A small JPEG: Exif, a quantisation table, a frame header, one scan whose coded data holds the bytes "gPs", then the end. */
-    private fun jpeg(exif: ByteArray, comment: String? = null, end: Boolean = true): ByteArray =
+    private val probe = "GPS 48.8577 2.2950 Location"
+
+    /** An Exif block (big-endian) whose IFD0 has an ImageDescription of [text], and no GPS pointer. */
+    private fun exifDescribed(text: String): ByteArray {
+        val ifd0 = u16(1) + ifdEntry(0x010E, 2, text.length + 1L, int32(8L + 2 + 12 + 4)) + int32(0)
+        return latin1("Exif") + ByteArray(2) + latin1("MM") + u16(42) + int32(8) + ifd0 + latin1(text) + byteArrayOf(0)
+    }
+
+    /**
+     * A small JPEG: Exif, a quantisation table, a frame header, one scan whose coded data holds the bytes "gPs", then the
+     * end. [dqt] replaces the table's bytes, [extra] goes before the scan (any segment), [afterScan] after its coded data.
+     */
+    private fun jpeg(exif: ByteArray, comment: String? = null, end: Boolean = true, dqt: ByteArray = ByteArray(65) { if (it == 0) 0 else 1 },
+                     extra: ByteArray = ByteArray(0), afterScan: ByteArray = ByteArray(0), afterEnd: ByteArray = ByteArray(0)): ByteArray =
         byteArrayOf(0xFF.toByte(), 0xD8.toByte()) +
             segment(0xE1, exif) +
             (comment?.let { segment(0xFE, latin1(it)) } ?: ByteArray(0)) +
-            segment(0xDB, ByteArray(65) { if (it == 0) 0 else 1 }) +
+            segment(0xDB, dqt) +
             segment(0xC0, byteArrayOf(8) + u16(16) + u16(16) + byteArrayOf(1, 1, 0x11, 0)) +
+            extra +
             segment(0xDA, byteArrayOf(1, 1, 0, 0, 63, 0)) +
-            byteArrayOf(0x12, 0x34) + latin1("gPs") + byteArrayOf(0xFF.toByte(), 0, 0x56, 0xFF.toByte(), 0xD0.toByte(), 0x78) +
-            (if (end) byteArrayOf(0xFF.toByte(), 0xD9.toByte()) else ByteArray(0))
+            byteArrayOf(0x12, 0x34) + latin1("gPs") + byteArrayOf(0xFF.toByte(), 0, 0x56, 0xFF.toByte(), 0xD0.toByte(), 0x78) + afterScan +
+            (if (end) byteArrayOf(0xFF.toByte(), 0xD9.toByte()) else ByteArray(0)) + afterEnd
 
-    /** moov with Samsung's smta (4 bytes of version first, as Samsung writes it) holding [preview], and a ©xyz place. */
-    private fun samsung(preview: ByteArray): ByteArray {
-        val smta = box("smta", ByteArray(4), box("saut", ByteArray(6)),
-            box("sthm", box("sttp", ByteArray(4)), box("stjp", preview)), box("mdln", latin1("SM-M356B")))
+    /**
+     * moov with Samsung's smta (4 bytes of version first, as Samsung writes it) holding [preview] in sthm/stjp (sthm with
+     * its own 4 version bytes if [sthmVersion]), and a ©xyz place.
+     */
+    private fun samsung(preview: ByteArray, sthmVersion: Boolean = false): ByteArray {
+        val sthm = box("sthm", if (sthmVersion) ByteArray(4) else ByteArray(0), box("sttp", ByteArray(4)), box("stjp", preview))
+        val smta = box("smta", ByteArray(4), box("saut", ByteArray(6)), sthm, box("mdln", latin1("SM-M356B")))
         return ftyp + box("moov", mvhd, videoTrak, box("udta", xyzBox(), smta, box("cami", ByteArray(8)))) + mdat
     }
 
@@ -632,36 +648,40 @@ class VideoLocationTest {
         java.util.Arrays.fill(out, at + 4, at - 4 + size, 0)
     }
 
-    @Test fun samsungsPreviewPictureIsNotSearchedForWords() {
-        // The coded picture is random-looking bytes; "gPs" there is chance, not a place.
-        val file = samsung(jpeg(exif(gps = false)))
+    /** [preview] in Samsung's boxes: the video is sent, its place cleaned and the whole preview as zeros, same size. */
+    private fun assertPreviewZeroed(what: String, preview: ByteArray, sthmVersion: Boolean = false) {
+        val file = samsung(preview, sthmVersion)
         val result = prepare(file)
-        assertTrue("refused: " + (result as? VideoLocation.Refused)?.reason, result is VideoLocation.Prepared)
-        assertArrayEquals("the place is cleaned, the preview goes as it is", withPlaceFreed(file), streamed(file))
+        assertTrue("$what refused: " + (result as? VideoLocation.Refused)?.reason, result is VideoLocation.Prepared)
+        val at = indexOf(file, preview)
+        val expected = withPlaceFreed(file).also { java.util.Arrays.fill(it, at, at + preview.size, 0) }
+        assertArrayEquals(what, expected, streamed(file))
     }
 
-    @Test fun aPlaceInThePreviewsExifIsRemoved() {
-        val withGps = exif(gps = true)
-        val file = samsung(jpeg(withGps))
-        val result = prepare(file)
-        assertTrue("refused: " + (result as? VideoLocation.Refused)?.reason, result is VideoLocation.Prepared)
-        val exifAt = indexOf(file, withGps)
-        val expected = withPlaceFreed(file).also { java.util.Arrays.fill(it, exifAt, exifAt + withGps.size, 0) }
-        assertArrayEquals("its Exif is sent as zeros, same size", expected, streamed(file))
+    @Test fun samsungsPreviewIsSentAsZerosNotSearched() {
+        // The M35's case: "gPs" by chance in the coded picture. The preview goes blank; the video isn't held back.
+        assertPreviewZeroed("chance letters in the picture", jpeg(exif(gps = false)))
+        assertPreviewZeroed("GPS in its Exif", jpeg(exif(gps = true)))
+        assertPreviewZeroed("not a whole JPEG", jpeg(exif(gps = false), end = false))
+        assertPreviewZeroed("bytes after its end", jpeg(exif(gps = false), afterEnd = latin1("trailer")))
+        assertPreviewZeroed("sthm with version bytes", jpeg(exif(gps = false)), sthmVersion = true)
     }
 
-    @Test fun aPreviewThatDoesntReadAsAJpegIsSentAsZeros() {
-        val broken = jpeg(exif(gps = false), end = false)
-        val file = samsung(broken)
-        val result = prepare(file)
-        assertTrue("refused: " + (result as? VideoLocation.Refused)?.reason, result is VideoLocation.Prepared)
-        val at = indexOf(file, broken)
-        val expected = withPlaceFreed(file).also { java.util.Arrays.fill(it, at, at + broken.size, 0) }
-        assertArrayEquals(expected, streamed(file))
+    @Test fun textAnywhereInThePreviewDoesntGo() {
+        assertPreviewZeroed("Exif description", jpeg(exifDescribed(probe)))
+        assertPreviewZeroed("a comment", jpeg(exif(gps = false), comment = probe))
+        assertPreviewZeroed("a quantisation table", jpeg(exif(gps = false), dqt = latin1(probe.padEnd(65, ' '))))
+        assertPreviewZeroed("a reserved marker", jpeg(exif(gps = false), extra = segment(0x02, latin1(probe))))
+        assertPreviewZeroed("after the scan", jpeg(exif(gps = false), afterScan = latin1(probe)))
     }
 
-    @Test fun thePreviewsTextIsStillChecked() {
-        assertTrue(plan(samsung(jpeg(exif(gps = false), comment = "GPS 48.85 2.29"))).malformed)
+    @Test fun aJpegInAnyOtherBoxIsCheckedLikeAnyOtherBytes() {
+        val jpegShaped = byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + segment(0x02, latin1(probe)) + byteArrayOf(0xFF.toByte(), 0xD9.toByte())
+        for (name in listOf("auth", "smrd")) {
+            val result = prepare(ftyp + box("moov", mvhd, videoTrak, box("udta", box(name, jpegShaped))) + mdat)
+            assertTrue(name, result is VideoLocation.Refused)
+            assertEquals(name, "\"gps\" is left", (result as VideoLocation.Refused).reason)
+        }
     }
 
     // ---- A real recording (made with the emulator's screenrecord, so MPEG4Writer's own layout) ----

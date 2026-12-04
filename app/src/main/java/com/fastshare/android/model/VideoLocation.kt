@@ -117,8 +117,6 @@ object VideoLocation {
     private val XYZ = 0xA978797A.toInt() // ©xyz (the © is the single byte 0xA9)
     /** Samsung's boxes in udta: smta holds sthm, which holds the preview picture, a JPEG, in stjp. */
     private val SMTA = code("smta"); private val STHM = code("sthm"); private val STJP = code("stjp")
-    private val EXIF_HEADER = byteArrayOf('E'.code.toByte(), 'x'.code.toByte(), 'i'.code.toByte(), 'f'.code.toByte(), 0, 0)
-    private val XMP_HEADER = "http://ns.adobe.com/xap/1.0/\u0000".toByteArray(Charsets.ISO_8859_1)
     private val EDTS = code("edts"); private val MOOF = code("moof"); private val TRAF = code("traf")
     private val MVEX = code("mvex"); private val MFRA = code("mfra")
     private val CONTAINERS = setOf(MOOV, MDIA, MINF, STBL, UDTA, EDTS, code("dinf"), MOOF, TRAF, MVEX, MFRA)
@@ -420,12 +418,10 @@ object VideoLocation {
                     }
                     if (from >= 0) children(from, end, depth, type) else zero(payload, end)
                 }
-                // The preview picture: read as a JPEG, or sent as zeros (a blank preview rather than the video held back).
-                STJP -> if (!jpeg(payload, end)) zero(payload, end)
-                else -> if (looksJpeg(payload, end) && BINARY[type]?.contains(parent) != true) {
-                    // Any other box holding a whole JPEG is read as one too; if it doesn't read, the last check decides.
-                    jpeg(payload, end)
-                } else if (BINARY[type]?.contains(parent) == true) {
+                // The preview picture (a JPEG with its own Exif): always sent as zeros, same size, never read. Searching a
+                // picture's bytes for words finds them by chance; a blank preview is fine (the Gallery makes its own).
+                STJP -> zero(payload, end)
+                else -> if (BINARY[type]?.contains(parent) == true) {
                     if (end > payload) binary.add(payload until end)
                     if (parent == STBL) track?.let { t ->
                         // One table of each: a second one (or stsz with stz2, stco with co64) leaves which one counts unclear.
@@ -665,85 +661,6 @@ object VideoLocation {
         /** Sends [from] to [to] as zeros, same size (nothing to do if it already is). */
         fun zero(from: Int, to: Int) {
             if ((from until to).any { bytes[it].toInt() != 0 }) patches.add(Patch(base + from, ByteArray(to - from)))
-        }
-
-        fun looksJpeg(from: Int, to: Int) = to - from >= 4 && u8(from) == 0xFF && u8(from + 1) == 0xD8 && u8(from + 2) == 0xFF
-
-        private fun u8(at: Int) = bytes[at].toInt() and 0xFF
-        private fun u16(at: Int) = (u8(at) shl 8) or u8(at + 1)
-
-        /**
-         * A JPEG from [from] to [to] (a preview picture): its marker segments are followed to its end. Only its text is
-         * left for the last check: APPn and COM segments. Its tables, frame headers and coded picture are numbers and
-         * never searched for words. Exif with a GPS IFD (or Exif that can't be read) is sent as zeros, same size; XMP is
-         * blanked like any other. False if it isn't a whole, well-formed JPEG; then nothing is changed here.
-         */
-        fun jpeg(from: Int, to: Int): Boolean {
-            if (!looksJpeg(from, to)) return false
-            val skipped = ArrayList<IntRange>()
-            val zeroed = ArrayList<IntRange>()
-            val xmps = ArrayList<IntRange>()
-            var at = from + 2
-            while (true) {
-                if (to - at < 2 || u8(at) != 0xFF) return false
-                while (at + 1 < to && u8(at + 1) == 0xFF) at++ // fill bytes
-                if (to - at < 2) return false
-                val marker = u8(at + 1)
-                at += 2
-                if (marker == 0xD9) break
-                if (marker in 0xD0..0xD7 || marker == 0x01) continue
-                if (marker == 0x00 || to - at < 2) return false
-                val length = u16(at)
-                if (length < 2 || length > to - at) return false
-                val segment = (at + 2) until (at + length)
-                when (marker) {
-                    0xE1 -> when {
-                        startsWith(segment.first, segment.last + 1, EXIF_HEADER) ->
-                            if (exifHasGps(segment.first + EXIF_HEADER.size, segment.last + 1) != false) zeroed.add(segment) else skipped.add(segment)
-                        startsWith(segment.first, segment.last + 1, XMP_HEADER) -> xmps.add((segment.first + XMP_HEADER.size)..segment.last)
-                    }
-                    in 0xE0..0xEF, 0xFE -> Unit // text and other application data: left for the last check
-                    else -> skipped.add(segment)
-                }
-                at += length
-                if (marker == 0xDA) {
-                    // The coded picture runs to the next marker that isn't a stuffed 0xFF00 or a restart marker.
-                    val scan = at
-                    while (true) {
-                        if (to - at < 2) return false
-                        if (u8(at) == 0xFF && u8(at + 1) != 0x00 && u8(at + 1) !in 0xD0..0xD7) break
-                        at++
-                    }
-                    if (at > scan) skipped.add(scan until at)
-                }
-            }
-            // After the end, only zero padding.
-            if ((at until to).any { bytes[it].toInt() != 0 }) return false
-            binary.addAll(skipped)
-            zeroed.forEach { binary.add(it); zero(it.first, it.last + 1) }
-            xmps.forEach { xmp(it.first, it.last + 1) }
-            return true
-        }
-
-        private fun startsWith(from: Int, to: Int, prefix: ByteArray) = to - from >= prefix.size && prefix.indices.all { bytes[from + it] == prefix[it] }
-
-        /** Whether the TIFF block (Exif) from [from] to [to] has a GPS IFD in IFD0; null if it can't be read. */
-        fun exifHasGps(from: Int, to: Int): Boolean? {
-            if (to - from < 8) return null
-            val little = when {
-                u8(from) == 0x49 && u8(from + 1) == 0x49 -> true
-                u8(from) == 0x4D && u8(from + 1) == 0x4D -> false
-                else -> return null
-            }
-            fun u16At(at: Int) = if (little) u8(at) or (u8(at + 1) shl 8) else u16(at)
-            fun u32At(at: Int): Long = if (little) (u16At(at).toLong() or (u16At(at + 2).toLong() shl 16)) else ((u16(at).toLong() shl 16) or u16(at + 2).toLong())
-            if (u16At(from + 2) != 42) return null
-            val ifd0 = u32At(from + 4)
-            if (ifd0 < 8 || ifd0 > to - from - 2) return null
-            val entriesAt = from + ifd0.toInt()
-            val count = u16At(entriesAt)
-            if (to - entriesAt - 2 < count * 12) return null
-            return (0 until count).any { u16At(entriesAt + 2 + it * 12) == 0x8825 }
         }
 
         /** Renames the box at [start] to 'free' and zeroes what was in it. A 64-bit size stays as it is. */
