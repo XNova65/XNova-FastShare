@@ -19,6 +19,9 @@ public partial class ReceiveCard : Window
 {
     private static ReceiveCard? _current;
     private readonly DispatcherTimer _autoHide = new() { Interval = TimeSpan.FromSeconds(9) };
+    // Keeps the pill up long enough to be seen before the saved card replaces it.
+    private readonly Ui.PillHold _hold = new();
+    private DispatcherTimer? _holdTimer;
     private string? _savedPath;
     private string _sender = "";
     private int _fileCount;
@@ -70,12 +73,15 @@ public partial class ReceiveCard : Window
         card.Pill.Visibility = Visibility.Visible;
         card.Actions.Visibility = Visibility.Collapsed;
         card.StopButton.IsEnabled = true;
+        // A saved card still held back for an earlier receive is dropped: this pill gets its own full time.
+        card.StopHoldTimer();
+        card._hold.Shown(DateTime.UtcNow);
         if (!card.IsVisible) card.Show();
     }
 
     public static void Progress(TransferProgress progress)
     {
-        if (_current is not { } card || card.Actions.Visibility == Visibility.Visible || !card.StopButton.IsEnabled) return;
+        if (_current is not { } card || card.Actions.Visibility == Visibility.Visible || !card.StopButton.IsEnabled || card._hold.Finishing) return;
         var fraction = progress.TotalBytes <= 0 ? 0 : Math.Clamp((double)progress.CompletedBytes / progress.TotalBytes, 0, 1);
         var width = Math.Max(64, card.Pill.ActualWidth * fraction);
         card.Liquid.BeginAnimation(WidthProperty, new DoubleAnimation(width, TimeSpan.FromMilliseconds(240)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
@@ -94,6 +100,55 @@ public partial class ReceiveCard : Window
             card = _current = Create();
             card.Show();
         }
+        // A fast receive keeps the pill up for the rest of its minimum time, the liquid filling to full, before the
+        // saved card comes; the 9 s auto-hide then counts from when the saved card shows.
+        card.StopHoldTimer();
+        var wait = card.Pill.Visibility == Visibility.Visible ? card._hold.Finished(DateTime.UtcNow) : TimeSpan.Zero;
+        if (wait <= TimeSpan.Zero)
+        {
+            card._hold.Stopped();
+            ShowSaved(card, summary);
+            return;
+        }
+        card.FillUp(Ui.PillHold.FillTime(wait));
+        var round = card._hold.Round;
+        var timer = new DispatcherTimer { Interval = wait };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (card._holdTimer == timer) card._holdTimer = null;
+            if (card._hold.Settled(round) && !card._leaving) ShowSaved(card, summary);
+        };
+        card._holdTimer = timer;
+        timer.Start();
+    }
+
+    /// <summary>The files are all in: the liquid rises to full over [time] and the pill says 100%.</summary>
+    private void FillUp(TimeSpan time)
+    {
+        Liquid.BeginAnimation(WidthProperty, new DoubleAnimation(FullLiquidWidth(Pill.ActualWidth, Width), time) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        DetailText.Text = $"{_sender} · 100%";
+    }
+
+    /// <summary>
+    /// The liquid's width when full: the pill's laid-out width, or, before layout has run (0), the window's design
+    /// width less the shadow room on each side, so a "100%" pill is really full.
+    /// </summary>
+    internal static double FullLiquidWidth(double pillWidth, double windowWidth)
+    {
+        var full = pillWidth > 0 ? pillWidth : windowWidth - 2 * ShadowRoom;
+        return Math.Max(64, double.IsNaN(full) ? 64 : full);
+    }
+
+    private void StopHoldTimer()
+    {
+        _holdTimer?.Stop();
+        _holdTimer = null;
+    }
+
+    /// <summary>Turns the pill into the saved card with the first file's picture, and starts its auto-hide.</summary>
+    private static void ShowSaved(ReceiveCard card, ReceivedSummary summary)
+    {
         card._savedPath = summary.FirstSavedPath;
         card._fileCount = summary.FileCount;
         var paths = summary.SavedPaths ?? (summary.FirstSavedPath is { } only ? [only] : []);
@@ -110,6 +165,9 @@ public partial class ReceiveCard : Window
         card.SavedScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(480)) { EasingFunction = spring });
         card.SavedScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(480)) { EasingFunction = spring });
         PlaySound("Notification.Default", IntPtr.Zero, SoundAlias | SoundAsync | SoundNoDefault);
+        // A full 9 s from now, even if a stop's shorter countdown was set or running before.
+        card._autoHide.Stop();
+        card._autoHide.Interval = TimeSpan.FromSeconds(9);
         card._autoHide.Start();
     }
 
@@ -133,7 +191,11 @@ public partial class ReceiveCard : Window
     /// </summary>
     public static void Stopped(string why)
     {
-        if (_current is not { } card || card.Actions.Visibility == Visibility.Visible || !card.IsVisible) return;
+        // Once the files are all in the saved card is on its way (only held for the pill's minimum time): leave it be.
+        if (_current is not { } card || card.Actions.Visibility == Visibility.Visible || !card.IsVisible || card._hold.Finishing) return;
+        // A stop shows at once; it's never held back like the saved card.
+        card._hold.Stopped();
+        card.StopHoldTimer();
         card.Liquid.BeginAnimation(WidthProperty, null);
         card.Liquid.Visibility = Visibility.Collapsed;
         card.SpeedText.Text = "";
@@ -187,13 +249,19 @@ public partial class ReceiveCard : Window
     private static ReceiveCard Create()
     {
         var card = new ReceiveCard();
-        card.Closed += (_, _) => { if (_current == card) _current = null; };
+        card.Closed += (_, _) =>
+        {
+            card.StopHoldTimer();
+            card._autoHide.Stop();
+            if (_current == card) _current = null;
+        };
         return card;
     }
 
     private void SlideAway()
     {
         _autoHide.Stop();
+        StopHoldTimer();
         _leaving = true;
         var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(200));
         fade.Completed += (_, _) => { if (_leaving) Close(); };
@@ -224,6 +292,9 @@ public partial class ReceiveCard : Window
     /// <summary>Stops the files arriving (what's already saved stays; the rest can resume next time).</summary>
     private void Stop_Click(object sender, RoutedEventArgs e)
     {
+        // The files are already all in; the pill is only finishing its minimum time, so there's nothing to stop.
+        if (!_hold.TryStop()) return;
+        StopHoldTimer();
         (Application.Current as App)?.Host?.CancelIncoming();
         StopButton.IsEnabled = false;
         TitleText.Text = $"Stopped receiving from {_sender}";
