@@ -3,14 +3,15 @@ namespace FastShare.Windows.Networking;
 /// <summary>
 /// A receive that the sender moves from Wi-Fi to the direct link half way is one transfer, timed from its first byte on
 /// Wi-Fi. The Wi-Fi receiver leaves its first-byte time and the bytes it took here; the direct link's receiver takes
-/// them when the same sender resumes the same files. Taken once, runs out after two minutes, never saved.
+/// them when the same sender resumes the same files. Taken once, runs out after 30 seconds (long enough
+/// for the link to form, too short to meet a later send of the same files), never saved.
 /// </summary>
 public sealed class HandoffClocks(TimeSpan? lifetime = null, Func<long>? clockMillis = null)
 {
     /// <summary>Shared by every receiver in the app: left by the Wi-Fi one, taken by the direct link's.</summary>
     public static HandoffClocks Shared { get; } = new();
 
-    private readonly long _lifetime = (long)(lifetime ?? TimeSpan.FromMinutes(2)).TotalMilliseconds;
+    private readonly long _lifetime = (long)(lifetime ?? TimeSpan.FromSeconds(30)).TotalMilliseconds;
     private readonly Func<long> _now = clockMillis ?? (() => Environment.TickCount64);
     private readonly Dictionary<string, (long FirstByteAt, long MovedBytes, long Until)> _clocks = new(StringComparer.OrdinalIgnoreCase);
 

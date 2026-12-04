@@ -37,7 +37,7 @@ public sealed class HandoffTimingTests
             var wifi = new LanTransferServer(partial, output, (_, _) => Task.FromResult(true), bindAddressOverride: IPAddress.Loopback,
                 port: 0, identity: pc, received: done => { lock (summaries) summaries.Add(done); });
             var link = new LanTransferServer(partial, output, (_, _) => Task.FromResult(true), bindAddressOverride: IPAddress.Loopback,
-                port: 0, identity: pc, received: done => { lock (summaries) summaries.Add(done); });
+                port: 0, identity: pc, received: done => { lock (summaries) summaries.Add(done); }, directLink: true);
             await using (wifi)
             await using (link)
             {
@@ -65,6 +65,132 @@ public sealed class HandoffTimingTests
         {
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
+    }
+
+    /// <summary>
+    /// The phone hands off, the link never forms, and it sends the same files over Wi-Fi again: that is a new receive,
+    /// not timed from the abandoned one (no idle gap or Accept wait in it), and it never counts more bytes than it moved.
+    /// </summary>
+    [Fact]
+    public async Task AHandoffWhoseLinkNeverFormedIsNotCarriedIntoAWifiResend()
+    {
+        await WithTwoReceivers(async (wifi, _, phone, file, ids, summaries) =>
+        {
+            var moved = await HandOffAsync(phone, wifi, file, ids);
+            await Task.Delay(1_200);
+            await new LanTransferClient(phone).SendAsync("127.0.0.1", wifi.Port, wifi.SessionId, wifi.CertificateFingerprint,
+                "Pixel 9", [file], ids, (_, _) => Task.FromResult(true));
+            var summary = await OneSummary(summaries);
+            Assert.InRange(summary.Seconds!.Value, 0, 1.0);
+            Assert.Equal(Size - moved, summary.MovedBytes);
+        });
+    }
+
+    /// <summary>
+    /// A record left by an earlier handoff whose bytes are no longer on disk (it was cancelled, or its link failed and
+    /// the partial was dropped) is not used by the link's receiver: it would count bytes this receive never had.
+    /// </summary>
+    [Fact]
+    public async Task AStaleRecordWhoseBytesAreGoneIsNotCarried()
+    {
+        await WithTwoReceivers(async (_, link, phone, file, ids, summaries) =>
+        {
+            HandoffClocks.Shared.Leave(link.SessionId, phone.Fingerprint, ids,
+                System.Diagnostics.Stopwatch.GetTimestamp() - 5 * System.Diagnostics.Stopwatch.Frequency, 2_000_000);
+            await new LanTransferClient(phone).SendAsync("127.0.0.1", link.Port, link.SessionId, link.CertificateFingerprint,
+                "Pixel 9", [file], ids, (_, _) => Task.FromResult(true));
+            var summary = await OneSummary(summaries);
+            Assert.InRange(summary.Seconds!.Value, 0, 1.0);
+            Assert.Equal(Size, summary.MovedBytes);
+        });
+    }
+
+    /// <summary>A record claiming more bytes than the transfer has is refused: MovedBytes never exceeds the total.</summary>
+    [Fact]
+    public async Task MovedBytesNeverExceedTheTotal()
+    {
+        await WithTwoReceivers(async (wifi, link, phone, file, ids, summaries) =>
+        {
+            var moved = await HandOffAsync(phone, wifi, file, ids);
+            await Task.Delay(300);
+            HandoffClocks.Shared.Leave(link.SessionId, phone.Fingerprint, ids, System.Diagnostics.Stopwatch.GetTimestamp(), Size + 1);
+            await new LanTransferClient(phone).SendAsync("127.0.0.1", link.Port, link.SessionId, link.CertificateFingerprint,
+                "Pixel 9", [file], ids, (_, _) => Task.FromResult(true));
+            var summary = await OneSummary(summaries);
+            Assert.InRange(summary.MovedBytes, 1, Size);
+            Assert.Equal(Size - moved, summary.MovedBytes);
+        });
+    }
+
+    private const int Size = 3_000_000;
+
+    private static async Task<long> HandOffAsync(DeviceIdentity phone, ReceiverSession wifi, string file, string[] ids)
+    {
+        var sender = new LanTransferClient(phone);
+        sender.RequestHandOff();
+        var moved = await Assert.ThrowsAsync<TransferMovedException>(() => sender.SendAsync("127.0.0.1", wifi.Port,
+            wifi.SessionId, wifi.CertificateFingerprint, "Pixel 9", [file], ids, (_, _) => Task.FromResult(true)));
+        Assert.InRange(moved.SentBytes, 1, Size - 1);
+        return moved.SentBytes;
+    }
+
+    private static async Task<ReceivedSummary> OneSummary(List<ReceivedSummary> summaries)
+    {
+        for (var i = 0; i < 150; i++)
+        {
+            lock (summaries) if (summaries.Count > 0) break;
+            await Task.Delay(20);
+        }
+        lock (summaries)
+        {
+            var summary = Assert.Single(summaries);
+            Assert.NotNull(summary.Seconds);
+            return summary;
+        }
+    }
+
+    /// <summary>This PC's Wi-Fi receiver and its direct link's (one identity, one partial store) and a phone with a 3 MB file.</summary>
+    private static async Task WithTwoReceivers(
+        Func<ReceiverSession, ReceiverSession, DeviceIdentity, string, string[], List<ReceivedSummary>, Task> test)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "fs-handoff-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var file = Path.Combine(root, "a.bin");
+            File.WriteAllBytes(file, RandomNumberGenerator.GetBytes(Size));
+            string[] ids = [Guid.NewGuid().ToString("N")];
+            var summaries = new List<ReceivedSummary>();
+            using var pc = DeviceIdentity.CreateEphemeral();
+            using var phone = DeviceIdentity.CreateEphemeral();
+            var partial = Path.Combine(root, "partial");
+            var output = Path.Combine(root, "out");
+            var wifi = new LanTransferServer(partial, output, (_, _) => Task.FromResult(true), bindAddressOverride: IPAddress.Loopback,
+                port: 0, identity: pc, received: done => { lock (summaries) summaries.Add(done); });
+            var link = new LanTransferServer(partial, output, (_, _) => Task.FromResult(true), bindAddressOverride: IPAddress.Loopback,
+                port: 0, identity: pc, received: done => { lock (summaries) summaries.Add(done); }, directLink: true);
+            await using (wifi)
+            await using (link)
+                await test(await wifi.StartAsync(), await link.StartAsync(), phone, file, ids, summaries);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>A record lasts about 30 seconds: long enough for the link to form, too short to meet a later send.</summary>
+    [Fact]
+    public void AHandoffRecordLastsAboutThirtySeconds()
+    {
+        long now = 0;
+        var clocks = new HandoffClocks(clockMillis: () => now);
+        clocks.Leave("session", "phone", ["a"], 1, 2);
+        now = 29_999;
+        Assert.Equal((1L, 2L), clocks.Take("session", "phone", ["a"]));
+        clocks.Leave("session", "phone", ["a"], 1, 2);
+        now += 30_000;
+        Assert.Null(clocks.Take("session", "phone", ["a"]));
     }
 
     /// <summary>What the Wi-Fi receiver leaves for the link's: only that sender's very same files, once, and not for long.</summary>

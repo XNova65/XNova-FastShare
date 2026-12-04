@@ -699,7 +699,7 @@ public sealed class TurboReceiveHost
                     status.StartsWith("Sender cancelled", StringComparison.Ordinal)))
                     finished.TrySetResult();
             }, bind, Port, identity: _identity, trust: _trust, policy: _policy, received: _received, started: _started, offerGate: OfferGate.Shared,
-                mediaToLibraries: _mediaToLibraries);
+                mediaToLibraries: _mediaToLibraries, directLink: true);
             var session = await server.StartAsync(cancellationToken).ConfigureAwait(false);
             _current = server;
             started = true;
