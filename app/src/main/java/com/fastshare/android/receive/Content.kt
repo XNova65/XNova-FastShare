@@ -25,7 +25,9 @@ sealed interface FilePreview {
 }
 
 object Content {
-    fun read(context: Context, uri: Uri, kind: FileKind, name: String): FilePreview? = runCatching {
+    fun read(context: Context, chosen: Uri, kind: FileKind, name: String): FilePreview? = runCatching {
+        // A video chosen without location is pictured from its original (see ReadFrom.preview), never through its pipe.
+        val uri = com.fastshare.android.transfer.NoLocationVideos.previewUri(chosen)
         when (kind) {
             FileKind.PHOTO, FileKind.VIDEO, FileKind.PDF -> Previews.load(context, uri, kind)?.let { FilePreview.Picture(it) }
             FileKind.MUSIC -> song(context, uri)

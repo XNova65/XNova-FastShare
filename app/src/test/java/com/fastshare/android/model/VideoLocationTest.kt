@@ -117,6 +117,24 @@ class VideoLocationTest {
         assertFalse(VideoLocation.isVideo("a.webm", "video/webm"))
     }
 
+    // ---- What is sent versus what is pictured ----
+
+    /**
+     * A video chosen with location off: its picture is drawn from the original (ReadFrom.preview), which still has the
+     * place; what is sent is the cleaned stream, which never does. Guards against the preview's source being reused to send.
+     */
+    @Test fun theCleanedStreamSentForAVideoNeverCarriesThePlace() {
+        val file = ftyp + mdat + box("moov", mvhd, box("udta", xyzBox()))
+        assertTrue("the original keeps it: it is only pictured on this phone", contains(file, latin1("37.7749")))
+        val sent = streamed(file)
+        assertEquals("the same size as announced", file.size, sent.size)
+        assertFalse("the place is not in what is sent", contains(sent, latin1("37.7749")))
+        assertEquals("the address it is chosen as goes without location", LocationSetting.Open.WithoutLocation,
+            ReadFrom.send("content://com.fastshare.android.nolocation/id/VID.mp4", sendLocation = true, stillOriginal = false))
+        assertEquals("the picture comes from the original address", "content://media/external/video/media/7",
+            ReadFrom.preview("content://com.fastshare.android.nolocation/id/VID.mp4") { "content://media/external/video/media/7" })
+    }
+
     // ---- Location boxes ----
 
     @Test fun aPhoneVideosPlaceInMoovUdtaBecomesAnEmptyFreeBox() {

@@ -135,10 +135,8 @@ fun PreviewTile(preview: FilePreview?, name: String, mime: String, size: Dp, rad
             }
         }
     } else if (picture != null) {
-        Box(Modifier.size(size).clip(shape).background(Color(0x26FFFFFF))) {
-            Image(picture, null, Modifier.fillMaxSize(), contentScale = if (preview is FilePreview.App) ContentScale.Fit else ContentScale.Crop)
-            if (kind == FileKind.VIDEO && size >= 40.dp) PlayMark(Modifier.align(Alignment.Center), size * 0.38f)
-        }
+        FilePicture(picture, video = kind == FileKind.VIDEO, radius = radius, modifier = Modifier.size(size), fit = preview is FilePreview.App,
+            badge = playBadgeSize(size))
     } else {
         FileIcon(name, folder || kind == FileKind.FOLDER, Modifier.size(size))
     }
@@ -165,10 +163,7 @@ fun PreviewCard(preview: FilePreview, name: String, mime: String, modifier: Modi
     val kind = FileKind.of(name, mime)
     val shape = RoundedCornerShape(22.dp)
     when (preview) {
-        is FilePreview.Picture -> Box(modifier.size(220.dp).clip(shape).background(Color(0x26FFFFFF))) {
-            Image(preview.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            if (kind == FileKind.VIDEO) PlayMark(Modifier.align(Alignment.Center), 52.dp)
-        }
+        is FilePreview.Picture -> FilePicture(preview.image, video = kind == FileKind.VIDEO, radius = 22.dp, modifier = modifier.size(220.dp), badge = 52.dp)
         is FilePreview.Song -> Column(modifier.size(200.dp, 220.dp).clip(shape).background(Color(0xFF1C1F29))) {
             Box(Modifier.fillMaxWidth().height(160.dp).background(kindTone(kind).copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
                 if (preview.art != null) Image(preview.art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -277,6 +272,44 @@ private fun PaperContent(p: FilePreview) {
         }
         is FilePreview.Text -> p.lines.forEach { Line(it, 7.sp, PaperInk, mono = true) }
         else -> Unit
+    }
+}
+
+/**
+ * A rounded box for a file's picture or icon, with an optional outline. The content is clipped to the box, and with a
+ * [frame] it is clipped half the frame's width further in, under the middle of the line: so the picture's soft edge
+ * never shows outside the frame and the frame is even all round, corners included. [modifier] must give the size.
+ */
+@Composable
+fun FramedBox(
+    radius: Dp, modifier: Modifier = Modifier, frame: androidx.compose.foundation.BorderStroke? = null,
+    background: Color = Color.Transparent, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+) {
+    val inset = if (frame != null) frame.width / 2 else 0.dp
+    Box(modifier) {
+        Box(Modifier.matchParentSize().padding(inset).clip(RoundedCornerShape((radius - inset).coerceAtLeast(0.dp))).background(background),
+            contentAlignment = Alignment.Center, content = content)
+        if (frame != null) Box(Modifier.matchParentSize().border(frame, RoundedCornerShape(radius)))
+    }
+}
+
+/** The play badge's size on a picture [side] across: 38% of it, at most 52 dp; none below 40 dp, where it would hide it. */
+fun playBadgeSize(side: Dp): Dp = if (side >= 40.dp) minOf(side * 0.38f, 52.dp) else 0.dp
+
+/**
+ * A file's picture, drawn the same way everywhere: it fills its rounded box edge to edge (cropped, so no square corner or
+ * gap shows), sits cleanly inside its [frame] (see [FramedBox]), and a video carries the play badge, [badge] across.
+ * Callers know the tile's size, so they pass [playBadgeSize] of it (or a set size): no extra measuring pass in long lists.
+ */
+@Composable
+fun FilePicture(
+    image: ImageBitmap, video: Boolean, radius: Dp, modifier: Modifier = Modifier,
+    fit: Boolean = false, badge: Dp, frame: androidx.compose.foundation.BorderStroke? = null,
+    background: Color = Color(0x26FFFFFF), description: String? = null,
+) {
+    FramedBox(radius, modifier, frame, background) {
+        Image(image, description, Modifier.fillMaxSize(), contentScale = if (fit) ContentScale.Fit else ContentScale.Crop)
+        if (video && badge > 0.dp) PlayMark(Modifier.align(Alignment.Center), badge)
     }
 }
 

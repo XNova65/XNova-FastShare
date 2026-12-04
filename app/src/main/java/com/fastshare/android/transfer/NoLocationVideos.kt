@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import com.fastshare.android.AppLog
+import com.fastshare.android.model.ReadFrom
 import com.fastshare.android.model.SelectedFile
 import com.fastshare.android.model.VideoLocation
 import java.io.FileNotFoundException
@@ -22,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
  * checked to be the same as when it was chosen. Lives only while the app runs, like the photo copies.
  */
 object NoLocationVideos {
-    private const val SUFFIX = ".nolocation"
+    private const val SUFFIX = ReadFrom.NO_LOCATION_SUFFIX
 
     class Entry(val original: Uri, val name: String, val mime: String, val prepared: VideoLocation.Prepared)
 
@@ -36,9 +37,9 @@ object NoLocationVideos {
             .appendPath(file.name.substringAfterLast('/').ifEmpty { "video" }).build()
     }
 
-    fun isOurs(uri: Uri): Boolean = uri.scheme == "content" && uri.authority?.endsWith(SUFFIX) == true
+    fun isOurs(uri: Uri): Boolean = ReadFrom.isWithoutLocation(uri.toString())
 
-    fun entry(uri: Uri): Entry? = if (isOurs(uri)) uri.pathSegments.firstOrNull()?.let(entries::get) else null
+    fun entry(uri: Uri): Entry? = ReadFrom.idOf(uri.toString())?.let(entries::get)
 
     fun remove(uri: Uri) {
         uri.pathSegments.firstOrNull()?.let(entries::remove)
@@ -46,8 +47,16 @@ object NoLocationVideos {
 
     fun clear() = entries.clear()
 
-    /** Where to draw a preview from: the original (a picture carries no location), or [uri] itself if it isn't ours. */
-    fun previewUri(uri: Uri): Uri = entry(uri)?.original ?: uri
+    /**
+     * Where to draw a preview from: the original (the picture stays on this phone, so its location doesn't matter), or
+     * [uri] itself if it isn't ours. Never the version without location: that is a one-way pipe a thumbnail reader
+     * can't seek in, so it gets no picture.
+     */
+    fun previewUri(uri: Uri): Uri {
+        val address = uri.toString()
+        val preview = ReadFrom.preview(address) { id -> entries[id]?.original?.toString() }
+        return if (preview == address) uri else Uri.parse(preview)
+    }
 
     /** The video as it is sent. The original is opened exactly as it was when it was checked. */
     fun open(context: Context, uri: Uri): InputStream {
@@ -86,13 +95,14 @@ class NoLocationProvider : ContentProvider() {
         val source = NoLocationVideos.open(context, uri)
         val (read, write) = ParcelFileDescriptor.createReliablePipe()
         Thread({
-            try {
-                // Closed by hand: a failure must reach the reader as an error, never as a clean (short) end.
-                source.use { input -> input.copyTo(java.io.FileOutputStream(write.fileDescriptor), 256 * 1024) }
-                write.close()
-            } catch (error: Exception) {
-                AppLog.w("A video without location couldn't be read", error)
-                runCatching { write.closeWithError(error.message ?: "The video couldn't be read") }
+            // Closed by hand: a failure must reach the reader as an error, never as a clean (short) end. A reader that
+            // closed its end early (it had what it needed) is normal: noted at debug level only.
+            val result = com.fastshare.android.model.PipeCopy.run(source, java.io.FileOutputStream(write.fileDescriptor),
+                note = AppLog::d, warn = { message, error -> AppLog.w(message, error) })
+            when (result.end) {
+                com.fastshare.android.model.PipeCopy.End.Failed ->
+                    runCatching { write.closeWithError(result.error?.message ?: "The video couldn't be read") }
+                else -> runCatching { write.close() }
             }
         }, "no-location-video").start()
         return read

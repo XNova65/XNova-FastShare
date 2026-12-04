@@ -50,5 +50,14 @@ enum class AcceptSurface {
         /** "Block Studio PC · Not paired", only for a device that isn't paired (the same rule as "Decline and block"). */
         fun blockLine(offer: IncomingOffer): String? =
             if (!offer.paired && offer.senderFingerprint != null) "Block ${offer.senderName} · Not paired" else null
+
+        /**
+         * Whether the picture shown is a video's frame (so it carries the play badge). [pictured] is the name of the
+         * preview the picture was decoded from, kept with it: not simply the first preview, which may not decode.
+         */
+        fun picturedIsVideo(offer: IncomingOffer, pictured: String): Boolean {
+            val file = offer.files.firstOrNull { it.name == pictured } ?: return false
+            return FileKind.of(file.name, file.mimeType) == FileKind.VIDEO
+        }
     }
 }

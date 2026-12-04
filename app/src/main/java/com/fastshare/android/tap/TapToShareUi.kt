@@ -257,19 +257,30 @@ fun TapConfirmSheet(state: UiState, onAnswer: (Boolean) -> Unit) {
     }
 }
 
+/**
+ * The first chosen file's thumbnail; call off the main thread. A video chosen without location is pictured from its
+ * original, never through its one-way pipe (which gives no picture).
+ */
+internal fun tapThumbnail(context: android.content.Context, file: SelectedFile): Bitmap? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        runCatching { context.contentResolver.loadThumbnail(com.fastshare.android.transfer.NoLocationVideos.previewUri(file.uri), Size(240, 240), null) }.getOrNull()
+    } else null
+
 /** The first chosen file's real preview, or its type icon when it has none. */
 @Composable
-private fun TapPreview(file: SelectedFile, side: Dp) {
+internal fun TapPreview(file: SelectedFile, side: Dp) {
     val context = LocalContext.current
     val bitmap by produceState<Bitmap?>(null, file.uri) {
-        value = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) withContext(Dispatchers.IO) {
-            runCatching { context.contentResolver.loadThumbnail(file.uri, Size(240, 240), null) }.getOrNull()
-        } else null
+        value = withContext(Dispatchers.IO) { tapThumbnail(context, file) }
     }
-    Box(Modifier.size(side).clip(RoundedCornerShape(side * 0.22f)).background(Color.White.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
-        val picture = bitmap
-        if (picture != null) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else FileIcon(file.name, folder = false, modifier = Modifier.size(side * 0.6f))
+    val shape = RoundedCornerShape(side * 0.22f)
+    val picture = bitmap
+    if (picture != null) {
+        val video = com.fastshare.android.receive.FileKind.of(file.name, file.mimeType) == com.fastshare.android.receive.FileKind.VIDEO
+        com.fastshare.android.FilePicture(picture.asImageBitmap(), video = video,
+            radius = side * 0.22f, modifier = Modifier.size(side), badge = com.fastshare.android.playBadgeSize(side), background = Color.White.copy(alpha = 0.10f))
+    } else Box(Modifier.size(side).clip(shape).background(Color.White.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
+        FileIcon(file.name, folder = false, modifier = Modifier.size(side * 0.6f))
     }
 }
 

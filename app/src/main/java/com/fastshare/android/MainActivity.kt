@@ -439,7 +439,7 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
                 com.fastshare.android.snap.SnapScreen(
                     mode = com.fastshare.android.snap.SnapMode.Catch, peer = offer.senderName,
                     fileLine = "From ${offer.senderName} · " + (if (offer.files.size == 1) first.name else "${offer.files.size} files") + " · " + formatBytes(offer.files.sumOf { it.size }),
-                    preview = { PreviewTile(null, first.name, first.mimeType, 140.dp, 24.dp) },
+                    preview = { CatchPreview(offer) },
                     onSuccess = { catching = false; controller.acceptOffer() },
                     onWithoutSnap = { catching = false; controller.acceptOffer() },
                     onCancel = { catching = false },
@@ -692,7 +692,7 @@ private fun pressScale(source: MutableInteractionSource): Float {
 }
 
 @Composable
-private fun FilesCard(
+internal fun FilesCard(
     files: List<SelectedFile>, enabled: Boolean, onPick: () -> Unit, onClear: () -> Unit,
     onRemove: (android.net.Uri) -> Unit = {}, onRemoveFolder: (String) -> Unit = {},
 ) {
@@ -745,6 +745,18 @@ private fun FilesCard(
             }
         }
     }
+}
+
+/** The file being caught with Double Snap: the sender's own preview when the offer carries one (as on the Accept sheet). */
+@Composable
+internal fun CatchPreview(offer: com.fastshare.android.model.IncomingOffer) {
+    val first = offer.files.first()
+    val pictured by produceState<Pair<com.fastshare.android.protocol.OfferPreview, Bitmap>?>(null, offer) {
+        value = withContext(Dispatchers.Default) { offer.previews.firstNotNullOfOrNull { p -> OfferPictures.decode(p)?.let { p to it } } }
+    }
+    val shown = pictured
+    val file = shown?.let { (p, _) -> offer.files.firstOrNull { it.name == p.name } } ?: first
+    PreviewTile(shown?.second?.let { com.fastshare.android.receive.FilePreview.Picture(it.asImageBitmap()) }, file.name, file.mimeType, 140.dp, 24.dp)
 }
 
 /** A chosen file's tile with a small X on its corner to take just that one out. */

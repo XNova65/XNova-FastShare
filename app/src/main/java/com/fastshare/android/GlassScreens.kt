@@ -115,7 +115,7 @@ private fun dayLabel(time: Long, short: Boolean = false): String {
 
 /** One finished transfer. A received photo, video or app shows its real picture once it is saved. */
 @Composable
-private fun HistoryRow(entry: HistoryEntry, short: Boolean) {
+internal fun HistoryRow(entry: HistoryEntry, short: Boolean) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val uri = remember(entry.firstUri) { entry.firstUri?.let(android.net.Uri::parse) }
     // A received contact opens as its card, with Save contact.
@@ -489,19 +489,14 @@ private fun PreviewRow(tiles: List<PreviewRowTile>) {
         repeat(4) { i ->
             val tile = tiles.getOrNull(i)
             val shown = ((arrive.value * 4f) - i * 0.6f).coerceIn(0f, 1f)
-            Box(
-                Modifier.weight(1f).aspectRatio(0.78f).offset(y = (10f * (1f - shown)).dp).alpha(if (tile == null) 0f else shown)
-                    .clip(RoundedCornerShape(14.dp)).background(Color(0xFF1C1F29))
-                    .border(1.dp, Color(0x29FFFFFF), RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (tile == null) return@Box
+            // The picture sits inside the outline (FramedBox), so no edge of it shows past the line.
+            FramedBox(14.dp, Modifier.weight(1f).aspectRatio(0.78f).offset(y = (10f * (1f - shown)).dp).alpha(if (tile == null) 0f else shown),
+                frame = androidx.compose.foundation.BorderStroke(1.dp, Color(0x29FFFFFF)), background = Color(0xFF1C1F29)) {
+                if (tile == null) return@FramedBox
                 val picture = tile.picture
                 if (picture != null) {
-                    androidx.compose.foundation.Image(picture, tile.name, Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                    if (com.fastshare.android.receive.FileKind.of(tile.name, tile.mime) == com.fastshare.android.receive.FileKind.VIDEO)
-                        PlayMark(Modifier.align(Alignment.Center), 26.dp)
+                    FilePicture(picture, video = com.fastshare.android.receive.FileKind.of(tile.name, tile.mime) == com.fastshare.android.receive.FileKind.VIDEO,
+                        radius = 14.dp, modifier = Modifier.fillMaxSize(), badge = 26.dp, background = Color.Transparent)
                 } else {
                     FileIcon(tile.name, tile.folder, Modifier.size(44.dp).offset(y = if (tile.warning != null) (-6).dp else 0.dp))
                 }
