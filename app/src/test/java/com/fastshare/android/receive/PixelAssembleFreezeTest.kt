@@ -63,14 +63,36 @@ class PixelAssembleFreezeTest {
     }
 
     @Test
-    fun aSavedFileIsMatchedToTheFirstOfItsNameNotYetMatched() {
-        // The picture is read from the copy FastShare just wrote, without waiting for a media lookup.
-        val names = listOf("a.jpg", "b.jpg", "a.jpg", "c.mp4")
-        assertEquals(1, PixelAssemble.savedIndex(names, "b.jpg", emptySet()))
-        assertEquals(0, PixelAssemble.savedIndex(names, "a.jpg", emptySet()))
-        assertEquals(2, PixelAssemble.savedIndex(names, "a.jpg", setOf(0)))
-        assertEquals(null, PixelAssemble.savedIndex(names, "a.jpg", setOf(0, 2)))
-        assertEquals(null, PixelAssemble.savedIndex(names, "z.jpg", emptySet()))
+    fun aSavedFileIsFoundByItsIdSoSameNamedFilesKeepTheirOwnPictures() {
+        // The picture is read from the copy FastShare just wrote, without waiting for a media lookup; files are told
+        // apart by id, looked up once per receive, never by scanning the names.
+        val ids = PixelAssemble.byFileId(listOf("id-a", "id-b", "id-a2", "id-c"))
+        assertEquals(0, ids["id-a"])
+        assertEquals(2, ids["id-a2"])
+        assertEquals(3, ids["id-c"])
+        assertEquals(null, ids["other"])
+    }
+
+    private fun photos(n: Int) = (1..n).map { FxFile("p$it.jpg", 100, "image/jpeg", FileKind.PHOTO) }
+
+    @Test
+    fun theStageCountsCardsByArrivedFilesNotByTheBarsIndex() {
+        // During the bar's replay the index is back at 0 while all six files are saved and their pictures are in.
+        val s = FxState(phase = FxPhase.RECEIVING, files = photos(6), index = 0, arrived = 6, thumbMissing = (0 until 6).toSet())
+        assertEquals(6, PixelAssemble.ready(s, PixelAssemble.items(s.files)))
+        // A file not yet arrived holds its card back even if its index has been passed.
+        val early = s.copy(index = 4, arrived = 2)
+        assertEquals(2, PixelAssemble.ready(early, PixelAssemble.items(early.files)))
+    }
+
+    @Test
+    fun onceTheFilesAreSavedAllCountAsArrivedThroughTheReplay() {
+        val s = FxState(phase = FxPhase.RECEIVING, files = photos(6), index = 3, arrived = 3)
+        val saved = PixelAssemble.allSaved(s)
+        assertEquals(6, saved.arrived)
+        // The replay moves the index back; arrived stays.
+        val replay = saved.copy(index = 0, arrived = PixelAssemble.arrived(saved.arrived, 0))
+        assertEquals(6, replay.arrived)
     }
 
     @Test

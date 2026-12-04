@@ -146,9 +146,16 @@ object ReceiveFx {
         thumbsLoading = HashSet()
         thumbsFinalFor = 0L
         val session = startedAt
-        val uris = java.util.concurrent.ConcurrentHashMap<Int, Uri>()
-        savedUris = uris
-        PartialFileStore.saved = { name, uri -> onSaved(appContext, session, uris, name, uri) }
+        // Only Pixel Assemble listens for each saved file; any other receive adds nothing to the save workers.
+        if (assemble) {
+            val uris = java.util.concurrent.ConcurrentHashMap<Int, Uri>()
+            val byId = PixelAssemble.byFileId(offered.map { it.fileId })
+            savedUris = uris
+            PartialFileStore.saved = { fileId, uri -> onSaved(appContext, session, byId, uris, fileId, uri) }
+        } else {
+            savedUris = emptyMap()
+            PartialFileStore.saved = null
+        }
         _state.value = FxState(
             visible = true, mode = mode, phase = FxPhase.ARRIVING, sender = sender, files = files,
             fromFolder = offered.any { it.folder != null }, total = files.sumOf { it.size }, session = startedAt,
@@ -209,7 +216,7 @@ object ReceiveFx {
         developing?.cancel()
         val took = (System.currentTimeMillis() - startedAt) / 1000f
         // Every file is saved now, even while the bar replays the arrival below (its index goes back to the first file).
-        _state.update { it.copy(savedUri = savedUri, savedMime = savedMime, took = took, arrived = it.files.size) }
+        _state.update { PixelAssemble.allSaved(it).copy(savedUri = savedUri, savedMime = savedMime, took = took) }
         if (_state.value.assemble) loadThumbs(appContext, _state.value.files.size)
         loadContent(appContext, savedUri)
         // Most files arrive faster than the eye can follow. They still land, develop and then settle,
@@ -566,17 +573,16 @@ object ReceiveFx {
     @Volatile private var savedUris: Map<Int, Uri> = emptyMap()
 
     /**
-     * A file was just saved: it counts as arrived, and Pixel Assemble reads its picture straight from the copy FastShare
-     * wrote, rather than waiting for the phone's media lookup to list it.
+     * A file was just saved: Pixel Assemble reads its picture straight from the copy FastShare wrote, rather than waiting
+     * for the phone's media lookup to list it. Its card still waits for the file to count as arrived (progress, finish):
+     * files are saved in parallel, so one saved early says nothing about the files before it.
      */
-    private fun onSaved(context: Context, session: Long, uris: MutableMap<Int, Uri>, name: String, uri: Uri) {
+    private fun onSaved(context: Context, session: Long, byId: Map<String, Int>, uris: MutableMap<Int, Uri>, fileId: String, uri: Uri) {
         val now = _state.value
-        if (!now.visible || now.session != session) return
-        val index = synchronized(uris) {
-            PixelAssemble.savedIndex(now.files.map { it.name }, name, uris.keys)?.also { uris[it] = uri }
-        } ?: return
-        _state.update { if (it.session == session) it.copy(arrived = PixelAssemble.arrived(it.arrived, index + 1)) else it }
-        if (now.assemble) loadThumbs(context, index + 1)
+        if (!now.assemble || !now.visible || now.session != session || savedUris !== uris) return
+        val index = byId[fileId] ?: return
+        uris[index] = uri
+        loadThumbs(context, listOf(index))
     }
 
     /** Files whose pictures are being read for this receive; a new set for each receive. */
@@ -588,6 +594,8 @@ object ReceiveFx {
 
     /** Drops every picture Pixel Assemble holds, and anything still being read. */
     private fun clearThumbs() {
+        PartialFileStore.saved = null
+        savedUris = emptyMap()
         thumbsLoading = HashSet()
         thumbsFinalFor = 0L
         _state.update { it.copy(thumbs = emptyMap(), thumbMissing = emptySet()) }
@@ -599,11 +607,15 @@ object ReceiveFx {
      * with the same name keep their own pictures. A picture not found yet is tried again later; once everything is
      * saved it counts as missing, and its card is built from the file-type tile rather than waiting for ever.
      */
-    private fun loadThumbs(context: Context, upTo: Int, final: Boolean = false) {
+    private fun loadThumbs(context: Context, upTo: Int, final: Boolean = false) =
+        loadThumbs(context, (0 until upTo.coerceAtMost(_state.value.files.size)).toList(), final)
+
+    private fun loadThumbs(context: Context, indices: List<Int>, final: Boolean = false) {
         val now = _state.value
         val session = now.session
         val loading = thumbsLoading
-        val candidates = (0 until upTo.coerceAtMost(now.files.size)).filter { i ->
+        val written = savedUris
+        val candidates = indices.filter { i -> i in now.files.indices }.filter { i ->
             val f = now.files[i]
             (f.kind == FileKind.PHOTO || f.kind == FileKind.VIDEO) && f.folder == null && i !in now.thumbs && i !in now.thumbMissing
         }
@@ -621,7 +633,6 @@ object ReceiveFx {
             var found: Map<Int, ImageBitmap> = emptyMap()
             try {
                 // First the copies FastShare just wrote; only the rest are looked up in the phone's media store.
-                val written = savedUris
                 val names = now.files.map { it.name }
                 val unknown = wanted.filter { it !in written }
                 val counts = unknown.map { names[it] }.distinct().associateWith { n -> names.count { it == n } }

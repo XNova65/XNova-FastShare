@@ -23,8 +23,8 @@ class PartialFileStore(context: Context) {
     companion object {
         /** The file being written right now, so the receive effect can develop a photo as it arrives. */
         @Volatile var arriving: Uri? = null
-        /** Told the name and place of each file the moment it is saved, so the receive effect can show it at once. */
-        @Volatile var saved: ((name: String, uri: Uri) -> Unit)? = null
+        /** Told the id and place of each file the moment it is saved, so the receive effect can show it at once. */
+        @Volatile var saved: ((fileId: String, uri: Uri) -> Unit)? = null
     }
 
     fun partialFile(sessionId: String, fileId: String): File {
@@ -111,7 +111,7 @@ class PartialFileStore(context: Context) {
         }
         source.delete()
         markCompleted(sessionId, fileId, size, sha256, uri)
-        runCatching { saved?.invoke(displayName, uri) }
+        runCatching { saved?.invoke(fileId, uri) }
         return uri
     }
 
@@ -168,7 +168,7 @@ class PartialFileStore(context: Context) {
         partialFile(sessionId, fileId).delete()
         markCompleted(sessionId, fileId, expectedLength, expectedSha256, uri)
         partialFile(sessionId, fileId).parentFile?.delete()
-        runCatching { saved?.invoke(displayName, uri) }
+        runCatching { saved?.invoke(fileId, uri) }
         return uri
     }
 
