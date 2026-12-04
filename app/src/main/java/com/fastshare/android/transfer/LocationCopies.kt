@@ -164,6 +164,7 @@ class LocationCopies {
                 null
             }
             is VideoLocation.Prepared -> {
+                AppLog.i("Phase: video ready to send without location (location found: ${result.hadLocation}, ${result.regions.size} checked parts)")
                 val uri = NoLocationVideos.add(context, file, result)
                 val view = file.copy(uri = uri, size = result.size, sizeKnown = true)
                 originals[uri] = file
