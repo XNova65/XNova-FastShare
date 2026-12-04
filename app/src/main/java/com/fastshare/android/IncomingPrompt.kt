@@ -33,4 +33,19 @@ object IncomingPrompt {
     }
 
     fun size(bytes: Long): String = com.fastshare.android.model.Sizes.format(bytes)
+
+    /** Under "MS234 stopped waiting", once an offer expired with no answer. */
+    const val STOPPED_LINE = "Ask them to send again."
+
+    fun stoppedTitle(sender: String): String = "${sender.ifBlank { "The sender" }} stopped waiting"
+
+    /** Said when Accept or Decline is tapped on an offer that has already expired, rather than nothing at all. */
+    fun stoppedMessage(sender: String): String = "${stoppedTitle(sender)}. $STOPPED_LINE"
+
+
+    /** What a locked phone shows of a request: no sender name. */
+    const val PUBLIC_REQUEST = "A send request"
+
+    /** What a locked phone shows of a request that expired: no sender name. */
+    const val PUBLIC_EXPIRED = "A send request expired"
 }

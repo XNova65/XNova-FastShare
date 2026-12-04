@@ -6,12 +6,13 @@ import com.fastshare.android.model.Sizes
 
 /**
  * Where "someone wants to send" is asked (Penpot board 30, "Accept over apps · C · drops from the top").
- * Over another app the card drops from the top; everywhere else it is asked as before.
+ * Over another app or the home screen the card drops from the top whenever FastShare may draw over apps: some phones
+ * (MIUI) never let a notification pop up, so it would only wait unseen in the shade.
  */
 enum class AcceptSurface {
     /** Another app is in front: the card drops from the top, and the notification stays as a quiet record. */
     DROP_CARD,
-    /** The home screen: today's behaviour, the heads-up notification. */
+    /** The home screen without permission to draw over apps: the heads-up notification. */
     HOME_EFFECT,
     /** Locked, or no permission to draw over apps: the notification alone. */
     NOTIFICATION_ONLY,
@@ -22,8 +23,7 @@ enum class AcceptSurface {
         fun choose(overlayAllowed: Boolean, locked: Boolean, onHome: Boolean, appInFront: Boolean): AcceptSurface = when {
             appInFront -> IN_APP_SHEET
             locked -> NOTIFICATION_ONLY
-            onHome -> HOME_EFFECT
-            !overlayAllowed -> NOTIFICATION_ONLY
+            !overlayAllowed -> if (onHome) HOME_EFFECT else NOTIFICATION_ONLY
             else -> DROP_CARD
         }
 

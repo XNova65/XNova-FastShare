@@ -217,8 +217,8 @@ class IconsScreenshotTest {
             com.fastshare.android.receive.ReceivedDropCard.Card(clipState)
             com.fastshare.android.receive.ReceivedDropCard.Card(photoState)
             val deadline = System.currentTimeMillis() + 20_000
-            com.fastshare.android.receive.AcceptDropCard.Card(offer, clipBitmap?.let { video.name to it }, deadline, 30_000, {}, {}, {})
-            com.fastshare.android.receive.AcceptDropCard.Card(photoOffer, stillBitmap?.let { wide.name to it }, deadline, 30_000, {}, {}, {})
+            com.fastshare.android.receive.AcceptDropCard.Card(offer, clipBitmap?.let { video.name to it }, deadline, 30_000, true, {}, {}, {})
+            com.fastshare.android.receive.AcceptDropCard.Card(photoOffer, stillBitmap?.let { wide.name to it }, deadline, 30_000, true, {}, {}, {})
         }
     }
 

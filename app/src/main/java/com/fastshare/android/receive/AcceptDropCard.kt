@@ -33,6 +33,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -168,7 +169,11 @@ object AcceptDropCard {
             }
         }
 
+        // One answer per card: a second tap while it slides away does nothing.
+        var answered by remember { mutableStateOf(false) }
         fun answer(action: () -> Unit) {
+            if (answered) return
+            answered = true
             action()
             dismiss()
         }
@@ -197,14 +202,14 @@ object AcceptDropCard {
                     }
                 },
         ) {
-            Card(offer, picture, deadline, totalMillis,
+            Card(offer, picture, deadline, totalMillis, enabled = !answered,
                 onDecline = { answer(answers.decline) }, onAccept = { answer(answers.accept) }, onBlock = { answer(answers.block) })
         }
     }
 
     @Composable
     internal fun Card(
-        offer: IncomingOffer, picture: Pair<String, Bitmap>?, deadline: Long, totalMillis: Long,
+        offer: IncomingOffer, picture: Pair<String, Bitmap>?, deadline: Long, totalMillis: Long, enabled: Boolean = true,
         onDecline: () -> Unit, onAccept: () -> Unit, onBlock: () -> Unit,
     ) {
         val shape = RoundedCornerShape(34.dp)
@@ -253,13 +258,13 @@ object AcceptDropCard {
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button("Decline", Color.White.copy(alpha = 0.12f), Color.White, Modifier.weight(1f), onDecline)
-                Button("Accept", Color.White, CARD, Modifier.weight(1f), onAccept)
+                Button("Decline", Color.White.copy(alpha = 0.12f), Color.White, Modifier.weight(1f), enabled, onDecline)
+                Button("Accept", Color.White, CARD, Modifier.weight(1f), enabled, onAccept)
             }
             if (block != null) {
                 BasicText(block,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
-                        .clickable(role = Role.Button, onClickLabel = "Decline and block") { onBlock() }
+                        .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Decline and block") { onBlock() }
                         .padding(vertical = 4.dp),
                     style = TextStyle(color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp, textAlign = TextAlign.Center))
             }
@@ -267,12 +272,12 @@ object AcceptDropCard {
     }
 
     @Composable
-    private fun Button(label: String, fill: Color, text: Color, modifier: Modifier, onClick: () -> Unit) {
+    private fun Button(label: String, fill: Color, text: Color, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
         val shape = RoundedCornerShape(50)
         Box(
             modifier.height(46.dp).clip(shape).background(fill)
                 .then(if (fill.alpha < 1f) Modifier.border(1.dp, Color.White.copy(alpha = 0.1f), shape) else Modifier)
-                .clickable(role = Role.Button) { onClick() },
+                .clickable(enabled = enabled, role = Role.Button) { onClick() },
             contentAlignment = Alignment.Center,
         ) {
             BasicText(label, style = TextStyle(color = text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold))

@@ -38,4 +38,20 @@ class IncomingPromptTest {
         assertEquals("2 files from M35", IncomingPrompt.title(mixed))
         assertEquals(false, IncomingPrompt.isFolder(mixed))
     }
+
+    @Test
+    fun anOfferThatExpiredSaysTheSenderStoppedWaiting() {
+        assertEquals("MS234 stopped waiting", IncomingPrompt.stoppedTitle("MS234"))
+        assertEquals("Ask them to send again.", IncomingPrompt.STOPPED_LINE)
+        assertEquals("MS234 stopped waiting. Ask them to send again.", IncomingPrompt.stoppedMessage("MS234"))
+        // No name known (the app was restarted since): still a clear message, never silence.
+        assertEquals("The sender stopped waiting. Ask them to send again.", IncomingPrompt.stoppedMessage(""))
+    }
+
+
+    @Test
+    fun theLockScreenVersionsNameNoSender() {
+        assertEquals("A send request", IncomingPrompt.PUBLIC_REQUEST)
+        assertEquals("A send request expired", IncomingPrompt.PUBLIC_EXPIRED)
+    }
 }
