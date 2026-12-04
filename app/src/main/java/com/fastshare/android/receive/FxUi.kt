@@ -457,11 +457,14 @@ private fun LiquidCard(s: FxState, context: Context, modifier: Modifier) {
             val pictures = s.files.filter { s.picture(it.name) != null }.take(4)
             val shown = if (pictures.size > 1) pictures else listOfNotNull(s.files.firstOrNull())
             val angles = listOf(-9f, -5f, -2f, 4f).takeLast(shown.size)
+            // The fan stays inside its 286 dp: the oldest card's tilted foot ends above the size line below
+            // (at 40 dp down it ran over "2.3 MB in 0.6 seconds"), and the newest never climbs far into the title.
+            val step = if (shown.size > 2) 8 else 14
             shown.forEachIndexed { i, f ->
                 val cardShape = RoundedCornerShape(24.dp)
                 // Fanned to the left behind the newest, as in the design.
                 // The picture sits inside its outline (FramedBox), so no edge of it shows past the green line.
-                com.fastshare.android.FramedBox(24.dp, Modifier.size(210.dp, 268.dp).offset(x = (16 + i * 24).dp, y = (40 - i * 14).dp)
+                com.fastshare.android.FramedBox(24.dp, Modifier.size(210.dp, 268.dp).offset(x = (16 + i * 24).dp, y = (8 - i * step).dp)
                     .rotate(angles[i] * settle.value).tinted(Color.Black, cardShape, 20.dp),
                     frame = androidx.compose.foundation.BorderStroke(if (i == shown.lastIndex) 2.dp else 1.dp,
                         if (i == shown.lastIndex) V.ok.copy(alpha = settle.value.coerceIn(0f, 1f)) else Color.White.copy(alpha = 0.1f))) {
