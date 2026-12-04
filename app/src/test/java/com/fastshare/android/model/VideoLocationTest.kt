@@ -316,7 +316,12 @@ class VideoLocationTest {
     // ---- The final check: anything that still looks like a location ----
 
     @Test fun aPlaceInABoxThisDoesNotKnowFailsClosed() {
-        assertTrue("ISO 6709 text", plan(ftyp + box("moov", mvhd, box("udta", box("smta", latin1("pos=+48.8577+002.2950/")))) + mdat).malformed)
+        assertTrue("ISO 6709 text", plan(ftyp + box("moov", mvhd, box("udta", box("smrd", latin1("pos=+48.8577+002.2950/")))) + mdat).malformed)
+        // Samsung's smta that doesn't hold boxes is sent as zeros: the place doesn't go, and neither is the video held back.
+        val smta = ftyp + box("moov", mvhd, box("udta", box("smta", latin1("pos=+48.8577+002.2950/")))) + mdat
+        val text = latin1("pos=+48.8577+002.2950/")
+        val at = indexOf(smta, text)
+        assertArrayEquals(smta.copyOf().also { java.util.Arrays.fill(it, at, at + text.size, 0) }, streamed(smta))
         assertTrue("a location word", plan(ftyp + box("moov", mvhd, box("udta", box("auth", latin1("Location: home")))) + mdat).malformed)
         assertTrue("a vendor box at the top", plan(ftyp + box("moov", mvhd) + box("sefd", latin1("GPS_Data")) + mdat).malformed)
         assertTrue("a uuid that isn't XMP", plan(ftyp + box("moov", mvhd) + box("uuid", ByteArray(16) { 7 }, latin1("gps fix")) + mdat).malformed)
@@ -580,6 +585,83 @@ class VideoLocationTest {
         assertTrue("more than a million samples", plan(laidOut(djmd, ByteArray(many), handler = "meta") { b ->
             listOf(box("stsz", ByteArray(4), int32(1), int32(many.toLong())), stsc(1 to many), stco(b))
         }).malformed)
+    }
+
+    // ---- Samsung's preview picture (moov/udta/smta/sthm/stjp), built here: never a real video ----
+
+    private fun u16(value: Int) = byteArrayOf((value shr 8).toByte(), value.toByte())
+    private fun segment(marker: Int, payload: ByteArray) = byteArrayOf(0xFF.toByte(), marker.toByte()) + u16(payload.size + 2) + payload
+    private fun ifdEntry(tag: Int, type: Int, count: Long, value: ByteArray) = u16(tag) + u16(type) + int32(count) + value
+
+    /** An Exif block (big-endian): IFD0 with an orientation, and with [gps] a GPS IFD holding a latitude reference. */
+    private fun exif(gps: Boolean): ByteArray {
+        val entries = if (gps) 2 else 1
+        val gpsAt = 8L + 2 + 12 * entries + 4
+        val ifd0 = u16(entries) + ifdEntry(0x0112, 3, 1, u16(1) + u16(0)) +
+            (if (gps) ifdEntry(0x8825, 4, 1, int32(gpsAt)) else ByteArray(0)) + int32(0)
+        val gpsIfd = if (gps) u16(1) + ifdEntry(0x0001, 2, 2, latin1("N") + ByteArray(3)) + int32(0) else ByteArray(0)
+        return latin1("Exif") + ByteArray(2) + latin1("MM") + u16(42) + int32(8) + ifd0 + gpsIfd
+    }
+
+    /** A small JPEG: Exif, a quantisation table, a frame header, one scan whose coded data holds the bytes "gPs", then the end. */
+    private fun jpeg(exif: ByteArray, comment: String? = null, end: Boolean = true): ByteArray =
+        byteArrayOf(0xFF.toByte(), 0xD8.toByte()) +
+            segment(0xE1, exif) +
+            (comment?.let { segment(0xFE, latin1(it)) } ?: ByteArray(0)) +
+            segment(0xDB, ByteArray(65) { if (it == 0) 0 else 1 }) +
+            segment(0xC0, byteArrayOf(8) + u16(16) + u16(16) + byteArrayOf(1, 1, 0x11, 0)) +
+            segment(0xDA, byteArrayOf(1, 1, 0, 0, 63, 0)) +
+            byteArrayOf(0x12, 0x34) + latin1("gPs") + byteArrayOf(0xFF.toByte(), 0, 0x56, 0xFF.toByte(), 0xD0.toByte(), 0x78) +
+            (if (end) byteArrayOf(0xFF.toByte(), 0xD9.toByte()) else ByteArray(0))
+
+    /** moov with Samsung's smta (4 bytes of version first, as Samsung writes it) holding [preview], and a ©xyz place. */
+    private fun samsung(preview: ByteArray): ByteArray {
+        val smta = box("smta", ByteArray(4), box("saut", ByteArray(6)),
+            box("sthm", box("sttp", ByteArray(4)), box("stjp", preview)), box("mdln", latin1("SM-M356B")))
+        return ftyp + box("moov", mvhd, videoTrak, box("udta", xyzBox(), smta, box("cami", ByteArray(8)))) + mdat
+    }
+
+    private fun indexOf(haystack: ByteArray, needle: ByteArray): Int =
+        (0..haystack.size - needle.size).first { i -> needle.indices.all { haystack[i + it] == needle[it] } }
+
+    /** [file] with its ©xyz box sent as an empty 'free' box. */
+    private fun withPlaceFreed(file: ByteArray): ByteArray = file.copyOf().also { out ->
+        val at = indexOf(file, xyz)
+        latin1("free").copyInto(out, at)
+        val size = xyzBox().size
+        java.util.Arrays.fill(out, at + 4, at - 4 + size, 0)
+    }
+
+    @Test fun samsungsPreviewPictureIsNotSearchedForWords() {
+        // The coded picture is random-looking bytes; "gPs" there is chance, not a place.
+        val file = samsung(jpeg(exif(gps = false)))
+        val result = prepare(file)
+        assertTrue("refused: " + (result as? VideoLocation.Refused)?.reason, result is VideoLocation.Prepared)
+        assertArrayEquals("the place is cleaned, the preview goes as it is", withPlaceFreed(file), streamed(file))
+    }
+
+    @Test fun aPlaceInThePreviewsExifIsRemoved() {
+        val withGps = exif(gps = true)
+        val file = samsung(jpeg(withGps))
+        val result = prepare(file)
+        assertTrue("refused: " + (result as? VideoLocation.Refused)?.reason, result is VideoLocation.Prepared)
+        val exifAt = indexOf(file, withGps)
+        val expected = withPlaceFreed(file).also { java.util.Arrays.fill(it, exifAt, exifAt + withGps.size, 0) }
+        assertArrayEquals("its Exif is sent as zeros, same size", expected, streamed(file))
+    }
+
+    @Test fun aPreviewThatDoesntReadAsAJpegIsSentAsZeros() {
+        val broken = jpeg(exif(gps = false), end = false)
+        val file = samsung(broken)
+        val result = prepare(file)
+        assertTrue("refused: " + (result as? VideoLocation.Refused)?.reason, result is VideoLocation.Prepared)
+        val at = indexOf(file, broken)
+        val expected = withPlaceFreed(file).also { java.util.Arrays.fill(it, at, at + broken.size, 0) }
+        assertArrayEquals(expected, streamed(file))
+    }
+
+    @Test fun thePreviewsTextIsStillChecked() {
+        assertTrue(plan(samsung(jpeg(exif(gps = false), comment = "GPS 48.85 2.29"))).malformed)
     }
 
     // ---- A real recording (made with the emulator's screenrecord, so MPEG4Writer's own layout) ----
