@@ -132,7 +132,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     @Volatile private var client: LanTransferClient? = null
     private val fileIds = mutableMapOf<String, String>()
     @Volatile private var offerDecisionLatch: CountDownLatch? = null
-    @Volatile private var offerDecision: Boolean = false
+    /** The answer to the offer being asked: first answer wins, and only a real timeout counts as expired. */
+    private val offerGate = OfferGate()
     @Volatile private var pendingTurboOffer: TurboOffer? = null
     /** Debug builds only: lets an ADB test stand in for tapping the first nearby PC. */
     @Volatile var debugAutoSend = false
@@ -3082,30 +3083,30 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         return answer
     }
 
-    fun acceptOffer() {
-        val latch = offerDecisionLatch
-        if (com.fastshare.android.IncomingPrompt.answerIsStale(offerWaiting = latch != null)) { answeredTooLate(); return }
-        offerDecision = true
-        latch?.countDown()
-    }
+    fun acceptOffer() = answerOffer(yes = true)
 
-    fun rejectOffer() {
-        val latch = offerDecisionLatch
-        if (com.fastshare.android.IncomingPrompt.answerIsStale(offerWaiting = latch != null)) { answeredTooLate(); return }
-        offerDecision = false
-        latch?.countDown()
-    }
+    fun rejectOffer() = answerOffer(yes = false)
 
-    /** The sender of the last offer asked, for the message when it is answered after it expired. */
-    @Volatile private var lastOfferSender = ""
+    /** The first answer to a waiting offer counts; a tap on one that expired says so; any other late tap is ignored. */
+    private fun answerOffer(yes: Boolean) {
+        val latch = offerDecisionLatch
+        when (offerGate.answer(yes)) {
+            OfferGate.Answer.COUNTED -> latch?.countDown()
+            OfferGate.Answer.STOPPED_WAITING -> answeredTooLate()
+            OfferGate.Answer.IGNORED -> Unit
+        }
+    }
 
     /** Accept or Decline on an offer that already expired: say so, rather than nothing happening. */
     private fun answeredTooLate() {
         val context = appContext ?: return
         AppLog.i("An answer came after the offer expired")
-        TransferService.notifyStoppedWaiting(context, lastOfferSender)
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
-            android.widget.Toast.makeText(context, com.fastshare.android.IncomingPrompt.stoppedMessage(lastOfferSender), android.widget.Toast.LENGTH_LONG).show()
+        val sender = offerGate.lastSender
+        TransferService.notifyStoppedWaiting(context, sender)
+        // Never over the lock screen: the sender's name stays private there (the notification has a public version).
+        val locked = context.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
+        if (!locked) android.os.Handler(android.os.Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(context, com.fastshare.android.IncomingPrompt.stoppedMessage(sender), android.widget.Toast.LENGTH_LONG).show()
         }
     }
 
@@ -3151,32 +3152,35 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             _state.update { it.copy(lastSender = offer.senderName, incomingFiles = offer.files, error = null, doneTitle = null, turboSummary = null) }
             return true
         }
-        offerDecision = false
         val latch = CountDownLatch(1)
+        offerGate.open(offer.senderName)
         offerDecisionLatch = latch
-        lastOfferSender = offer.senderName
         _state.update { it.copy(incomingOffer = offer, lastSender = offer.senderName, incomingFiles = offer.files, error = null, doneTitle = null, turboSummary = null, status = "Review incoming files") }
         val deadline = android.os.SystemClock.elapsedRealtime() + OFFER_TIMEOUT_MILLIS
         appContext?.let { ask(it, offer, deadline) }
-        return try {
-            val accepted = latch.await(OFFER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS) && offerDecision
-            // A declined Turbo offer ends the session, so the phone leaves the link straight away.
-            if (!accepted) turboDone?.countDown()
-            accepted
+        // Only running out of time counts as expired: an interrupt (receiving stopped, the service shut down) doesn't.
+        var timedOut = false
+        var end = OfferGate.End(accepted = false, expired = false)
+        try {
+            timedOut = !latch.await(OFFER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            false
         } finally {
+            // The answer and the timeout settle under one lock: whichever came first counts.
+            end = offerGate.close(timedOut)
             offerDecisionLatch = null
             // Cleared first, so a notification still being put up for the accept card sees the offer is gone.
             _state.update { it.copy(incomingOffer = null) }
             appContext?.let(TransferService::clearPrompts)
             // Nobody answered in time: the request doesn't just vanish, it says the sender stopped waiting.
-            if (latch.count > 0) appContext?.let { context ->
+            if (end.expired) appContext?.let { context ->
                 AppLog.i("Offer expired without an answer")
                 TransferService.notifyStoppedWaiting(context, offer.senderName)
             }
         }
+        // A declined Turbo offer ends the session, so the phone leaves the link straight away.
+        if (!end.accepted) turboDone?.countDown()
+        return end.accepted
     }
 
     /**
