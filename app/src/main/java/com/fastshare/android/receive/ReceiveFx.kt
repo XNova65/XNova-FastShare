@@ -215,8 +215,7 @@ object ReceiveFx {
             AppLog.i("Receive effect: state DONE")
             FxHaptics.success(appContext)
             main.removeCallbacks(autoHide)
-            // Pixel Assemble's grid comes once the last cards have landed, so it stays a little longer.
-            main.postDelayed(autoHide, if (_state.value.mode == FxMode.STAGE) (if (_state.value.assemble) 10_000 else 8_000) else 6_000)
+            main.postDelayed(autoHide, if (_state.value.mode == FxMode.STAGE) 8_000 else 6_000)
             // Over another app the bar shows it is done as always, then steps aside for the received card.
             if (_state.value.mode == FxMode.BAR && surface(appContext) == ReceivedSurface.DROP_CARD) {
                 val session = _state.value.session

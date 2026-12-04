@@ -159,8 +159,8 @@ fun PixelAssembleScreen() {
             }
         }
     }
-    val finished by remember(items.size) { derivedStateOf { cursor >= items.size } }
-    val step by remember(items.size) { derivedStateOf { min(floor(cursor).toInt(), items.size - 1).coerceAtLeast(0) } }
+    val finished by remember(s.session, items.size) { derivedStateOf { cursor >= items.size } }
+    val step by remember(s.session, items.size) { derivedStateOf { min(floor(cursor).toInt(), items.size - 1).coerceAtLeast(0) } }
     val showGrid = done && finished
 
     AnimatedVisibility(s.visible && s.assemble && s.phase != FxPhase.FAILED, enter = fadeIn(tween(280)), exit = fadeOut(tween(240))) {
