@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.spring
@@ -88,6 +89,9 @@ object AcceptDropCard {
     private val main = Handler(Looper.getMainLooper())
     private var current: Shown? = null
 
+    /** Tests only: the slide in never moves, as when the frames that drive it stop, so only the safety check can land it. */
+    @VisibleForTesting internal var stallSlideInForTest = false
+
     /**
      * Puts the card up over the app in front. Call off the main thread (the first preview is decoded here).
      * [deadline] is when the offer times out, on the [SystemClock.elapsedRealtime] clock. [onResult] runs on the
@@ -108,7 +112,7 @@ object AcceptDropCard {
             val hidden = -(320 * density).roundToInt()
             val reduce = ReceiveFx.reduceMotion(app)
             val shown = Shown()
-            val window = OverlayWindow(app, OverlayWindow.drop(width, hidden)) {
+            val window = OverlayWindow(app, OverlayWindow.drop(width, hidden), arriveAt = top) {
                 DropHost(shown, offer, picture, deadline, totalMillis, top, reduce, answers)
             }
             shown.holder = window
@@ -125,6 +129,8 @@ object AcceptDropCard {
     /** Slides the card away, if it is up. Safe from any thread. */
     fun dismiss() = main.post {
         val shown = current ?: return@post
+        // Not brought in by the safety check while it is on its way out.
+        shown.holder?.cancelArrival()
         shown.leaving.value = true
         // In case the slide never runs (the window stopped drawing), close it anyway.
         main.postDelayed({ gone(shown) }, 700)
@@ -157,15 +163,21 @@ object AcceptDropCard {
         val drag = remember { Animatable(0f) }
         val scope = rememberCoroutineScope()
 
-        // The window itself moves, so the card slides in from above the screen; the app below never stops.
+        // The window itself moves, so the card slides in from above the screen; the app below never stops. If the frames
+        // stop on the way, the window's own safety check (DropArrival) lands it.
         LaunchedEffect(Unit) { snapshotFlow { y.value }.collect { shown.holder?.moveTo(it.roundToInt()) } }
         LaunchedEffect(height > 0, leaving) {
             if (leaving) {
+                // Put at its place by the safety check (its slide never ran): leave from there, not from where the slide stopped.
+                shown.holder?.let { if (it.pinned) y.snapTo(top.toFloat()); it.release() }
                 if (!reduce && height > 0) y.animateTo(-(height + top).toFloat(), tween(220, easing = FastOutLinearInEasing))
                 gone(shown)
             } else if (height > 0) {
                 y.snapTo(-height.toFloat())
-                if (reduce) y.snapTo(top.toFloat()) else y.animateTo(top.toFloat(), spring(dampingRatio = 0.72f, stiffness = 420f))
+                shown.holder?.slideStarted()
+                if (stallSlideInForTest) return@LaunchedEffect
+                if (reduce) y.snapTo(top.toFloat())
+                else y.animateTo(top.toFloat(), spring(dampingRatio = DropArrival.DAMPING, stiffness = DropArrival.STIFFNESS))
             }
         }
 

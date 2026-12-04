@@ -83,7 +83,7 @@ object ReceivedDropCard {
         val top = maxOf((46 * density).roundToInt(), statusBarHeight(app) + (8 * density).roundToInt())
         val reduce = ReceiveFx.reduceMotion(app)
         val holder = Holder()
-        return OverlayWindow(app, OverlayWindow.drop(width, -(360 * density).roundToInt())) { Host(holder, top, reduce) }
+        return OverlayWindow(app, OverlayWindow.drop(width, -(360 * density).roundToInt()), arriveAt = top) { Host(holder, top, reduce) }
             .also { holder.window = it }
     }
 
@@ -102,16 +102,21 @@ object ReceivedDropCard {
         val drag = remember { Animatable(0f) }
         val scope = rememberCoroutineScope()
 
-        // The window itself moves, so the card slides in from above the screen; the app below never stops.
+        // The window itself moves, so the card slides in from above the screen; the app below never stops. If the frames
+        // stop on the way, the window's own safety check (DropArrival) lands it.
         LaunchedEffect(Unit) { snapshotFlow { y.value }.collect { holder.window?.moveTo(it.roundToInt()) } }
         LaunchedEffect(height > 0, showing) {
             if (!showing) {
-                // Leaving: [ReceiveFx.dismiss] closes the window once this has played.
+                // Leaving: [ReceiveFx.dismiss] closes the window once this has played. If the safety check put it at its
+                // place (its slide never ran), it leaves from there.
+                holder.window?.let { if (it.pinned) y.snapTo(top.toFloat()); it.release() }
                 if (!reduce && height > 0) y.animateTo(-(height + top).toFloat(), tween(220, easing = FastOutLinearInEasing))
                 else y.snapTo(-(height + top).toFloat())
             } else if (height > 0) {
                 y.snapTo(-height.toFloat())
-                if (reduce) y.snapTo(top.toFloat()) else y.animateTo(top.toFloat(), spring(dampingRatio = 0.72f, stiffness = 420f))
+                holder.window?.slideStarted()
+                if (reduce) y.snapTo(top.toFloat())
+                else y.animateTo(top.toFloat(), spring(dampingRatio = DropArrival.DAMPING, stiffness = DropArrival.STIFFNESS))
             }
         }
 
