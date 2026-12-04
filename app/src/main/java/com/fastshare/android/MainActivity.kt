@@ -108,6 +108,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -600,8 +602,17 @@ private fun Card(modifier: Modifier = Modifier, radius: Int = 24, content: @Comp
 
 @Composable
 private fun SendTab(state: UiState, controller: TransferController, onPick: () -> Unit, onPickFolder: () -> Unit, onLocationSettings: () -> Unit) {
+    val scroll = rememberScrollState()
+    val nearbyRow = rememberNearbyReveal(state, scroll)
+    val context = LocalContext.current
+    val reduceMotion = remember { com.fastshare.android.receive.ReceiveFx.reduceMotion(context) }
+    @OptIn(ExperimentalFoundationApi::class)
+    CompositionLocalProvider(
+        androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides
+            if (reduceMotion) InstantBringIntoView else androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current,
+    ) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)
+        Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp)
             .padding(bottom = LocalBottomBarSpace.current).contentColumn(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -636,7 +647,7 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
             }
         }
         if (rememberSlowWifi()) SlowWifiCard()
-        DevicesCard(state, controller, onAdd = onPick)
+        DevicesCard(state, controller, onAdd = onPick, rowModifier = nearbyRow)
         val active = state.activeDeviceId != null
         DetailsCard(state.transfer?.takeIf { !it.receiving && active }, state.viaDirectLink)
         DoneLine(state.doneTitle?.takeIf { active }, state.turboSummary)
@@ -659,6 +670,44 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
             }
         }
     }
+    }
+}
+
+/** Scrolls at once, for people who turned animations off. */
+@OptIn(ExperimentalFoundationApi::class)
+private val InstantBringIntoView = object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+    @Suppress("OVERRIDE_DEPRECATION")
+    override val scrollAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float> = androidx.compose.animation.core.snap()
+}
+
+/**
+ * The tab bar floats over the end of the Send tab, so the Nearby devices row (the thing to tap) can start
+ * hidden behind it. Once per selection (see [com.fastshare.android.model.NearbyReveal]) this brings the
+ * row into view with the bar's room below it. Returns the modifier for the row.
+ */
+@Composable
+@OptIn(ExperimentalFoundationApi::class)
+private fun rememberNearbyReveal(state: UiState, scroll: androidx.compose.foundation.ScrollState): Modifier {
+    val requester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    val rowSize = remember { intArrayOf(0, 0) }
+    var memory by remember { mutableStateOf(com.fastshare.android.model.NearbyReveal.Memory()) }
+    var asked by remember { mutableIntStateOf(0) }
+    val filesChosen = state.selectedFiles.isNotEmpty()
+    val devicesShown = state.nearbyReceivers.isNotEmpty()
+    LaunchedEffect(filesChosen, devicesShown) {
+        val (next, reveal) = com.fastshare.android.model.NearbyReveal.next(memory, filesChosen, devicesShown)
+        memory = next
+        if (reveal) asked++
+    }
+    val room by rememberUpdatedState(with(androidx.compose.ui.platform.LocalDensity.current) { (LocalBottomBarSpace.current + 12.dp).toPx() })
+    LaunchedEffect(asked) {
+        if (asked == 0) return@LaunchedEffect
+        // Let the buttons that fold away once files are chosen finish, so the row is where it will stay.
+        delay(400)
+        if (scroll.isScrollInProgress || rowSize[1] == 0) return@LaunchedEffect
+        requester.bringIntoView(androidx.compose.ui.geometry.Rect(0f, 0f, rowSize[0].toFloat(), rowSize[1] + room))
+    }
+    return Modifier.bringIntoViewRequester(requester).onSizeChanged { rowSize[0] = it.width; rowSize[1] = it.height }
 }
 
 /** Shares lost to an earlier end of FastShare: said once, kept until the person closes it. */
@@ -859,7 +908,7 @@ private fun Thumbnail(file: SelectedFile) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DevicesCard(state: UiState, controller: TransferController, onAdd: () -> Unit) {
+private fun DevicesCard(state: UiState, controller: TransferController, onAdd: () -> Unit, rowModifier: Modifier = Modifier) {
     // Send to several devices: a long press (or "Pick several") starts picking, and a tap then picks or unpicks.
     var picking by rememberSaveable { mutableStateOf(false) }
     var picked by rememberSaveable { mutableStateOf(listOf<String>()) }
@@ -905,6 +954,8 @@ private fun DevicesCard(state: UiState, controller: TransferController, onAdd: (
                     }
                 }
             }
+            // The row to tap: the send tab brings it into view above the floating tab bar.
+            Box(rowModifier) {
             if (state.nearbyReceivers.isEmpty()) {
                 SearchingPlaceholders()
             } else {
@@ -920,6 +971,7 @@ private fun DevicesCard(state: UiState, controller: TransferController, onAdd: (
                         }
                     }
                 }
+            }
             }
             // The way in for a device that can't see this phone (no shared Wi-Fi): its code.
             val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
