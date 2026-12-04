@@ -178,9 +178,18 @@ object PixelAssemble {
         return max(ready.toFloat(), if (cursor > whole) whole + 1f else cursor)
     }
 
-    /** Which file a just-saved [name] is: the first of that name in the transfer not [matched] already. */
-    fun savedIndex(names: List<String>, name: String, matched: Set<Int>): Int? =
-        names.indices.firstOrNull { names[it] == name && it !in matched }
+    /** Each file's place in the transfer by its id, built once per receive so a saved file is found without a scan. */
+    fun byFileId(ids: List<String>): Map<String, Int> = ids.withIndex().associate { (i, id) -> id to i }
+
+    /**
+     * Cards ready to build: counted by the files that have [FxState.arrived], never by the bar's [FxState.index],
+     * which its end-of-receive replay moves back to the first file.
+     */
+    fun ready(s: FxState, items: List<Item>): Int =
+        readyCount(items, arrived = s.arrived, done = s.phase == FxPhase.DONE) { it.files.first() in s.thumbs || it.files.first() in s.thumbMissing }
+
+    /** All files are saved: every one counts as arrived, through the bar's replay too. */
+    fun allSaved(s: FxState): FxState = s.copy(arrived = s.files.size)
 
     /** The current card is drawn only once its picture is in ([ready]), or when it is already on its way. */
     fun drawsCard(cursor: Float, ready: Int, count: Int): Boolean {

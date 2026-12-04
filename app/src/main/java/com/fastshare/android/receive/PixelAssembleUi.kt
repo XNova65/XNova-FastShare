@@ -148,7 +148,7 @@ fun PixelAssembleScreen() {
     val items = remember(s.session, s.files) { PixelAssemble.items(s.files) }
     val done = s.phase == FxPhase.DONE
     // Cards are queued: each one starts once its file is fully in and, for a photo or video, its real picture is read.
-    val ready = PixelAssemble.readyCount(items, arrived = s.arrived, done = done) { it.files.first() in s.thumbs || it.files.first() in s.thumbMissing }
+    val ready = PixelAssemble.ready(s, items)
     val target = rememberUpdatedState(ready)
     val doneNow by rememberUpdatedState(done)
 
