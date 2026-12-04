@@ -124,9 +124,10 @@ class TransferService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { AppLog.i("Phase: Stop pressed in the notification"); TransferController.shared.stopTransfer() }
-            ACTION_ACCEPT -> TransferController.shared.acceptOffer()
-            ACTION_DECLINE -> TransferController.shared.rejectOffer()
-            ACTION_BLOCK -> TransferController.shared.declineAndBlock()
+            // Each answer names the offer its notification was for, so a late tap can't count for a newer one.
+            ACTION_ACCEPT -> TransferController.shared.acceptOffer(offerIdOf(intent))
+            ACTION_DECLINE -> TransferController.shared.rejectOffer(offerIdOf(intent))
+            ACTION_BLOCK -> TransferController.shared.declineAndBlock(offerIdOf(intent))
         }
         return if (TransferController.shared.backgroundEnabled) START_STICKY else START_NOT_STICKY
     }
@@ -317,7 +318,7 @@ class TransferService : Service() {
          * Someone who isn't paired wants to send, and the app isn't on screen. [quiet] while the accept card is over
          * the app in front: the notification is then only where the question waits, so it doesn't pop up a second time.
          */
-        fun notifyIncoming(context: Context, offer: IncomingOffer, quiet: Boolean = false) {
+        fun notifyIncoming(context: Context, offer: IncomingOffer, offerId: Long, quiet: Boolean = false) {
             if (!canNotify(context)) return
             createChannels(context)
             // Penpot "File type icons", board 29: a short title that fits the collapsed pop-up, what and how big under it,
@@ -345,10 +346,10 @@ class TransferService : Service() {
                 .setContentIntent(openAppIntent(context))
                 .setAutoCancel(true)
                 .setTimeoutAfter(TransferController.OFFER_TIMEOUT_MILLIS)
-                .addAction(0, "Decline", serviceAction(context, ACTION_DECLINE, 2))
-                .addAction(0, "Accept", serviceAction(context, ACTION_ACCEPT, 3))
+                .addAction(0, "Decline", serviceAction(context, ACTION_DECLINE, 2, offerId))
+                .addAction(0, "Accept", serviceAction(context, ACTION_ACCEPT, 3, offerId))
             // Only for a device that isn't paired: a paired one is removed from My devices instead.
-            if (!offer.paired && offer.senderFingerprint != null) builder.addAction(0, "Decline and block", serviceAction(context, ACTION_BLOCK, 4))
+            if (!offer.paired && offer.senderFingerprint != null) builder.addAction(0, "Decline and block", serviceAction(context, ACTION_BLOCK, 4, offerId))
             // Locked, only that a request came: who sent it stays private.
             builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(publicVersion(context, IncomingPrompt.PUBLIC_REQUEST))
             val notification = builder.build()
@@ -458,8 +459,13 @@ class TransferService : Service() {
             com.fastshare.android.receive.AcceptDropCard.dismiss()
         }
 
-        private fun serviceAction(context: Context, action: String, code: Int) = PendingIntent.getService(
-            context, code, Intent(context, TransferService::class.java).setAction(action),
+        private const val EXTRA_OFFER_ID = "com.fastshare.android.OFFER_ID"
+
+        /** The offer an Accept or Decline was for; null when the intent names none. */
+        private fun offerIdOf(intent: Intent?): Long? = intent?.getLongExtra(EXTRA_OFFER_ID, -1L)?.takeIf { it >= 0 }
+
+        private fun serviceAction(context: Context, action: String, code: Int, offerId: Long? = null) = PendingIntent.getService(
+            context, code, Intent(context, TransferService::class.java).setAction(action).apply { offerId?.let { putExtra(EXTRA_OFFER_ID, it) } },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 

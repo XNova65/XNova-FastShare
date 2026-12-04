@@ -132,7 +132,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     @Volatile private var client: LanTransferClient? = null
     private val fileIds = mutableMapOf<String, String>()
     /** The answer to the offer being asked: first answer wins, and only a real timeout counts as expired. */
-    private val offerGate = OfferGate()
+    private val offerGate = OfferAnswerGate()
     @Volatile private var pendingTurboOffer: TurboOffer? = null
     /** Debug builds only: lets an ADB test stand in for tapping the first nearby PC. */
     @Volatile var debugAutoSend = false
@@ -3083,17 +3083,18 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         return answer
     }
 
-    fun acceptOffer() = answerOffer(yes = true)
+    /** [offerId]: the offer the tapped card or notification was for; null for FastShare's own sheet (the offer shown now). */
+    fun acceptOffer(offerId: Long? = null) { answerOffer(offerId, yes = true) }
 
-    fun rejectOffer() = answerOffer(yes = false)
+    fun rejectOffer(offerId: Long? = null) { answerOffer(offerId, yes = false) }
 
     /** The first answer to a waiting offer counts; a tap on one that expired says so; any other late tap is ignored. */
-    private fun answerOffer(yes: Boolean) {
-        // The gate releases the very offer it counted the answer for.
-        when (offerGate.answer(yes)) {
-            OfferGate.Answer.COUNTED -> Unit
-            OfferGate.Answer.STOPPED_WAITING -> answeredTooLate()
-            OfferGate.Answer.IGNORED -> Unit
+    private fun answerOffer(offerId: Long?, yes: Boolean): Boolean {
+        // The gate releases the very offer it counted the answer for, and only the one the tap was for.
+        return when (offerGate.answer(offerId, yes)) {
+            OfferAnswerGate.Answer.COUNTED -> true
+            OfferAnswerGate.Answer.STOPPED_WAITING -> { answeredTooLate(); false }
+            OfferAnswerGate.Answer.IGNORED -> false
         }
     }
 
@@ -3111,8 +3112,10 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     }
 
     /** "Decline and block": this sender's offers are refused without a prompt from now on, until removed in Settings. */
-    fun declineAndBlock() {
+    fun declineAndBlock(offerId: Long? = null) {
         val offer = _state.value.incomingOffer
+        // Only blocks the sender of the offer this was for, and only if it was still waiting.
+        if (!answerOffer(offerId, yes = false)) return
         val context = appContext
         val fingerprint = offer?.senderFingerprint
         // A paired device is never blocked this way: it is removed from My devices first.
@@ -3121,7 +3124,6 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             com.fastshare.android.network.BlockList.get(context).block(fingerprint, offer.senderName)
             AppLog.i("Blocked a device that isn't paired")
         }
-        rejectOffer()
     }
 
     /** Status from receiving only; sending reports through [sendCallbacks]. */
@@ -3153,15 +3155,20 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             return true
         }
         val latch = CountDownLatch(1)
-        offerGate.open(offer.senderName, latch)
+        // One question at a time: the main receiver and the direct link's can each be asked; a second waits its turn
+        // by being turned away (the sender sees it declined and can send again).
+        val offerId = offerGate.open(offer.senderName, latch) ?: run {
+            AppLog.i("Turned away a second request while another waits for an answer")
+            return false
+        }
         _state.update { it.copy(incomingOffer = offer, lastSender = offer.senderName, incomingFiles = offer.files, error = null, doneTitle = null, turboSummary = null, status = "Review incoming files") }
         val deadline = android.os.SystemClock.elapsedRealtime() + OFFER_TIMEOUT_MILLIS
-        appContext?.let { ask(it, offer, deadline) }
+        appContext?.let { ask(it, offer, deadline, offerId) }
         // Only running out of time counts as expired: an interrupt (receiving stopped, the service shut down) doesn't.
         // Cut short by an interrupt, even an Accept doesn't go ahead.
         var timedOut = false
         var interrupted = false
-        var end = OfferGate.End(accepted = false, expired = false)
+        var end = OfferAnswerGate.End(accepted = false, expired = false)
         try {
             timedOut = !latch.await(OFFER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
@@ -3169,7 +3176,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             Thread.currentThread().interrupt()
         } finally {
             // The answer and the timeout settle under one lock: whichever came first counts.
-            end = offerGate.close(timedOut, interrupted)
+            end = offerGate.close(offerId, timedOut, interrupted)
             // Cleared first, so a notification still being put up for the accept card sees the offer is gone.
             _state.update { it.copy(incomingOffer = null) }
             appContext?.let(TransferService::clearPrompts)
@@ -3189,7 +3196,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
      * the top and the notification stays quiet; locked, or without "Display over other apps", the notification asks as
      * before; with FastShare on screen its own sheet does.
      */
-    private fun ask(context: Context, offer: IncomingOffer, deadline: Long) {
+    private fun ask(context: Context, offer: IncomingOffer, deadline: Long, offerId: Long) {
         val surface = com.fastshare.android.receive.AcceptSurface.choose(
             overlayAllowed = android.provider.Settings.canDrawOverlays(context),
             locked = !com.fastshare.android.receive.HomeDetector.inUse(context),
@@ -3201,15 +3208,16 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             com.fastshare.android.receive.AcceptSurface.IN_APP_SHEET -> Unit
             com.fastshare.android.receive.AcceptSurface.DROP_CARD -> {
                 com.fastshare.android.receive.ReceiveFx.makeWayForAccept()
-                val answers = com.fastshare.android.receive.AcceptDropCard.Answers(::acceptOffer, ::rejectOffer, ::declineAndBlock)
+                val answers = com.fastshare.android.receive.AcceptDropCard.Answers(
+                    { acceptOffer(offerId) }, { rejectOffer(offerId) }, { declineAndBlock(offerId) })
                 com.fastshare.android.receive.AcceptDropCard.show(context, offer, deadline, OFFER_TIMEOUT_MILLIS, answers) { up ->
                     // Only quiet once the card is really up; if it couldn't be shown the notification pops up as before.
                     // Not when the offer was already answered or timed out while the card was being put up.
-                    if (_state.value.incomingOffer === offer) TransferService.notifyIncoming(context, offer, quiet = up)
+                    if (_state.value.incomingOffer === offer) TransferService.notifyIncoming(context, offer, offerId, quiet = up)
                     else if (up) com.fastshare.android.receive.AcceptDropCard.dismiss()
                 }
             }
-            else -> TransferService.notifyIncoming(context, offer)
+            else -> TransferService.notifyIncoming(context, offer, offerId)
         }
     }
 
