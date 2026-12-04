@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -95,7 +96,9 @@ fun SendChipsRow(chips: List<SendChip>, onTap: (SendChip) -> Unit, modifier: Mod
     // pills read as a set; it starts again from 14 sp whenever the row's width or its pills change.
     var room by remember { mutableIntStateOf(-1) }
     var shown by remember(chips, room) { mutableStateOf(14.sp) }
-    var ready by remember(chips, room, shown) { mutableStateOf(false) }
+    // Drawn only once every pill fits at this size, so no frame shows a label cut part way through shrinking.
+    val fitted = remember(chips, room, shown) { mutableStateMapOf<SendChip, Boolean>() }
+    val ready = fitted.size == chips.size
     Row(modifier.fillMaxWidth().onSizeChanged { room = it.width }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         chips.forEach { chip ->
             Row(
@@ -116,7 +119,7 @@ fun SendChipsRow(chips: List<SendChip>, onTap: (SendChip) -> Unit, modifier: Mod
                     maxLines = 1, softWrap = false, overflow = if (shown.value > MIN_LABEL_SP) TextOverflow.Clip else TextOverflow.Ellipsis,
                     onTextLayout = { layout ->
                         if (layout.hasVisualOverflow && shown.value > MIN_LABEL_SP) shown = (shown.value * 0.92f).coerceAtLeast(MIN_LABEL_SP).sp
-                        else ready = true
+                        else fitted[chip] = true
                     },
                 )
             }
