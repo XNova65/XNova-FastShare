@@ -351,6 +351,8 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
         }
     }
     var tab by rememberSaveable { mutableStateOf(0) }
+    // Kept out here, beside the tab, so leaving the Send tab or turning the phone doesn't make it scroll again.
+    val nearbyReveal = rememberSaveable(stateSaver = NearbyRevealSaver) { mutableStateOf(com.fastshare.android.model.NearbyReveal.Memory()) }
     val receiving = state.incomingOffer != null || state.transfer?.receiving == true ||
         (state.doneTitle?.startsWith("Received") == true) ||
         (state.turboActive && state.activeDeviceId == null && state.selectedFiles.isEmpty())
@@ -406,7 +408,7 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
                     label = "tab",
                 ) { current ->
                     when (current) {
-                        0 -> SendTab(state, controller, onPick = { picker.launch(arrayOf("*/*")) }, onPickFolder = { folderPicker.launch(null) },
+                        0 -> SendTab(state, controller, nearbyReveal, onPick = { picker.launch(arrayOf("*/*")) }, onPickFolder = { folderPicker.launch(null) },
                             onLocationSettings = { settingsAtLocation = true; showSettings = true })
                         1 -> ReceiveTab(state, controller, onSeeAll = { tab = 2 }, pickAsked = receivePick, onPickShown = { receivePick = false },
                             onScan = { cameraPermission.launch(Manifest.permission.CAMERA) })
@@ -601,9 +603,11 @@ private fun Card(modifier: Modifier = Modifier, radius: Int = 24, content: @Comp
 }
 
 @Composable
-private fun SendTab(state: UiState, controller: TransferController, onPick: () -> Unit, onPickFolder: () -> Unit, onLocationSettings: () -> Unit) {
+private fun SendTab(
+    state: UiState, controller: TransferController, nearbyReveal: androidx.compose.runtime.MutableState<com.fastshare.android.model.NearbyReveal.Memory>,
+    onPick: () -> Unit, onPickFolder: () -> Unit, onLocationSettings: () -> Unit) {
     val scroll = rememberScrollState()
-    val nearbyRow = rememberNearbyReveal(state, scroll)
+    val nearbyRow = rememberNearbyReveal(state, scroll, nearbyReveal)
     val context = LocalContext.current
     val reduceMotion = remember { com.fastshare.android.receive.ReceiveFx.reduceMotion(context) }
     @OptIn(ExperimentalFoundationApi::class)
@@ -680,32 +684,60 @@ private val InstantBringIntoView = object : androidx.compose.foundation.gestures
     override val scrollAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float> = androidx.compose.animation.core.snap()
 }
 
+private val NearbyRevealSaver = androidx.compose.runtime.saveable.listSaver<com.fastshare.android.model.NearbyReveal.Memory, Boolean>(
+    save = { com.fastshare.android.model.NearbyReveal.save(it) },
+    restore = { com.fastshare.android.model.NearbyReveal.restore(it) },
+)
+
 /**
  * The tab bar floats over the end of the Send tab, so the Nearby devices row (the thing to tap) can start
  * hidden behind it. Once per selection (see [com.fastshare.android.model.NearbyReveal]) this brings the
- * row into view with the bar's room below it. Returns the modifier for the row.
+ * row into view with the bar's room below it: not during a send or on the done view, and not once the
+ * person has scrolled the tab themselves. Returns the modifier for the row.
  */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-private fun rememberNearbyReveal(state: UiState, scroll: androidx.compose.foundation.ScrollState): Modifier {
+private fun rememberNearbyReveal(
+    state: UiState, scroll: androidx.compose.foundation.ScrollState,
+    memory: androidx.compose.runtime.MutableState<com.fastshare.android.model.NearbyReveal.Memory>,
+): Modifier {
+    val reveal = com.fastshare.android.model.NearbyReveal
     val requester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
     val rowSize = remember { intArrayOf(0, 0) }
-    var memory by remember { mutableStateOf(com.fastshare.android.model.NearbyReveal.Memory()) }
     var asked by remember { mutableIntStateOf(0) }
     val filesChosen = state.selectedFiles.isNotEmpty()
     val devicesShown = state.nearbyReceivers.isNotEmpty()
-    LaunchedEffect(filesChosen, devicesShown) {
-        val (next, reveal) = com.fastshare.android.model.NearbyReveal.next(memory, filesChosen, devicesShown)
-        memory = next
-        if (reveal) asked++
+    val mayScroll = !state.busy && state.multiSend?.running != true && state.doneTitle == null
+    val mayScrollNow by rememberUpdatedState(mayScroll)
+    LaunchedEffect(filesChosen, devicesShown, mayScroll) {
+        val (next, go) = reveal.next(memory.value, filesChosen, devicesShown, mayScroll)
+        memory.value = next
+        if (go) asked++
     }
-    val room by rememberUpdatedState(with(androidx.compose.ui.platform.LocalDensity.current) { (LocalBottomBarSpace.current + 12.dp).toPx() })
+    // The person's own drags end the automatic scrolls for this selection.
+    LaunchedEffect(scroll) {
+        scroll.interactionSource.interactions.collect {
+            if (it is androidx.compose.foundation.interaction.DragInteraction.Start) memory.value = reveal.dragged(memory.value)
+        }
+    }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val room by rememberUpdatedState(with(density) { (LocalBottomBarSpace.current + 12.dp).toPx() })
+    val keepAbove = with(density) { 96.dp.toPx() }
     LaunchedEffect(asked) {
         if (asked == 0) return@LaunchedEffect
-        // Let the buttons that fold away once files are chosen finish, so the row is where it will stay.
-        delay(400)
-        if (scroll.isScrollInProgress || rowSize[1] == 0) return@LaunchedEffect
-        requester.bringIntoView(androidx.compose.ui.geometry.Rect(0f, 0f, rowSize[0].toFloat(), rowSize[1] + room))
+        // Wait for the buttons that fold away once files are chosen: until the scroll length holds still
+        // for a moment, at most a little over a second.
+        val begun = androidx.compose.runtime.withFrameMillis { it }
+        var last = -1
+        var steadySince = begun
+        while (true) {
+            val now = androidx.compose.runtime.withFrameMillis { it }
+            if (scroll.maxValue != last) { last = scroll.maxValue; steadySince = now }
+            if (now - steadySince >= 150 || now - begun >= 1_200) break
+        }
+        if (!mayScrollNow || !reveal.mayStillScroll(memory.value) || scroll.isScrollInProgress || rowSize[1] == 0) return@LaunchedEffect
+        val height = reveal.revealHeight(rowSize[1].toFloat(), room, scroll.viewportSize.toFloat(), keepAbove)
+        requester.bringIntoView(androidx.compose.ui.geometry.Rect(0f, 0f, rowSize[0].toFloat(), height))
     }
     return Modifier.bringIntoViewRequester(requester).onSizeChanged { rowSize[0] = it.width; rowSize[1] = it.height }
 }
