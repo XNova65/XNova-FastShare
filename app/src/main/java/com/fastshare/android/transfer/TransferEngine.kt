@@ -80,7 +80,7 @@ class TransferClient(
         files.forEach { file ->
             out.writeUTF(safeFileName(file.name))
             out.writeLong(file.size)
-            context.contentResolver.openInputStream(file.uri).use { input ->
+            SendSource.open(context, file).use { input ->
                 requireNotNull(input) { "Could not open ${file.name}" }
                 val buffer = ByteArray(BUFFER_SIZE)
                 var remaining = file.size

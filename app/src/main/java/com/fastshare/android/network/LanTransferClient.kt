@@ -224,7 +224,7 @@ class LanTransferClient(
                 movedBytes = 0
                 bodyActive = true
                 val digest = MessageDigest.getInstance("SHA-256")
-                appContext.contentResolver.openInputStream(file.uri).use { source ->
+                com.fastshare.android.transfer.SendSource.open(appContext, file).use { source ->
                     requireNotNull(source) { "Could not open ${file.name}" }
                     val buffer = ByteArray(FileChunkCodec.MAX_CHUNK_BYTES)
                     var prefixRemaining = offset

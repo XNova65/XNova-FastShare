@@ -85,6 +85,8 @@ class PhotoPrivacyTest {
     fun cleanCopyNoticeCountsPhotos() {
         assertEquals("Couldn't remove location from 1 photo or video, so it was left out.", PhotoPrivacy.leftOutNotice(1))
         assertEquals("Couldn't remove location from 3 photos or videos, so they were left out.", PhotoPrivacy.leftOutNotice(3))
+        assertEquals("There wasn't enough free space to remove location from 1 photo or video, so it was left out.", PhotoPrivacy.leftOutNotice(1, noSpace = true))
+        assertEquals("There wasn't enough free space to remove location from 2 photos or videos, so they were left out.", PhotoPrivacy.leftOutNotice(2, noSpace = true))
     }
 
     // The rule for every send, files added to a running one included: uncleaned photos go only with the switch off then.

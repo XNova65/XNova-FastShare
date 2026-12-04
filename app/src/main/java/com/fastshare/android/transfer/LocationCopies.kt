@@ -32,6 +32,12 @@ class LocationCopies {
 
     fun originalUri(uri: Uri): Uri = originals[uri]?.uri ?: uri
 
+    /** Set when a photo was left out because the phone's storage was full, not because of what is in it. */
+    @Volatile private var noSpace = false
+
+    /** Whether the last photos left out were for lack of space; asking clears it. */
+    fun takeNoSpace(): Boolean = noSpace.also { noSpace = false }
+
     private fun isCopy(uri: Uri): Boolean = originals.containsKey(uri)
 
     /** True when a photo in [files] has not been cleaned or checked yet (it would go with its location). */
@@ -47,7 +53,10 @@ class LocationCopies {
         var leftOut = 0
         val out = files.mapNotNull { file ->
             if (file.folder != null || isCopy(file.uri) || file.uri in checked || !PhotoPrivacy.isCleanable(file.name, file.mimeType)) return@mapNotNull file
-            val result = runCatching { cleanOne(context, file) }.onFailure { AppLog.w("Couldn't remove location from ${file.name}", it) }.getOrNull()
+            val result = runCatching { cleanOne(context, file) }.onFailure {
+                AppLog.w("Couldn't remove location from ${file.name}", it)
+                if (isNoSpace(it)) noSpace = true
+            }.getOrNull()
             if (result == null) leftOut++
             result
         }
@@ -69,6 +78,10 @@ class LocationCopies {
     }
 
     private fun delete(uri: Uri) {
+        if (NoLocationVideos.isOurs(uri)) {
+            NoLocationVideos.remove(uri)
+            return
+        }
         val path = uri.path ?: return
         val file = File(path)
         file.delete()
@@ -88,7 +101,7 @@ class LocationCopies {
         requireNotNull(context.contentResolver.openInputStream(uri)).use(PhotoPrivacy::scanMetadata)
 
     /** A photo's bytes read at given places through one open file (a few small seeks, not the whole photo). */
-    private class ChannelPhoto(private val channel: java.nio.channels.FileChannel, private val open: (Long) -> java.io.InputStream?) : JpegInfo.Photo, VideoLocation.Source {
+    private class ChannelPhoto(private val channel: java.nio.channels.FileChannel, private val open: (Long) -> java.io.InputStream?) : JpegInfo.Photo {
         override val size: Long = channel.size()
         override fun readAt(position: Long, count: Int): ByteArray? {
             if (position < 0 || count < 0 || position + count > size) return null
@@ -128,59 +141,72 @@ class LocationCopies {
     }
 
     /**
-     * A video: its details boxes are read through the original (never the media), and only a video with a location is
-     * copied. The copy is streamed, then only its details boxes are patched in place and checked again. A video that
-     * can't be walked, or still has a location after, is left out.
+     * A video: never copied. Its boxes outside the media are read once, in order, from the original (the same way it is
+     * opened when sent), blanked and checked; it is then chosen as a [NoLocationVideos] address that sends the original
+     * with those changes laid over it. Every video goes that way, with a location or not, so a video in which a location
+     * was found can never go as the original. One that can't be read, or still looks located, is left out.
      */
     private fun cleanVideo(context: Context, file: SelectedFile): SelectedFile? {
-        // A provider that gives a pipe (no size, no seeking) can't be read in place: then the copy decides.
-        val before = runCatching {
-            withPhoto(context, file.uri) { photo -> (photo as? ChannelPhoto)?.takeIf { it.size > 0 }?.let(VideoLocation::plan) }
-        }.getOrNull()
-        if (before != null) {
-            if (before.malformed) return null
-            if (before.patches.isEmpty()) {
-                checked.add(file.uri)
-                return file
+        val size = if (file.sizeKnown) file.size else measuredSize(context, file.uri) ?: return null
+        val opened = ArrayList<java.io.InputStream>()
+        val result = try {
+            VideoLocation.prepare({
+                val input = requireNotNull(context.contentResolver.openInputStream(file.uri)) { "Couldn't open ${file.name}" }
+                opened.add(input)
+                VideoLocation.StreamSource(input, size)
+            })
+        } finally {
+            opened.forEach { runCatching { it.close() } }
+        }
+        return when (result) {
+            is VideoLocation.Refused -> {
+                AppLog.i("Phase: video left out, location could not be removed (${result.reason})")
+                null
+            }
+            is VideoLocation.Prepared -> {
+                val uri = NoLocationVideos.add(context, file, result)
+                val view = file.copy(uri = uri, size = result.size, sizeKnown = true)
+                originals[uri] = file
+                view
             }
         }
+    }
+
+    /**
+     * For a send already under way when "Send location with photos and videos" was turned off: [file] still is the
+     * original. Its size was already announced, so it is cleaned here at the same size or not sent at all (an error stops
+     * the send). A video goes through the patched stream; a photo gets its GPS values zeroed in a private copy, which must
+     * then pass the strict check.
+     */
+    fun openCleanedNow(context: Context, file: SelectedFile): java.io.InputStream {
+        val refused = java.io.IOException("Couldn't remove location from ${file.name}, so it wasn't sent")
+        if (VideoLocation.isVideo(file.name, file.mimeType)) {
+            val view = runCatching { cleanVideo(context, file) }.getOrNull() ?: throw refused
+            if (view.size != file.size) throw refused
+            return NoLocationVideos.open(context, view.uri)
+        }
+        if (!PhotoPrivacy.canRead(file.name, file.mimeType, Build.VERSION.SDK_INT)) throw refused
         val directory = File(root(context), UUID.randomUUID().toString()).apply { mkdirs() }
-        val copy = File(directory, file.name.substringAfterLast('/').ifEmpty { "video" })
+        val copy = File(directory, file.name.substringAfterLast('/').ifEmpty { "photo" })
         try {
-            requireNotNull(context.contentResolver.openInputStream(file.uri)).use { from ->
-                copy.outputStream().use { to -> from.copyTo(to, 1024 * 1024) }
-            }
-            var hadLocation = false
-            val clean = RandomAccessFile(copy, "rw").use { raf ->
-                val video = ChannelPhoto(raf.channel) { null }
-                val plan = VideoLocation.plan(video)
-                if (plan.malformed) return@use false
-                hadLocation = plan.patches.isNotEmpty()
-                plan.patches.forEach { patch ->
-                    raf.seek(patch.position)
-                    raf.write(patch.bytes)
+            requireNotNull(context.contentResolver.openInputStream(file.uri)).use { from -> copy.outputStream().use { from.copyTo(it, 1024 * 1024) } }
+            if (copy.length() != file.size) throw refused
+            blankGps(copy)
+            val after = ExifInterface(copy.path)
+            val a = copy.inputStream().use(PhotoPrivacy::scanMetadata)
+            val clean = !a.malformed && !a.exifGps && !a.xmpLocation && !a.video && a.secondaryImages.isEmpty() && !a.mpfBroken &&
+                !(a.exifMarker && !parsed(after)) && !hasLocation(after) && copy.length() == file.size
+            if (!clean) throw refused
+            return object : java.io.FileInputStream(copy) {
+                override fun close() {
+                    super.close()
+                    directory.deleteRecursively()
                 }
-                // Checked again from the copy itself: a copy that still has a location is never sent.
-                val after = VideoLocation.plan(ChannelPhoto(raf.channel) { null })
-                !after.malformed && after.patches.isEmpty()
-            }
-            if (!clean) {
-                directory.deleteRecursively()
-                return null
-            }
-            if (!hadLocation) {
-                // Only when the original couldn't be read in place: it had no location after all, so it goes as it is.
-                directory.deleteRecursively()
-                checked.add(file.uri)
-                return file
             }
         } catch (error: Throwable) {
             directory.deleteRecursively()
-            throw error
+            throw if (error is java.io.IOException) error else refused
         }
-        val cleaned = file.copy(uri = Uri.fromFile(copy), size = copy.length(), sizeKnown = true)
-        originals[cleaned.uri] = file
-        return cleaned
     }
 
     private fun cleanOne(context: Context, file: SelectedFile): SelectedFile? {
@@ -252,6 +278,11 @@ class LocationCopies {
         }
         // HEIC and DNG can't be written by ExifInterface: the GPS values are overwritten with zeros in place, so the size
         // and the file's structure stay. XMP there can't be removed, so such a photo fails the check after and is left out.
+        blankGps(copy)
+    }
+
+    /** Overwrites the GPS values of [copy] with zeros where they are: the size and the file's structure stay. */
+    private fun blankGps(copy: File) {
         val exif = ExifInterface(copy.path)
         val ranges = GPS_TAGS.mapNotNull { tag -> runCatching { exif.getAttributeRange(tag) }.getOrNull() }
         RandomAccessFile(copy, "rw").use { raf ->
@@ -270,8 +301,15 @@ class LocationCopies {
 
         private fun root(context: Context) = File(context.cacheDir, DIRECTORY)
 
+        /** A failure that came from the storage being full (ENOSPC), anywhere in its causes. */
+        fun isNoSpace(error: Throwable): Boolean = generateSequence(error) { it.cause }.any { cause ->
+            (cause is android.system.ErrnoException && cause.errno == android.system.OsConstants.ENOSPC) ||
+                cause.message?.contains("No space left", ignoreCase = true) == true || cause.message?.contains("ENOSPC") == true
+        }
+
         /** Copies from an earlier run are no longer chosen: they all go. */
         fun deleteAll(context: Context) {
+            NoLocationVideos.clear()
             runCatching { root(context).deleteRecursively() }
         }
 

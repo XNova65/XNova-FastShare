@@ -3,6 +3,7 @@ package com.fastshare.android.model
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -42,13 +43,43 @@ class VideoLocationTest {
         *names.map { int32(8L + it.length) + latin1("mdta") + latin1(it) }.toTypedArray())
     private fun item(index: Int, value: String) = box(int32(index.toLong()), data(value))
 
+    /** Reads only forwards, as a stream from another app can: a read behind the last one fails the test. */
     private class Bytes(val data: ByteArray) : VideoLocation.Source {
+        private var at = 0L
         override val size: Long get() = data.size.toLong()
-        override fun readAt(position: Long, count: Int): ByteArray? =
-            if (position < 0 || count < 0 || position + count > data.size) null else data.copyOfRange(position.toInt(), position.toInt() + count)
+        override fun readAt(position: Long, count: Int): ByteArray? {
+            check(position >= at) { "read backwards from $at to $position" }
+            if (position < 0 || count < 0 || position + count > data.size) return null
+            at = position + count
+            return data.copyOfRange(position.toInt(), position.toInt() + count)
+        }
     }
 
-    private fun plan(file: ByteArray) = VideoLocation.plan(Bytes(file))
+    private fun plan(file: ByteArray) = VideoLocation.plan { Bytes(file) }
+    private fun prepare(file: ByteArray, maxDetails: Long = 64L * 1024 * 1024) = VideoLocation.prepare({ Bytes(file) }, maxDetails)
+
+    private fun handlerBox(kind: String) = box("hdlr", ByteArray(4), ByteArray(4), latin1(kind), ByteArray(12), byteArrayOf(0))
+    private fun stsd(vararg entries: ByteArray) = box("stsd", ByteArray(4), int32(entries.size.toLong()), *entries)
+    private fun trak(handler: String, vararg entries: ByteArray, extra: ByteArray = ByteArray(0)) =
+        box("trak", box("tkhd", ByteArray(84)), box("mdia", box("mdhd", ByteArray(24)), handlerBox(handler),
+            box("minf", box("stbl", stsd(*entries), box("stco", ByteArray(4), int32(1), int32(4096))))), extra)
+    private val videoTrak = trak("vide", box("avc1", ByteArray(78)))
+
+    /** Everything [file] sends as, read through the patched stream [chunk] bytes at a time. */
+    private fun streamed(file: ByteArray, original: ByteArray = file, chunk: Int = 7): ByteArray {
+        val prepared = prepare(file) as VideoLocation.Prepared
+        val out = java.io.ByteArrayOutputStream()
+        VideoLocation.PatchedStream(original.inputStream(), prepared).use { input ->
+            val buffer = ByteArray(chunk)
+            while (true) {
+                val n = input.read(buffer, 0, chunk)
+                if (n < 0) break
+                assertTrue("read never returns 0", n > 0)
+                out.write(buffer, 0, n)
+            }
+        }
+        return out.toByteArray()
+    }
 
     private fun applied(file: ByteArray): ByteArray {
         val plan = plan(file)
@@ -102,13 +133,13 @@ class VideoLocationTest {
     @Test fun aTwoByteUtf8TypeIsNotTakenForAPlace() {
         val wrong = box("©xyz".toByteArray(Charsets.UTF_8).copyOfRange(0, 4), latin1(place))
         val plan = plan(ftyp + box("moov", mvhd, box("udta", wrong)))
-        assertFalse(plan.malformed)
+        assertTrue("not taken for a place box, but the place in it is still caught", plan.malformed)
         assertTrue(plan.patches.isEmpty())
     }
 
     @Test fun a3gppLociInTrakUdtaIsRemoved() {
         val loci = box("loci", ByteArray(4), int32(0x15C7).copyOfRange(2, 4), latin1("Home"), byteArrayOf(0), ByteArray(1), int32(0x00250000), int32(0x00140000), int32(0))
-        val file = ftyp + box("moov", mvhd, box("trak", box("tkhd", ByteArray(84)), box("udta", loci))) + mdat
+        val file = ftyp + box("moov", mvhd, trak("vide", box("avc1", ByteArray(78)), extra = box("udta", loci))) + mdat
         val out = assertCleanAfter(file)
         assertFalse(contains(out, latin1("loci")))
         assertFalse(contains(out, latin1("Home")))
@@ -204,5 +235,214 @@ class VideoLocationTest {
         val badKeys = box("meta", hdlr("mdta"), box("keys", ByteArray(4), int32(3), int32(4) + latin1("mdta")))
         assertTrue("broken keys", plan(ftyp + box("moov", mvhd, badKeys)).malformed)
         assertTrue("negative largesize", plan(ftyp + int32(1) + latin1("moov") + int64(-5)).malformed)
+    }
+
+    // ---- Review fixes: more places a location can be ----
+
+    @Test fun gpsBoxesAreFreedToo() {
+        val out = assertCleanAfter(ftyp + box("moov", mvhd, box("udta", box("gps ", latin1("N 48.8577 E 2.2950")), box("gps0", latin1("x")))) + mdat)
+        assertFalse(contains(out, latin1("48.8577")))
+        assertFalse(contains(out, latin1("gps")))
+    }
+
+    @Test fun anIphoneVideoKeepsNoLocationKeyName() {
+        val meta = box("meta", hdlr("mdta"), keys("com.apple.quicktime.location.ISO6709", "com.apple.quicktime.location.accuracy.horizontal", "com.apple.quicktime.make"),
+            box("ilst", item(1, "+37.3349-122.0090+010.000/"), item(2, "14.2"), item(3, "Apple")))
+        val out = assertCleanAfter(ftyp + mdat + box("moov", mvhd, meta))
+        assertFalse(String(out, Charsets.ISO_8859_1).contains("location"))
+        assertTrue(contains(out, latin1("com.apple.quicktime.make")))
+    }
+
+    @Test fun anOldMoovLeftInAFreeBoxIsZeroedWhenSent() {
+        val stale = box("moov", mvhd, box("udta", xyzBox()))
+        val file = ftyp + box("free", stale) + box("moov", mvhd) + mdat
+        assertFalse(plan(file).malformed)
+        val sent = streamed(file)
+        assertEquals(file.size, sent.size)
+        assertFalse(contains(sent, latin1("37.7749")))
+        assertTrue(sent.copyOfRange(ftyp.size + 8, ftyp.size + 8 + stale.size).all { it == 0.toByte() })
+    }
+
+    @Test fun xmlInAnIsoMetaIsBlanked() {
+        val xml = "<rdf:Description exif:GPSLatitude=\"48,51.46N\" xmp:Rating=\"3\"/>"
+        val meta = box("meta", ByteArray(4), hdlr("mdir"), box("xml ", ByteArray(4), latin1(xml)))
+        val out = assertCleanAfter(ftyp + box("moov", mvhd, meta) + mdat)
+        val text = String(out, Charsets.ISO_8859_1)
+        assertFalse(text.contains("GPS"))
+        assertTrue(text.contains("xmp:Rating=\"3\""))
+    }
+
+    @Test fun xmpWithANestedLocationStructureIsBlanked() {
+        val xmp = "<rdf:Description><Iptc4xmpExt:LocationCreated><rdf:Bag><rdf:li Iptc4xmpExt:City=\"Paris\"/></rdf:Bag>" +
+            "</Iptc4xmpExt:LocationCreated><dc:title>Trip</dc:title></rdf:Description>"
+        val out = assertCleanAfter(ftyp + box("moov", mvhd, box("udta", box("XMP_", latin1(xmp)))) + mdat)
+        val text = String(out, Charsets.ISO_8859_1)
+        assertFalse(text.contains("Paris"))
+        assertFalse(text.contains("Location"))
+        assertTrue(text.contains("<dc:title>Trip</dc:title>"))
+    }
+
+    @Test fun twoKeysBoxesInOneMetaFailClosed() {
+        val meta = box("meta", hdlr("mdta"), keys("com.apple.quicktime.make"), keys("com.apple.quicktime.location.ISO6709"),
+            box("ilst", item(1, "+1.0000+002.0000/")))
+        assertTrue(plan(ftyp + box("moov", mvhd, meta) + mdat).malformed)
+    }
+
+    @Test fun aQuickTimeUdtaMayEndInFourZeroBytes() {
+        val plan = plan(ftyp + box("moov", mvhd, box("udta", box("name", latin1("Holiday")), int32(0))) + mdat)
+        assertFalse(plan.malformed)
+        assertTrue(plan.patches.isEmpty())
+    }
+
+    @Test fun aSixtyFourBitSizeInsideMoovIsFollowed() {
+        val out = assertCleanAfter(ftyp + box("moov", mvhd, box64("udta", xyzBox())) + mdat)
+        assertFalse(contains(out, latin1("37.7749")))
+    }
+
+    @Test fun tooDeepOrTooBigFailsClosed() {
+        var nested = box("udta", xyzBox())
+        repeat(20) { nested = box("udta", nested) }
+        assertTrue("too deep", plan(ftyp + box("moov", mvhd, nested) + mdat).malformed)
+        val file = ftyp + box("moov", mvhd, box("udta", box("name", ByteArray(2000)))) + mdat
+        assertTrue("details bigger than the cap", prepare(file, maxDetails = 1000) is VideoLocation.Refused)
+        assertTrue(prepare(file, maxDetails = 100_000) is VideoLocation.Prepared)
+    }
+
+    @Test fun xmpOverFourMegabytesFailsClosed() {
+        val big = "<x:xmpmeta>" + " ".repeat(4 * 1024 * 1024) + "</x:xmpmeta>"
+        assertTrue(plan(ftyp + box("moov", mvhd, box("udta", box("XMP_", latin1(big)))) + mdat).malformed)
+    }
+
+    // ---- The final check: anything that still looks like a location ----
+
+    @Test fun aPlaceInABoxThisDoesNotKnowFailsClosed() {
+        assertTrue("ISO 6709 text", plan(ftyp + box("moov", mvhd, box("udta", box("smta", latin1("pos=+48.8577+002.2950/")))) + mdat).malformed)
+        assertTrue("a location word", plan(ftyp + box("moov", mvhd, box("udta", box("auth", latin1("Location: home")))) + mdat).malformed)
+        assertTrue("a vendor box at the top", plan(ftyp + box("moov", mvhd) + box("sefd", latin1("GPS_Data")) + mdat).malformed)
+        assertTrue("a uuid that isn't XMP", plan(ftyp + box("moov", mvhd) + box("uuid", ByteArray(16) { 7 }, latin1("gps fix")) + mdat).malformed)
+    }
+
+    @Test fun aUuidThatIsNotXmpAndHoldsNoLocationIsFine() {
+        val plan = plan(ftyp + box("moov", mvhd) + box("uuid", ByteArray(16) { 7 }, latin1("lens: 26mm")) + mdat)
+        assertFalse(plan.malformed)
+        assertTrue(plan.patches.isEmpty())
+    }
+
+    @Test fun sampleTablesAreNotTakenForText() {
+        // "GPS" as plain numbers in a chunk-offset table is not a location.
+        val stco = box("stco", ByteArray(4), int32(2), latin1("xGPS"), latin1("loca"))
+        val track = box("trak", box("tkhd", ByteArray(84)), box("mdia", handlerBox("vide"), box("minf", box("stbl", stsd(box("avc1", ByteArray(78))), stco))))
+        val plan = plan(ftyp + box("moov", mvhd, track) + mdat)
+        assertFalse(plan.malformed)
+    }
+
+    // ---- Tracks that carry a location as samples ----
+
+    @Test fun gpsTracksFailClosed() {
+        assertTrue("GoPro", plan(ftyp + box("moov", mvhd, videoTrak, trak("meta", box("gpmd", ByteArray(8)))) + mdat).malformed)
+        assertTrue("camera motion", plan(ftyp + box("moov", mvhd, videoTrak, trak("camm", box("camm", ByteArray(8)))) + mdat).malformed)
+        assertTrue("an unknown kind", plan(ftyp + box("moov", mvhd, videoTrak, trak("xyzw", box("abcd", ByteArray(8)))) + mdat).malformed)
+        assertTrue("no handler", plan(ftyp + box("moov", mvhd, box("trak", box("tkhd", ByteArray(84)))) + mdat).malformed)
+    }
+
+    @Test fun ordinaryTracksAreFine() {
+        val audio = trak("soun", box("mp4a", ByteArray(28)))
+        val faces = trak("meta", box("mebx", ByteArray(8), keys("com.apple.quicktime.detected-face")))
+        val plan = plan(ftyp + box("moov", mvhd, videoTrak, audio, faces) + mdat)
+        assertFalse(plan.malformed)
+        val located = trak("meta", box("mebx", ByteArray(8), keys("com.apple.quicktime.location.ISO6709")))
+        assertTrue("timed location", plan(ftyp + box("moov", mvhd, videoTrak, located) + mdat).malformed)
+    }
+
+    /** A file whose [handler] track has one chunk of samples, [samples], in its mdat. */
+    private fun withSampleTrack(handler: String, entry: String, vararg samples: String): ByteArray {
+        val sizes = samples.map { it.length.toLong() }
+        fun track(offset: Long) = box("trak", box("tkhd", ByteArray(84)), box("mdia", handlerBox(handler), box("minf", box("stbl",
+            stsd(box(entry, ByteArray(8))),
+            box("stsz", ByteArray(4), int32(0), int32(sizes.size.toLong()), *sizes.map { int32(it) }.toTypedArray()),
+            box("stsc", ByteArray(4), int32(1), int32(1), int32(sizes.size.toLong()), int32(1)),
+            box("stco", ByteArray(4), int32(1), int32(offset))))))
+        val moovSize = box("moov", mvhd, videoTrak, track(0)).size
+        val offset = (ftyp.size + moovSize + 8).toLong()
+        return ftyp + box("moov", mvhd, videoTrak, track(offset)) + box("mdat", latin1(samples.joinToString("")), ByteArray(32))
+    }
+
+    @Test fun textAndMetadataTracksAreReadAndChecked() {
+        assertFalse("subtitles without a place", plan(withSampleTrack("sbtl", "tx3g", "Hello", "there")).malformed)
+        assertTrue("a dash cam's GPS text", plan(withSampleTrack("text", "text", "N48.8577 E2.2950 GPS")).malformed)
+        assertTrue("ISO 6709 samples", plan(withSampleTrack("meta", "mett", "+48.8577+002.2950/")).malformed)
+        val fine = withSampleTrack("meta", "mett", "frame 1", "frame 2")
+        assertFalse(plan(fine).malformed)
+        assertArrayEquals("sent as it is", fine, streamed(fine))
+        val changed = fine.copyOf().also { it[it.size - 40] = 'G'.code.toByte(); it[it.size - 39] = 'P'.code.toByte() }
+        assertThrows("a sample changed after the check", java.io.IOException::class.java) { streamed(fine, original = changed) }
+    }
+
+    // ---- A real recording (made with the emulator's screenrecord, so MPEG4Writer's own layout) ----
+
+    private val recording: ByteArray get() = javaClass.getResourceAsStream("/video/screenrecord.mp4")!!.use { it.readBytes() }
+
+    @Test fun aRealRecordingWithoutLocationIsNotRefused() {
+        val file = recording
+        val result = prepare(file)
+        assertTrue("refused: " + (result as? VideoLocation.Refused)?.reason, result is VideoLocation.Prepared)
+        assertFalse((result as VideoLocation.Prepared).hadLocation)
+        // Sent as it is, but for its free space, which goes as zeros.
+        val sent = streamed(file)
+        val free = result.regions.single { it.zero }
+        val expected = file.copyOf().also { java.util.Arrays.fill(it, free.start.toInt(), (free.start + free.length).toInt(), 0) }
+        assertArrayEquals(expected, sent)
+    }
+
+    @Test fun aRealRecordingWithAPlaceAddedIsCleaned() {
+        // Room for a udta is taken from the free box right after moov, so no media offset moves.
+        val file = recording
+        fun u32(at: Int) = ((file[at].toLong() and 0xFF) shl 24) or ((file[at + 1].toLong() and 0xFF) shl 16) or ((file[at + 2].toLong() and 0xFF) shl 8) or (file[at + 3].toLong() and 0xFF)
+        val moovAt = u32(0).toInt()
+        val moovSize = u32(moovAt).toInt()
+        val freeAt = moovAt + moovSize
+        assertArrayEquals(latin1("free"), file.copyOfRange(freeAt + 4, freeAt + 8))
+        val freeSize = u32(freeAt).toInt()
+        val udta = box("udta", xyzBox())
+        val moov = int32((moovSize + udta.size).toLong()) + file.copyOfRange(moovAt + 4, moovAt + moovSize) + udta
+        val free = int32((freeSize - udta.size).toLong()) + latin1("free") + ByteArray(freeSize - udta.size - 8)
+        val edited = file.copyOfRange(0, moovAt) + moov + free + file.copyOfRange(freeAt + freeSize, file.size)
+        assertEquals(file.size, edited.size)
+        val sent = streamed(edited)
+        assertFalse(contains(sent, latin1("37.7749")))
+        assertEquals(edited.size, sent.size)
+        assertTrue((prepare(edited) as VideoLocation.Prepared).hadLocation)
+        assertArrayEquals("the media is untouched", edited.copyOfRange(freeAt + freeSize, edited.size), sent.copyOfRange(freeAt + freeSize, sent.size))
+    }
+
+    // ---- The patched stream ----
+
+    @Test fun theStreamSendsThePatchedBytesInAnyChunkSize() {
+        val file = ftyp + mdat + box("moov", mvhd, box("udta", xyzBox()))
+        val expected = applied(file)
+        for (chunk in listOf(1, 3, 7, 64, 4096)) assertArrayEquals("chunk $chunk", expected, streamed(file, chunk = chunk))
+    }
+
+    @Test fun aVideoWithoutLocationIsSentByteForByte() {
+        val file = ftyp + box("moov", mvhd, videoTrak) + mdat
+        assertArrayEquals(file, streamed(file))
+    }
+
+    @Test fun aVideoThatChangedAfterTheCheckIsNotSent() {
+        val file = ftyp + mdat + box("moov", mvhd, box("udta", xyzBox()))
+        val changed = file.copyOf().also { it[it.size - 3] = 'X'.code.toByte() }
+        assertThrows(java.io.IOException::class.java) { streamed(file, original = changed) }
+        assertThrows(java.io.IOException::class.java) { streamed(file, original = file + byteArrayOf(1)) }
+        assertThrows(java.io.IOException::class.java) { streamed(file, original = file.copyOf(file.size - 1)) }
+    }
+
+    @Test fun theStreamIsCheckedBeforeAnyPlaceIsSent() {
+        // moov first: the changed moov is caught before a single byte of it goes out.
+        val file = ftyp + box("moov", mvhd, box("udta", xyzBox())) + mdat
+        val changed = file.copyOf().also { it[ftyp.size + 8 + mvhd.size + 20] = '1'.code.toByte() }
+        val prepared = prepare(file) as VideoLocation.Prepared
+        val sent = java.io.ByteArrayOutputStream()
+        runCatching { VideoLocation.PatchedStream(changed.inputStream(), prepared).use { it.copyTo(sent) } }
+        assertTrue(sent.size() <= ftyp.size)
     }
 }

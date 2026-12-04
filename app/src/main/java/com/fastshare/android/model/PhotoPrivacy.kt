@@ -237,7 +237,8 @@ object PhotoPrivacy {
     }
 
     /** A photo or video that still had its location after cleaning is never sent: this says so. */
-    fun leftOutNotice(count: Int): String =
-        if (count == 1) "Couldn't remove location from 1 photo or video, so it was left out."
-        else "Couldn't remove location from $count photos or videos, so they were left out."
+    fun leftOutNotice(count: Int, noSpace: Boolean = false): String {
+        val start = if (noSpace) "There wasn't enough free space to remove location from" else "Couldn't remove location from"
+        return if (count == 1) "$start 1 photo or video, so it was left out." else "$start $count photos or videos, so they were left out."
+    }
 }
