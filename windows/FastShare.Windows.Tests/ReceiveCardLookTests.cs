@@ -108,7 +108,7 @@ public sealed class ReceiveCardLookTests
         try
         {
             var shot = Shot(card, 100);
-            var tile = Find<Border>(card).First(border => border.Width == 84 && border.Height == 84);
+            var tile = Find<FrameworkElement>(card).First(box => box.Width == 84 && box.Height == 84);
             var at = tile.TransformToAncestor(card).Transform(new Point(0, 0));
             int left = (int)Math.Round(at.X), top = (int)Math.Round(at.Y);
             // Every pixel from just inside the 2 px frame to the middle is the picture, along all four sides.
@@ -126,14 +126,20 @@ public sealed class ReceiveCardLookTests
     [Fact]
     public void AFileIconSitsWholeInTheMiddleOfTheBox() => OnUiThread(() =>
     {
-        var icon = Ui.FileIcons.Draw(@"C:\x\Telegram.apk", 200);
+        // A solid red "icon" shows where and how big the icon is drawn.
+        var icon = Ui.FileIcons.MarkIcon(Solid(255, 0, 0, 200, 200));
         var card = SavedCard(@"C:\x\Telegram.apk", icon);
         try
         {
-            var image = Find<FrameworkElement>(card).OfType<Image>().FirstOrDefault(i => i.Source == icon && i.IsVisible);
-            Assert.NotNull(image);
-            Assert.Equal(Stretch.Uniform, image!.Stretch);
-            Assert.InRange(image.ActualWidth, 50, 60);
+            var shot = Shot(card, 100);
+            var tile = Find<FrameworkElement>(card).First(box => box.Width == 84 && box.Height == 84);
+            var at = tile.TransformToAncestor(card).Transform(new Point(0, 0));
+            int left = (int)Math.Round(at.X), top = (int)Math.Round(at.Y);
+            // 56 px of 84, in the middle: from 14 to 70 on both axes.
+            foreach (var (x, y) in new[] { (42, 42), (16, 42), (67, 42), (42, 16), (42, 67) })
+                Assert.True(IsRed(Pixel(shot, left + x, top + y)), $"the icon is missing at {x},{y} of the box");
+            foreach (var (x, y) in new[] { (10, 42), (73, 42), (42, 10), (42, 73) })
+                Assert.False(IsRed(Pixel(shot, left + x, top + y)), $"the icon is cropped to fill the box at {x},{y}");
         }
         finally { card.Close(); }
     });

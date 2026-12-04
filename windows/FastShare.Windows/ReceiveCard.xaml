@@ -1,6 +1,7 @@
 <Window x:Class="FastShare.Windows.ReceiveCard"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:FastShare.Windows.Ui"
         Title="FastShare" Width="432" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True"
         Background="Transparent" ResizeMode="NoResize" Topmost="True" ShowInTaskbar="False" ShowActivated="False">
     <Window.Resources>
@@ -25,10 +26,10 @@
                 </Border.Background>
             </Border>
             <DockPanel Margin="10,0,12,0">
-                <Border DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="13" Background="#2EFFFFFF" ClipToBounds="True" VerticalAlignment="Center">
+                <Border DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="13" Background="#2EFFFFFF" VerticalAlignment="Center">
                     <Grid>
                         <Path Data="M5.5,1 H8.5 A1.5,1.5 0 0 1 10,2.5 V11.5 A1.5,1.5 0 0 1 8.5,13 H5.5 A1.5,1.5 0 0 1 4,11.5 V2.5 A1.5,1.5 0 0 1 5.5,1 Z" Width="14" Height="14" Stretch="None" Stroke="{StaticResource Ink}" StrokeThickness="1.4" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        <Image x:Name="PillThumb" Stretch="UniformToFill" />
+                        <ui:RoundedPicture x:Name="PillThumb" CornerRadius="13" ShowsPlayMark="False" />
                     </Grid>
                 </Border>
                 <Button x:Name="StopButton" DockPanel.Dock="Right" Style="{StaticResource RoundButton}" VerticalAlignment="Center" Click="Stop_Click" ToolTip="Stop receiving">
@@ -55,17 +56,11 @@
                     </Border.Background>
                 </Border>
                 <DockPanel Margin="14">
-                    <!-- An opaque base, so the green glow at the card's foot never shows through the box. -->
-                    <Border DockPanel.Dock="Left" Width="84" Height="84" VerticalAlignment="Center" CornerRadius="16" Background="#313236">
-                        <Grid>
-                            <!-- The picture is the background of a rounded border, so it follows the corners instead of poking out
-                                 square. It reaches under the middle of the frame, so no gap or ring shows between the two. -->
-                            <Border Margin="1" CornerRadius="15" RenderOptions.BitmapScalingMode="HighQuality"><Border.Background><ImageBrush x:Name="SavedThumb" Stretch="UniformToFill" /></Border.Background></Border>
-                            <!-- No picture: the file type's icon, whole and in the middle, as on the phone. -->
-                            <Image x:Name="SavedIcon" Width="56" Height="56" Stretch="Uniform" Visibility="Collapsed" RenderOptions.BitmapScalingMode="HighQuality" />
-                            <Border CornerRadius="16" BorderBrush="#45D38A" BorderThickness="2" />
-                        </Grid>
-                    </Border>
+                    <!-- The picture fills the box inside the green frame; a file with no picture shows its type icon whole in the
+                         middle (56 of 84, as on the phone, which shows no play mark here). The base is opaque, so the green glow
+                         at the card's foot never shows through. -->
+                    <ui:RoundedPicture x:Name="SavedPicture" DockPanel.Dock="Left" Width="84" Height="84" VerticalAlignment="Center" CornerRadius="16"
+                                       FrameBrush="#45D38A" FrameThickness="2" Fill="#313236" IconScale="0.667" ShowsPlayMark="False" />
                     <Button DockPanel.Dock="Right" VerticalAlignment="Top" Style="{StaticResource CloseButton}" Click="Close_Click" ToolTip="Close">
                         <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="8" Height="8" />
                     </Button>

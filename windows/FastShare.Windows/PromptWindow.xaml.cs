@@ -144,27 +144,12 @@ public partial class PromptWindow : Window
     {
         const double size = 76;
         var grid = new System.Windows.Controls.Grid { Width = size, Height = size };
-        var image = new System.Windows.Controls.Image
+        // The same picture box as everywhere else on the PC: fills and follows the corners, the phone's play mark on a video.
+        grid.Children.Add(new Ui.RoundedPicture
         {
-            Source = tile.Picture ?? Ui.FileIcons.Draw(tile.Name, 128),
-            Stretch = tile.Picture is null ? System.Windows.Media.Stretch.Uniform : System.Windows.Media.Stretch.UniformToFill,
-        };
-        grid.Children.Add(image);
-        if (tile.Picture is not null && tile.Video)
-        {
-            var mark = new System.Windows.Controls.Border
-            {
-                Width = 24, Height = 24, CornerRadius = new CornerRadius(12),
-                Background = Frozen(System.Windows.Media.Color.FromArgb(0x8C, 0, 0, 0)),
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                Child = new System.Windows.Shapes.Path
-                {
-                    Data = System.Windows.Media.Geometry.Parse("M0,0 L8,5 L0,10 Z"), Fill = System.Windows.Media.Brushes.White,
-                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 0, 0),
-                },
-            };
-            grid.Children.Add(mark);
-        }
+            Source = tile.Picture ?? Ui.FileIcons.Draw(tile.Name, 128), FileName = tile.Name, ShowsPlayMark = tile.Video,
+            CornerRadius = 12,
+        });
         if (tile.Warning is { } warning)
         {
             grid.Children.Add(new System.Windows.Controls.Border

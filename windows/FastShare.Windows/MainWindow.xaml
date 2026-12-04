@@ -82,9 +82,7 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <DockPanel Margin="8,6">
-                                    <Border DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="11" Background="{StaticResource Glass}" ClipToBounds="True">
-                                        <Border CornerRadius="11" RenderOptions.BitmapScalingMode="HighQuality"><Border.Background><ImageBrush ImageSource="{Binding Thumb}" Stretch="UniformToFill" /></Border.Background></Border>
-                                    </Border>
+                                    <ui:RoundedPicture DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="11" Fill="{StaticResource Glass}" Source="{Binding Thumb}" FileName="{Binding Name}" />
                                     <Button DockPanel.Dock="Right" Style="{StaticResource RoundButton}" Tag="{Binding Path}" Click="RemoveFile_Click" Margin="10,0,4,0" VerticalAlignment="Center" ToolTip="Remove this file" AutomationProperties.Name="Remove this file">
                                         <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stroke="{StaticResource Ink}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                     </Button>
@@ -189,8 +187,8 @@
                     <Viewbox x:Name="NowStageBox" Stretch="None" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <Grid Width="440" Height="340">
                         <ui:TransferStage x:Name="NowStage" IsHitTestVisible="False" />
-                        <Border x:Name="NowFrame" CornerRadius="22" ClipToBounds="True" HorizontalAlignment="Center" VerticalAlignment="Center" Width="128" Height="128">
-                            <Image x:Name="NowImage" Stretch="Uniform" />
+                        <Border x:Name="NowFrame" CornerRadius="22" HorizontalAlignment="Center" VerticalAlignment="Center" Width="128" Height="128">
+                            <ui:RoundedPicture x:Name="NowImage" CornerRadius="22" />
                         </Border>
                     </Grid>
                     </Viewbox>
@@ -210,9 +208,7 @@
                                 </Border.Background>
                             </Border>
                             <DockPanel Margin="10,0,14,0">
-                                <Border DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="13" ClipToBounds="True" Background="{StaticResource Glass}" VerticalAlignment="Center">
-                                    <Image x:Name="LiquidThumb" Stretch="UniformToFill" />
-                                </Border>
+                                <ui:RoundedPicture x:Name="LiquidThumb" DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="13" Fill="{StaticResource Glass}" ShowsPlayMark="False" VerticalAlignment="Center" />
                                 <Button x:Name="LiquidStop" DockPanel.Dock="Right" Style="{StaticResource RoundButton}" Click="CancelButton_Click" VerticalAlignment="Center" ToolTip="Stop">
                                     <Path Data="M 0,0 L 9,9 M 9,0 L 0,9" Stroke="{StaticResource Ink}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                 </Button>
@@ -252,9 +248,7 @@
                             <Button Tag="{Binding Path}" Click="OpenFile_Click" Cursor="Hand" Margin="6" ToolTip="{Binding Name}">
                                 <Button.Template>
                                     <ControlTemplate TargetType="Button">
-                                        <Border Width="92" Height="92" CornerRadius="16" BorderBrush="#45D38A" BorderThickness="2" Background="{StaticResource Glass}" ClipToBounds="True">
-                                            <Border CornerRadius="14" RenderOptions.BitmapScalingMode="HighQuality"><Border.Background><ImageBrush ImageSource="{Binding Thumb}" Stretch="UniformToFill" /></Border.Background></Border>
-                                        </Border>
+                                        <ui:RoundedPicture Width="92" Height="92" CornerRadius="16" FrameBrush="#45D38A" FrameThickness="2" Fill="{StaticResource Glass}" Source="{Binding Thumb}" FileName="{Binding Name}" />
                                     </ControlTemplate>
                                 </Button.Template>
                             </Button>
@@ -330,9 +324,7 @@
                                             </ControlTemplate>
                                         </Button.Template>
                                         <DockPanel>
-                                            <Border DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="11" Background="{StaticResource Glass}" ClipToBounds="True">
-                                                <Border CornerRadius="11" RenderOptions.BitmapScalingMode="HighQuality"><Border.Background><ImageBrush ImageSource="{Binding Thumb}" Stretch="UniformToFill" /></Border.Background></Border>
-                                            </Border>
+                                            <ui:RoundedPicture DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="11" Fill="{StaticResource Glass}" Source="{Binding Thumb}" FileName="{Binding Name}" />
                                             <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="10,0,6,0" />
                                             <StackPanel Margin="14,0" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextTrimming="CharacterEllipsis" />
@@ -709,9 +701,7 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <DockPanel Margin="0,0,0,14">
-                                        <Border DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="11" Background="{StaticResource Glass}" ClipToBounds="True">
-                                            <Border CornerRadius="11" RenderOptions.BitmapScalingMode="HighQuality"><Border.Background><ImageBrush ImageSource="{Binding Thumb}" Stretch="UniformToFill" /></Border.Background></Border>
-                                        </Border>
+                                        <ui:RoundedPicture DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="11" Fill="{StaticResource Glass}" Source="{Binding Thumb}" FileName="{Binding Name}" />
                                         <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" Foreground="{Binding StatusBrush}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Margin="8,0,0,0" />
                                         <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
                                             <TextBlock Foreground="{StaticResource Ink}" Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />

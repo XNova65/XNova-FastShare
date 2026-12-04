@@ -125,10 +125,8 @@ public partial class ReceiveCard : Window
     internal static void ShowPicture(ReceiveCard card, string? path, System.Windows.Media.ImageSource? picture)
     {
         if (path is not null && picture is null) picture = Ui.FileIcons.Draw(path, 112);
-        var icon = picture is not null && Ui.FileIcons.IsTypeIcon(picture);
-        card.SavedThumb.ImageSource = icon ? null : Ui.Thumbnails.TrimClearEdges(picture);
-        card.SavedIcon.Source = icon ? picture : null;
-        card.SavedIcon.Visibility = icon ? Visibility.Visible : Visibility.Collapsed;
+        card.SavedPicture.FileName = path;
+        card.SavedPicture.Source = picture;
     }
 
     /// <summary>

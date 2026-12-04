@@ -136,6 +136,7 @@ public partial class MainWindow
         ShowStage(row);
         NowDetail.Text = _moving.Count > 1 ? $"{index + 1} of {_moving.Count} · {row.Size}" : row.Size;
         // Arriving files have no copy on disk yet: the large view shows the type icon instead of an empty tile.
+        NowImage.FileName = row.Name;
         NowImage.Source = row.Path.Length == 0 ? Ui.FileIcons.Draw(row.Name, 640) : row.Thumb;
         LiquidThumb.Source = row.Thumb;
         if (row.Path.Length > 0 && row.Thumb is null)
@@ -160,7 +161,6 @@ public partial class MainWindow
         NowStage.RingRadius = picture ? 130 : 105;
         NowFrame.Width = NowFrame.Height = picture ? 230 : 128;
         NowFrame.Background = picture ? (Brush)FindResource("Glass") : Brushes.Transparent;
-        NowImage.Stretch = picture ? Stretch.UniformToFill : Stretch.Uniform;
         NowStage.InvalidateVisual();
     }
 

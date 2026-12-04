@@ -50,13 +50,14 @@ public static class Thumbnails
             if (hr != 0 && path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) && PdfFirstPage(path, size) is { } page) return page;
             if (hr != 0 && TextExtensions.Contains(Path.GetExtension(path)) && TextPage(path, size) is { } text) return text;
             // An Android app shows its own icon, as on the phone; FastShare's file-type icon only when it has none.
-            if (hr != 0 && path.EndsWith(".apk", StringComparison.OrdinalIgnoreCase) && ApkIcon.Read(path) is { } appIcon) return appIcon;
+            if (hr != 0 && path.EndsWith(".apk", StringComparison.OrdinalIgnoreCase) && ApkIcon.Read(path) is { } appIcon) return FileIcons.MarkIcon(appIcon);
             // No real preview: a program keeps its own icon, anything else gets a clear type badge. Windows' stand-in
             // for an unknown type is a blank white page, which glares on the dark glass and says nothing.
             if (hr != 0 && !KeepsShellIcon(path)) return Badge(path, size);
-            if (hr != 0) hr = factory.GetImage(new NativeSize(size, size), BiggerSizeOk, out bitmap);
+            var icon = hr != 0;
+            if (icon) hr = factory.GetImage(new NativeSize(size, size), BiggerSizeOk, out bitmap);
             if (hr != 0 || bitmap == IntPtr.Zero) return Badge(path, size);
-            try { return ToImage(bitmap); }
+            try { return ToImage(bitmap) is { } image ? (icon ? FileIcons.MarkIcon(image) : TrimClearEdges(image)) : null; }
             finally { DeleteObject(bitmap); }
         }
         finally { Marshal.ReleaseComObject(factory); }

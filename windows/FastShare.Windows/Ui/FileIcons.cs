@@ -100,10 +100,17 @@ internal static class FileIcons
     // Every icon drawn here, so a picture box can tell a type icon (shown whole) from a real picture (shown filling it).
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ImageSource, object> Drawn = new();
 
-    /// <summary>True when [image] is one of these type icons rather than the file's own picture.</summary>
+    /// <summary>True when [image] is one of these type icons (or an app's icon) rather than the file's own picture.</summary>
     public static bool IsTypeIcon(ImageSource image)
     {
         lock (Drawn) return Drawn.TryGetValue(image, out _);
+    }
+
+    /// <summary>Marks [image] as an icon to show whole (an app's or a program's own icon), not a picture to crop.</summary>
+    public static ImageSource MarkIcon(ImageSource image)
+    {
+        lock (Drawn) Drawn.AddOrUpdate(image, Drawn);
+        return image;
     }
 
     private static void DrawPage(DrawingContext dc, double s, Style style, string label)
