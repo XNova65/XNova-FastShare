@@ -66,6 +66,8 @@ data class FxState(
     val assemble: Boolean = false,
     /** Small pictures of the files that have arrived, for Pixel Assemble only, by file name. */
     val thumbs: Map<String, ImageBitmap> = emptyMap(),
+    /** Files whose picture could not be had once everything was saved: Pixel Assemble builds them from their type's tile. */
+    val thumbMissing: Set<String> = emptySet(),
 ) {
     /** "Direct link · 64 MB/s" or "Same Wi-Fi · 12 MB/s". */
     fun linkLabel(): String {
@@ -163,7 +165,8 @@ object ReceiveFx {
         if (index != now.index) app?.let { context ->
             val nowMs = System.currentTimeMillis()
             if (nowMs - lastPreviewLoad > 900) { lastPreviewLoad = nowMs; loadArrived(context, files.take(index)) }
-            if (now.assemble && nowMs - lastThumbLoad > 600) { lastThumbLoad = nowMs; loadThumbs(context, files.take(index)) }
+            // Each finished photo or video is read at once: its card waits for its real picture.
+            if (now.assemble) loadThumbs(context, files.take(index))
         }
         val start = files.take(index).sumOf { it.size }
         val size = files.getOrNull(index)?.size ?: 0L
@@ -208,7 +211,7 @@ object ReceiveFx {
                 // Several files on the home screen end in Pixel Assemble's grid; one file keeps today's saved card.
                 val assemble = _state.value.files.size >= 2
                 _state.update { it.copy(mode = FxMode.STAGE, expanded = false, assemble = assemble) }
-                if (assemble) loadThumbs(appContext, _state.value.files)
+                if (assemble) loadThumbs(appContext, _state.value.files, final = true)
                 bar?.close(); bar = null; edge?.close(); edge = null
                 showWindows(appContext, FxMode.STAGE)
             } else if (_state.value.assemble) leaveAssemble()
@@ -481,21 +484,35 @@ object ReceiveFx {
         if (_state.value.mode != FxMode.STAGE) { stage?.close(); stage = null }
     }
 
-    @Volatile private var lastThumbLoad = 0L
     @Volatile private var lastHomeCheck = 0L
+    private val thumbsLoading = java.util.Collections.synchronizedSet(HashSet<String>())
 
-    /** Small pictures of photos and videos that have arrived, kept apart from the bar's own previews. */
-    private fun loadThumbs(context: Context, arrived: List<FxFile>) {
-        val have = _state.value.thumbs
-        val wanted = arrived.filter { (it.kind == FileKind.PHOTO || it.kind == FileKind.VIDEO) && it.folder == null && it.name !in have }
-            .take((MAX_THUMBS - have.size).coerceAtLeast(0))
+    /**
+     * Small pictures (the photo, or a video's frame) of files that have arrived, kept apart from the bar's own previews.
+     * A picture not found yet is tried again later; once everything is saved ([final]) it counts as missing, and its
+     * card is built from the file-type tile rather than waiting for ever. Past [MAX_THUMBS] pictures the tile is used too.
+     */
+    private fun loadThumbs(context: Context, arrived: List<FxFile>, final: Boolean = false) {
+        val now = _state.value
+        val candidates = arrived.filter { (it.kind == FileKind.PHOTO || it.kind == FileKind.VIDEO) && it.folder == null &&
+            it.name !in now.thumbs && it.name !in now.thumbMissing }
+        val room = (MAX_THUMBS - now.thumbs.size).coerceAtLeast(0)
+        val over = candidates.drop(room).map { it.name }
+        if (over.isNotEmpty()) _state.update { it.copy(thumbMissing = it.thumbMissing + over) }
+        val wanted = candidates.take(room).filter { thumbsLoading.add(it.name) || final }
         if (wanted.isEmpty()) return
+        val session = now.session
         scope.launch {
-            val saved = runCatching { Previews.findSaved(context, wanted.map { it.name }) }.getOrDefault(emptyMap())
-            val found = wanted.mapNotNull { file ->
-                saved[file.name]?.let { uri -> Previews.load(context, uri, file.kind)?.let { file.name to shrink(it) } }
+            try {
+                val saved = runCatching { Previews.findSaved(context, wanted.map { it.name }) }.getOrDefault(emptyMap())
+                val found = wanted.mapNotNull { file ->
+                    saved[file.name]?.let { uri -> Previews.load(context, uri, file.kind)?.let { file.name to shrink(it) } }
+                }.toMap()
+                val missing = if (final) wanted.map { it.name }.filter { it !in found }.toSet() else emptySet()
+                _state.update { if (it.session == session) it.copy(thumbs = it.thumbs + found, thumbMissing = it.thumbMissing + missing) else it }
+            } finally {
+                wanted.forEach { thumbsLoading.remove(it.name) }
             }
-            if (found.isNotEmpty()) _state.update { if (it.files.containsAll(wanted)) it.copy(thumbs = it.thumbs + found) else it }
         }
     }
 
@@ -509,8 +526,8 @@ object ReceiveFx {
         }.getOrDefault(image)
     }
 
-    private const val MAX_THUMBS = 30
-    private const val THUMB_EDGE = 320
+    private const val MAX_THUMBS = 60
+    private const val THUMB_EDGE = 256
 
     /** Re-decodes the arriving photo a couple of times a second so it visibly develops. */
     private fun startDeveloping(context: Context) {
@@ -524,6 +541,8 @@ object ReceiveFx {
                 if (now.assemble && System.currentTimeMillis() - lastHomeCheck > 1_800) {
                     lastHomeCheck = System.currentTimeMillis()
                     if (!HomeDetector.onHomeScreen(context)) { AppLog.i("Pixel Assemble: left the home screen"); main.post { leaveAssemble() } }
+                    // A picture that wasn't readable a moment ago (still being saved) is tried again.
+                    else loadThumbs(context, now.files.take(now.index))
                 }
                 if (now.current?.kind != FileKind.PHOTO) continue
                 val uri = PartialFileStore.arriving ?: continue

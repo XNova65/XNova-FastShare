@@ -117,14 +117,12 @@ private fun iconTile(name: String, folder: Boolean): ImageBitmap {
     }
 }
 
-/** What an item's pieces are cut from: its picture when there is one (or the photo as it develops), else its type's tile. */
-private fun imageOf(item: PixelAssemble.Item, s: FxState): ImageBitmap {
-    if (item.kind == FileKind.PHOTO || item.kind == FileKind.VIDEO) {
-        s.thumbs[item.name]?.let { return it }
-        if (item.kind == FileKind.PHOTO && item.files.firstOrNull() == s.index) s.live?.let { return it }
-    }
-    return iconTile(item.name, item.kind == FileKind.FOLDER)
-}
+/**
+ * What an item's pieces are cut from: a photo's or video's real picture, else its type's tile. A photo or video card
+ * only starts once its picture is in ([PixelAssemble.readyCount]); the tile is for one whose picture couldn't be read.
+ */
+private fun imageOf(item: PixelAssemble.Item, s: FxState): ImageBitmap =
+    (if (PixelAssemble.needsPicture(item)) s.thumbs[item.name] else null) ?: iconTile(item.name, item.kind == FileKind.FOLDER)
 
 /** A small number from 0 to 1 that is always the same for the same piece. */
 private fun jitter(seed: Int): Float {
@@ -141,11 +139,12 @@ fun PixelAssembleScreen() {
     val reduce = remember { ReceiveFx.reduceMotion(context) }
     val items = remember(s.session, s.files) { PixelAssemble.items(s.files) }
     val done = s.phase == FxPhase.DONE
-    val itemIndex = PixelAssemble.itemOf(items, s.index).coerceAtLeast(0)
-    val target = PixelAssemble.target(itemIndex, PixelAssemble.itemProgress(items, s.files, s.index.coerceIn(0, (s.files.size - 1).coerceAtLeast(0)), s.fileFraction), done, items.size)
-    val latestTarget by rememberUpdatedState(target)
+    // Cards are queued: each one starts once its file is fully in and, for a photo or video, its real picture is read.
+    val ready = PixelAssemble.readyCount(items, arrived = s.index, done = done) { it.name in s.thumbs || it.name in s.thumbMissing }
+    val latestTarget by rememberUpdatedState(ready.toFloat())
 
-    // The on-screen position: it only moves forward, at a steady pace, catching up when files land faster than that.
+    // The on-screen position (cards done plus how far the current one is): it only moves forward, about 0.9 s a card,
+    // faster when the queue grows, but never under 0.35 s a card.
     var cursor by remember(s.session) { mutableFloatStateOf(0f) }
     LaunchedEffect(s.session, reduce) {
         var last = 0L
@@ -160,7 +159,9 @@ fun PixelAssembleScreen() {
         }
     }
     val finished by remember(s.session, items.size) { derivedStateOf { cursor >= items.size } }
-    val step by remember(s.session, items.size) { derivedStateOf { min(floor(cursor).toInt(), items.size - 1).coerceAtLeast(0) } }
+    // "k of N" counts files exactly as the liquid bar above does.
+    val n = s.files.size
+    val k = PixelAssemble.shownIndex(s.index, s.fraction, n).coerceIn(1, n.coerceAtLeast(1))
     val showGrid = done && finished
 
     AnimatedVisibility(s.visible && s.assemble && s.phase != FxPhase.FAILED, enter = fadeIn(tween(280)), exit = fadeOut(tween(240))) {
@@ -220,7 +221,8 @@ fun PixelAssembleScreen() {
                                 lerpF(card.right, to.right, ease(shrink)), lerpF(card.bottom, to.bottom, ease(shrink)))
                             drawTile(img, r, lerpF(22.dp.toPx(), 9.dp.toPx(), shrink), building, items[current].kind == FileKind.VIDEO, 1f)
                         } else if (reduce) {
-                            drawTile(img, card, 22.dp.toPx(), building * (0.25f + 0.75f * built), items[current].kind == FileKind.VIDEO && built >= 1f, 1f)
+                            // Animations removed: the whole card fades in place.
+                            drawTile(img, card, 22.dp.toPx(), building * built, items[current].kind == FileKind.VIDEO, 1f)
                         } else {
                             drawAssembling(img, card, built, current, building, items[current].kind == FileKind.VIDEO)
                         }
@@ -259,16 +261,16 @@ fun PixelAssembleScreen() {
 
             // The words, as in the board: what is coming in and which file is forming, then what arrived.
             if (gridIn < 1f) Column(Modifier.fillMaxWidth().offset(y = cardY + ch + 46.dp).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(PixelAssemble.receivingTitle(items.size, s.sender), color = PA.ink.copy(alpha = 1f - gridIn), fontSize = 17.sp,
+                Text(PixelAssemble.receivingTitle(n, s.sender), color = PA.ink.copy(alpha = 1f - gridIn), fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                items.getOrNull(step)?.let {
-                    Text(PixelAssemble.stepLine(step, items.size, it.name), color = PA.mute.copy(alpha = 1f - gridIn), fontSize = 13.sp,
+                s.files.getOrNull(k - 1)?.let {
+                    Text(PixelAssemble.stepLine(k, n, it.name), color = PA.mute.copy(alpha = 1f - gridIn), fontSize = 13.sp,
                         modifier = Modifier.padding(top = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (gridIn > 0f) {
                 Column(Modifier.fillMaxWidth().offset(y = gridY + gridH + 56.dp).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(PixelAssemble.doneTitle(items.size, s.sender), color = PA.ink.copy(alpha = gridIn), fontSize = 20.sp,
+                    Text(PixelAssemble.doneTitle(n, s.sender), color = PA.ink.copy(alpha = gridIn), fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(PixelAssemble.summary(items), color = PA.mute.copy(alpha = gridIn), fontSize = 13.sp,
                         modifier = Modifier.padding(top = 6.dp), textAlign = TextAlign.Center, maxLines = 2)
@@ -348,10 +350,9 @@ private fun DrawScope.drawAssembling(img: ImageBitmap, card: Rect, built: Float,
         if (PixelAssemble.landing(grid, PixelAssemble.order(grid, col, grid.rows - 1), built) >= 1f) leftmost = card.left + col * pw else break
     }
     val placedOrders = (built * (grid.count + PixelAssemble.window(grid)) - PixelAssemble.window(grid)).toInt()
-    if (placedOrders > 0) {
-        val partial = Rect(minOf(leftmost, card.right - pw), card.top, card.right, card.bottom)
-        glow(partial, radius, alpha)
-    }
+    // Glow and edge only around whole columns already formed; the rest of the card is not drawn at all.
+    val formed = leftmost < card.right
+    if (formed) glow(Rect(leftmost, card.top, card.right, card.bottom), radius, alpha)
     val shape = Path().apply {
         addRoundRect(RoundRect(card, CornerRadius.Zero, CornerRadius(radius), CornerRadius(radius), CornerRadius.Zero))
     }
@@ -365,14 +366,14 @@ private fun DrawScope.drawAssembling(img: ImageBitmap, card: Rect, built: Float,
             val y = card.top + row * ph
             drawImage(img, IntOffset(src.left, src.top), IntSize(src.width, src.height), IntOffset(x.roundToInt(), y.roundToInt()),
                 IntSize((x + pw).roundToInt() - x.roundToInt(), (y + ph).roundToInt() - y.roundToInt()), alpha = alpha)
-            // The newest columns still show their seams.
-            if (order >= placedOrders - grid.rows * 2) {
-                drawRect(PA.edge.copy(alpha = 0.45f * alpha), Offset(x, y), Size(pw, ph), style = Stroke(1.dp.toPx()))
+            // Only pieces that just landed still show a faint seam.
+            if (order >= placedOrders - grid.rows) {
+                drawRect(PA.edge.copy(alpha = 0.3f * alpha), Offset(x, y), Size(pw, ph), style = Stroke(1.dp.toPx()))
             }
         }
     }
-    if (placedOrders > 0) {
-        val placed = Rect(minOf(leftmost, card.right - pw), card.top, card.right, card.bottom)
+    if (formed) {
+        val placed = Rect(leftmost, card.top, card.right, card.bottom)
         drawPath(Path().apply { addRoundRect(RoundRect(placed, CornerRadius.Zero, CornerRadius(radius), CornerRadius(radius), CornerRadius.Zero)) },
             PA.edge.copy(alpha = alpha), style = Stroke(2.dp.toPx()))
     }

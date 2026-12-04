@@ -158,15 +158,67 @@ class PixelAssembleTest {
         // Twelve files arrived at once: the cursor does not crawl one file per second.
         val near = PixelAssemble.cursorStep(0f, 1f, 0.1f)
         val far = PixelAssemble.cursorStep(0f, 12f, 0.1f)
-        assertTrue(far > near * 3)
+        assertTrue(far > near * 2)
     }
 
     @Test
-    fun whileAFileArrivesItsCardBuildsAndOnlyShrinksAwayOnceItIsIn() {
-        assertEquals(2f, PixelAssemble.target(2, 0f, done = false, count = 5), 0.001f)
-        assertEquals(2f + PixelAssemble.BUILD * 0.5f, PixelAssemble.target(2, 0.5f, done = false, count = 5), 0.001f)
-        assertEquals(2f + PixelAssemble.BUILD, PixelAssemble.target(2, 1f, done = false, count = 5), 0.001f)
-        assertEquals(5f, PixelAssemble.target(2, 0.3f, done = true, count = 5), 0f)
+    fun evenFarBehindEachCardTakesAtLeast350ms() {
+        // Never skipped: a card is built and put away in no less than 0.35 s.
+        val far = PixelAssemble.cursorStep(0f, 100f, 0.1f)
+        assertTrue("$far", far <= 0.1f / 0.35f + 1e-4f)
+    }
+
+    /* ------------------------------------------------------------ which cards may start */
+
+    private val mixed = listOf(file("a.jpg"), file("b.mp4"), file("c.pdf"), file("x.txt", folder = "Trip"), file("d.jpg"))
+    private val mixedItems = PixelAssemble.items(mixed)
+
+    @Test
+    fun nothingStartsBeforeTheFirstFileIsIn() =
+        assertEquals(0, PixelAssemble.readyCount(mixedItems, arrived = 0, done = false) { true })
+
+    @Test
+    fun aPhotoWaitsForItsPicture() {
+        assertEquals(0, PixelAssemble.readyCount(mixedItems, arrived = 1, done = false) { false })
+        assertEquals(1, PixelAssemble.readyCount(mixedItems, arrived = 1, done = false) { it.name == "a.jpg" })
+    }
+
+    @Test
+    fun aVideoWaitsForItsFrameAndHoldsTheQueue() {
+        // c.pdf is in, but cards keep their order: it waits behind b.mp4.
+        assertEquals(1, PixelAssemble.readyCount(mixedItems, arrived = 3, done = false) { it.name == "a.jpg" })
+        assertEquals(3, PixelAssemble.readyCount(mixedItems, arrived = 3, done = false) { true })
+    }
+
+    @Test
+    fun filesWithoutAPictureStartOnceTheirBytesAreIn() {
+        // The PDF and the folder need no picture, so with a.jpg and b.mp4 pictured all four that are in may start.
+        val pictured = setOf("a.jpg", "b.mp4")
+        assertEquals(4, PixelAssemble.readyCount(mixedItems, arrived = 4, done = false) { it.name in pictured })
+        // d.jpg is in too but has no picture yet.
+        assertEquals(4, PixelAssemble.readyCount(mixedItems, arrived = 5, done = false) { it.name in pictured })
+    }
+
+    @Test
+    fun theFileStillArrivingNeverStarts() =
+        assertEquals(3, PixelAssemble.readyCount(mixedItems, arrived = 3, done = false) { true })
+
+    @Test
+    fun onceAllAreSavedEveryCardWithAPictureMayStart() =
+        assertEquals(5, PixelAssemble.readyCount(mixedItems, arrived = 0, done = true) { true })
+
+    @Test
+    fun aFolderWaitsForAllItsFiles() {
+        val files = listOf(file("a.pdf"), file("x.txt", folder = "T"), file("y.txt", folder = "T"), file("b.pdf"))
+        val items = PixelAssemble.items(files)
+        assertEquals(1, PixelAssemble.readyCount(items, arrived = 2, done = false) { true })
+        assertEquals(2, PixelAssemble.readyCount(items, arrived = 3, done = false) { true })
+    }
+
+    @Test
+    fun theStepCountsFilesLikeTheBar() {
+        assertEquals(2, PixelAssemble.shownIndex(1, 0.4f, 10))
+        assertEquals(10, PixelAssemble.shownIndex(3, 1f, 10))
     }
 
     @Test
@@ -189,17 +241,6 @@ class PixelAssembleTest {
         assertEquals(listOf("a.jpg", "Trip", "b.pdf"), items.map { it.name })
         assertEquals(FileKind.FOLDER, items[1].kind)
         assertEquals(listOf(1, 2), items[1].files)
-        assertEquals(1, PixelAssemble.itemOf(items, 2))
-        assertEquals(2, PixelAssemble.itemOf(items, 3))
-    }
-
-    @Test
-    fun aFolderFillsWithAllItsFiles() {
-        val files = listOf(file("a.jpg"), file("x.txt", 100, "Trip"), file("y.txt", 300, "Trip"))
-        val items = PixelAssemble.items(files)
-        // Half of y.txt: 100 + 150 of the folder's 400 bytes.
-        assertEquals(250f / 400f, PixelAssemble.itemProgress(items, files, 2, 0.5f), 0.001f)
-        assertEquals(0.3f, PixelAssemble.itemProgress(items, files, 0, 0.3f), 0.001f)
     }
 
     @Test
@@ -231,7 +272,7 @@ class PixelAssembleTest {
     @Test
     fun theWordsOnScreen() {
         assertEquals("Receiving 12 files from Studio PC", PixelAssemble.receivingTitle(12, "Studio PC"))
-        assertEquals("1 of 12 · venice.jpg", PixelAssemble.stepLine(0, 12, "venice.jpg"))
+        assertEquals("1 of 12 · venice.jpg", PixelAssemble.stepLine(1, 12, "venice.jpg"))
         assertEquals("12 files from Studio PC", PixelAssemble.doneTitle(12, "Studio PC"))
     }
 }

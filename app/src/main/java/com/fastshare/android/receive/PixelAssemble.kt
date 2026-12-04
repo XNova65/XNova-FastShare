@@ -86,26 +86,42 @@ object PixelAssemble {
 
     /**
      * Moves the on-screen position (item number plus how built the card is) toward [target] over [dt] seconds.
-     * It never goes back, takes at least about 0.9 s a file, and catches up quickly when files arrive faster.
+     * It never goes back, takes about 0.9 s a card, and speeds up when files arrive faster, but never below 0.35 s a card.
      */
     fun cursorStep(cursor: Float, target: Float, dt: Float): Float {
         if (target <= cursor) return cursor
-        val speed = max(1f / 0.9f, (target - cursor) / 1.2f)
+        val speed = ((target - cursor) / 1.2f).coerceIn(1f / 0.9f, 1f / 0.35f)
         return min(target, cursor + speed * dt)
     }
 
     /** The part of each item's stretch of the cursor spent building its card; the rest is it shrinking into the row. */
     const val BUILD = 0.8f
 
-    /** Where the cursor heads: item [itemIndex] building as its bytes arrive, or past every item once all are saved. */
-    fun target(itemIndex: Int, itemProgress: Float, done: Boolean, count: Int): Float =
-        if (done) count.toFloat() else itemIndex + BUILD * itemProgress.coerceIn(0f, 1f)
-
     /** How built the card at [cursor] is, 0 to 1. */
     fun built(cursor: Float): Float = ((cursor - floor(cursor)) / BUILD).coerceIn(0f, 1f)
 
     /** How far the whole card at [cursor] has shrunk toward the row, 0 to 1. */
     fun shrunk(cursor: Float): Float = ((cursor - floor(cursor) - BUILD) / (1f - BUILD)).coerceIn(0f, 1f)
+
+    /** A photo or a video is built only from its real picture; anything else from its file-type tile. */
+    fun needsPicture(item: Item) = item.kind == FileKind.PHOTO || item.kind == FileKind.VIDEO
+
+    /**
+     * How many cards, in order, may be built: each one's files have all arrived (the first [arrived] files, or all
+     * once [done]) and, for a photo or video, its [pictured] picture is ready. A card waiting holds back those after it.
+     */
+    fun readyCount(items: List<Item>, arrived: Int, done: Boolean, pictured: (Item) -> Boolean): Int {
+        var n = 0
+        for (item in items) {
+            val inFull = done || item.files.all { it < arrived }
+            if (!inFull || (needsPicture(item) && !pictured(item))) break
+            n++
+        }
+        return n
+    }
+
+    /** The "k" of "k of N", worked out as the liquid bar does it. */
+    fun shownIndex(index: Int, fraction: Float, n: Int): Int = if (fraction >= 0.999f) n else index + 1
 
     /** The files as they are shown: each sent folder is one item, named after its top folder. */
     fun items(files: List<FxFile>): List<Item> {
@@ -121,18 +137,6 @@ object PixelAssemble {
             }
         }
         return out
-    }
-
-    /** Which item the [fileIndex]th file belongs to. */
-    fun itemOf(items: List<Item>, fileIndex: Int): Int = items.indexOfFirst { fileIndex in it.files }
-
-    /** How much of the item holding file [fileIndex] has arrived, when that file is [fileFraction] in. */
-    fun itemProgress(items: List<Item>, files: List<FxFile>, fileIndex: Int, fileFraction: Float): Float {
-        val item = items.getOrNull(itemOf(items, fileIndex)) ?: return fileFraction
-        val bytes = item.files.sumOf { files[it].size }
-        if (bytes <= 0) return fileFraction.coerceIn(0f, 1f)
-        val done = item.files.filter { it < fileIndex }.sumOf { files[it].size } + fileFraction * files[fileIndex].size
-        return (done / bytes).coerceIn(0f, 1f)
     }
 
     /** "7 photos · 3 videos · 1 PDF · 1 folder · saved". */
@@ -154,8 +158,8 @@ object PixelAssemble {
 
     fun receivingTitle(n: Int, sender: String) = "Receiving $n files from $sender"
 
-    /** "1 of 12 · venice.jpg", for the [index]th item (from 0). */
-    fun stepLine(index: Int, n: Int, name: String) = "${index + 1} of $n · $name"
+    /** "1 of 12 · venice.jpg"; [k] counts from 1, as the bar shows it. */
+    fun stepLine(k: Int, n: Int, name: String) = "$k of $n · $name"
 
     fun doneTitle(n: Int, sender: String) = "$n files from $sender"
 }
