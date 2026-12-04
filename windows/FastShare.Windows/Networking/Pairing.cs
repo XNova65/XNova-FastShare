@@ -146,8 +146,17 @@ public static class Pairing
         var accepted = await confirm().ConfigureAwait(false);
         await WriteAsync(tls, new PairConfirmMessage("pairConfirm", accepted), cancellationToken).ConfigureAwait(false);
         if (!accepted) return false;
-        var other = await ReadAsync<PairConfirmMessage>(tls, cancellationToken).ConfigureAwait(false);
-        return other.Type == "pairConfirm" && other.Accepted;
+        try
+        {
+            var other = await ReadAsync<PairConfirmMessage>(tls, cancellationToken).ConfigureAwait(false);
+            return other.Type == "pairConfirm" && other.Accepted;
+        }
+        catch (IOException)
+        {
+            // A side that declines sends its "no" and hangs up at once; our own "yes" landing after that can reset the
+            // connection before the "no" is read. Either way the other side didn't confirm, so nothing is saved.
+            return false;
+        }
     }
 
     private static bool IsNonce(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);

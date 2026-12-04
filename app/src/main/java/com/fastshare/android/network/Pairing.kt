@@ -110,7 +110,9 @@ object Pairing {
     private fun exchangeDecision(input: InputStream, output: OutputStream, accepted: Boolean): Boolean {
         write(output, ProtocolMessages.message("pairConfirm") { put("accepted", accepted) })
         if (!accepted) return false
-        val other = read(input)
+        // A side that declines sends its "no" and hangs up at once; our own "yes" landing after that can reset the
+        // connection before the "no" is read. Either way the other side didn't confirm, so nothing is saved.
+        val other = try { read(input) } catch (_: java.io.IOException) { return false }
         return other.string("type") == "pairConfirm" && other.boolean("accepted")
     }
 
