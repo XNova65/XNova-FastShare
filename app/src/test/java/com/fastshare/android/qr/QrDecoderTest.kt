@@ -275,6 +275,8 @@ class QrDecoderTest {
             val times = LongArray(25) {
                 val start = System.nanoTime()
                 val result = QrDecoder.decode(frame, 640, 480)
+                // Within the time bound it may give up (null), but never reads anything wrong.
+                if (name == "code") assertTrue("read \"$result\"", result == null || result == text) else assertNull(result)
                 if (result == text) read++
                 System.nanoTime() - start
             }
@@ -308,6 +310,7 @@ class QrDecoderTest {
             val times = LongArray(15) {
                 val start = System.nanoTime()
                 val result = QrDecoder.decode(frame, 1280, 720, scratch = scratch)
+                if (name == "code") assertTrue("read \"$result\"", result == null || result == text) else assertNull(result)
                 if (result == text) read++
                 System.nanoTime() - start
             }

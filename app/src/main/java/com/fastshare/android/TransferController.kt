@@ -3176,6 +3176,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 runCatching { ask(context, offer, deadline, offerId) }.onFailure { error ->
                     AppLog.w("Couldn't put the accept card up; asking in the notification", error)
                     runCatching { TransferService.notifyIncoming(context, offer, offerId) }
+                        .onFailure { AppLog.w("Couldn't ask in the notification either; FastShare's own sheet still can", it) }
                 }
             }
             timedOut = !latch.await(OFFER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)

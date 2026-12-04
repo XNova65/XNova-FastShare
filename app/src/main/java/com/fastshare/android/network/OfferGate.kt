@@ -57,10 +57,15 @@ class OfferGate(private val now: () -> Long = System::currentTimeMillis) {
         }
     }
 
-    /** The prompt never came up because another request was waiting: no decline is counted, no cool-down starts. */
+    /**
+     * The prompt never came up because another request was waiting: no decline is counted, no cool-down starts, and
+     * the attempt doesn't use up the sender's offers for the minute.
+     */
     @Synchronized
     fun release(sender: String) {
-        entries[sender]?.open = false
+        val entry = entries[sender] ?: return
+        entry.open = false
+        entry.offers.removeLastOrNull()
     }
 
     private companion object {

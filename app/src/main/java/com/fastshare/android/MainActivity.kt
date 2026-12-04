@@ -421,29 +421,29 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
             val sender = offer?.senderFingerprint?.let { fp -> state.nearbyReceivers.firstOrNull { it.certificateFingerprint.equals(fp, ignoreCase = true) } }
                 ?.takeIf { r -> state.trustedDevices.none { it.fingerprint == r.certificateFingerprint } }
             val snap by com.fastshare.android.snap.SnapSettings.prefs.collectAsState()
-            var catching by remember { mutableStateOf(false) }
-            // Any change of offer (answered, stopped, expired, or a new one) ends a catch, so it never accepts the next one.
-            LaunchedEffect(offer) { catching = false }
+            // The catch belongs to the offer it was started for: it shows only while that very offer is on screen, so it
+            // can never accept the next one, not even for a frame.
+            var catchingFor by remember { mutableStateOf<com.fastshare.android.model.IncomingOffer?>(null) }
             IncomingSheet(
                 offer, canTrust = sender != null, onAccept = controller::acceptOffer, onReject = controller::rejectOffer,
                 onAlways = {
                     controller.acceptOffer()
                     sender?.let(controller::pair)
                 },
-                onSnapCatch = if (snap.catchOn) ({ catching = true }) else null,
+                onSnapCatch = if (snap.catchOn) ({ catchingFor = offer }) else null,
                 onBlock = controller::declineAndBlock,
                 senderIsPhone = offer?.senderFingerprint?.let { fp -> state.nearbyReceivers.firstOrNull { it.certificateFingerprint.equals(fp, ignoreCase = true) } }?.isPhone == true,
             )
             // Double Snap: catching a snap-sent file. Accepts only this offer, the one on screen.
-            if (catching && offer != null) {
+            if (offer != null && catchingFor === offer) {
                 val first = offer.files.first()
                 com.fastshare.android.snap.SnapScreen(
                     mode = com.fastshare.android.snap.SnapMode.Catch, peer = offer.senderName,
                     fileLine = "From ${offer.senderName} · " + (if (offer.files.size == 1) first.name else "${offer.files.size} files") + " · " + formatBytes(offer.files.sumOf { it.size }),
                     preview = { PreviewTile(null, first.name, first.mimeType, 140.dp, 24.dp) },
-                    onSuccess = { catching = false; controller.acceptOffer() },
-                    onWithoutSnap = { catching = false; controller.acceptOffer() },
-                    onCancel = { catching = false },
+                    onSuccess = { catchingFor = null; controller.acceptOffer() },
+                    onWithoutSnap = { catchingFor = null; controller.acceptOffer() },
+                    onCancel = { catchingFor = null },
                 )
             }
             // Double Snap: sending after a double snap.

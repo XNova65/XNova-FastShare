@@ -120,4 +120,11 @@ class OfferGateTest {
         org.junit.Assert.assertEquals("declined", Approval.DECLINED.linkAnswer)
         org.junit.Assert.assertEquals("busy", Approval.BUSY.linkAnswer)
     }
+
+    @Test
+    fun busyAttemptsDontUseUpTheSendersAllowance() {
+        // Three offers a minute are allowed; ones turned away only because the phone was busy don't count.
+        repeat(5) { assertTrue("attempt $it", gate.tryOpen("10.0.0.5")); gate.release("10.0.0.5") }
+        assertTrue(gate.tryOpen("10.0.0.5"))
+    }
 }
