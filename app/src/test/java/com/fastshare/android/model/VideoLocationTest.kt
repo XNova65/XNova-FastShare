@@ -480,6 +480,102 @@ class VideoLocationTest {
         assertThrows("a sample changed after the check", java.io.IOException::class.java) { streamed(fine, original = changed) }
     }
 
+    // ---- Joined words, wide text, and the sample tables in full ----
+
+    @Test fun joinedLowercaseWordsAreFound() {
+        // In samples any match only zeroes that sample, so words are matched anywhere.
+        for (text in listOf("{\"gpslatitude\": 48.85, \"gpslongitude\": 2.29}", "geolocation 48.85,2.29", "gpsinfo", "userlocation", "MYGPS")) {
+            assertBlanked(text, withSampleTrack("text", "tx3g", text), text.length)
+        }
+        // Outside the media a match leaves the video out; only loci and location keep to whole words there.
+        for (text in listOf("gpsinfo", "gpslatitude 48.85", "MYGPS", "geolatitude")) {
+            assertTrue(text, plan(ftyp + box("moov", mvhd, videoTrak, box("udta", box("note", latin1(text)))) + mdat).malformed)
+        }
+    }
+
+    @Test fun wideTextSamplesAreSentAsZeros() {
+        val utf16 = "Location: home".toByteArray(Charsets.UTF_16BE)
+        assertBlanked("UTF-16 without a mark", withSamples("text", box("tx3g", ByteArray(8)), listOf(utf16)), utf16.size)
+        val marked = byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + "Hi".toByteArray(Charsets.UTF_16BE)
+        assertBlanked("UTF-16 with a mark", withSamples("text", box("tx3g", ByteArray(8)), listOf(marked)), marked.size)
+    }
+
+    @Test fun aPlaceSplitBetweenTwoSamplesIsFound() {
+        assertBlanked("split", withSampleTrack("text", "tx3g", "at +48.8577", "+002.2950/ now"), "at +48.8577".length + "+002.2950/ now".length)
+    }
+
+    /** A file with one sample track whose samples are laid out in [media] (mdat's payload) as [tables] say, from mdat's payload start. */
+    private fun laidOut(entry: ByteArray, media: ByteArray, handler: String = "text", tables: (Long) -> List<ByteArray>): ByteArray {
+        fun track(base: Long) = box("trak", box("tkhd", ByteArray(84)), box("mdia", handlerBox(handler), box("minf", box("stbl", stsd(entry), *tables(base).toTypedArray()))))
+        val base = (ftyp.size + box("moov", mvhd, videoTrak, track(0)).size + 8).toLong()
+        return ftyp + box("moov", mvhd, videoTrak, track(base)) + box("mdat", media)
+    }
+    private fun stsz(vararg sizes: Int) = box("stsz", ByteArray(4), int32(0), int32(sizes.size.toLong()), *sizes.map { int32(it.toLong()) }.toTypedArray())
+    private fun stsc(vararg runs: Pair<Int, Int>) = box("stsc", ByteArray(4), int32(runs.size.toLong()), *runs.map { int32(it.first.toLong()) + int32(it.second.toLong()) + int32(1) }.toTypedArray())
+    private fun stco(vararg offsets: Long) = box("stco", ByteArray(4), int32(offsets.size.toLong()), *offsets.map { int32(it) }.toTypedArray())
+    private val tx3g = box("tx3g", ByteArray(8))
+
+    /** [file] sent with exactly the bytes from [zeroFrom] (for [count]) as zeros and the rest as it is. */
+    private fun assertSentWithZeros(what: String, file: ByteArray, zeroFrom: Int, count: Int) {
+        val expected = file.copyOf().also { java.util.Arrays.fill(it, zeroFrom, zeroFrom + count, 0) }
+        assertArrayEquals(what, expected, streamed(file))
+    }
+
+    @Test fun severalChunksWithGapsAndSeveralRuns() {
+        // Chunk 1 (two samples), video, chunk 2 (one sample, with a place), video, chunk 3 (two samples).
+        val video = ByteArray(10) { 7 }
+        val media = video + latin1("HelloWorld") + video + latin1("lat=1") + video + latin1("FineDone")
+        val file = laidOut(tx3g, media) { base ->
+            listOf(stsz(5, 5, 5, 4, 4), stsc(1 to 2, 2 to 1, 3 to 2), stco(base + 10, base + 30, base + 45))
+        }
+        val mediaAt = file.size - media.size
+        assertSentWithZeros("only the sample with a place", file, mediaAt + 30, 5)
+    }
+
+    @Test fun compactAndFixedSampleSizes() {
+        val media = latin1("Hellolat=1")
+        val sizes = mapOf(
+            4 to byteArrayOf(0x55),
+            8 to byteArrayOf(5, 5),
+            16 to byteArrayOf(0, 5, 0, 5),
+        )
+        for ((bits, entries) in sizes) {
+            val file = laidOut(tx3g, media) { base ->
+                listOf(box("stz2", ByteArray(4), ByteArray(3), byteArrayOf(bits.toByte()), int32(2), entries), stsc(1 to 2), stco(base))
+            }
+            assertSentWithZeros("stz2 at $bits bits", file, file.size - 5, 5)
+        }
+        val fixed = laidOut(tx3g, media) { base -> listOf(box("stsz", ByteArray(4), int32(5), int32(2)), stsc(1 to 2), stco(base)) }
+        assertSentWithZeros("one size for all", fixed, fixed.size - 5, 5)
+    }
+
+    @Test fun aKeptTextSampleChangedAfterTheCheckIsCaught() {
+        val file = withSampleTrack("text", "tx3g", "Hello", "there")
+        val changed = file.copyOf().also { it[it.size - 33] = 'X'.code.toByte() }
+        assertThrows(java.io.IOException::class.java) { streamed(file, original = changed) }
+    }
+
+    @Test fun sampleTablesThatCantBeTrustedAreRefused() {
+        val media = ByteArray(30) { 'a'.code.toByte() }
+        fun refused(what: String, tables: (Long) -> List<ByteArray>) = assertTrue(what, plan(laidOut(tx3g, media, tables = tables)).malformed)
+        refused("runs out of order") { b -> listOf(stsz(1, 1, 1), stsc(1 to 1, 3 to 1, 2 to 1), stco(b, b + 10, b + 20)) }
+        refused("the same run twice") { b -> listOf(stsz(1, 1), stsc(1 to 1, 1 to 1), stco(b, b + 10)) }
+        refused("chunk 0") { b -> listOf(stsz(1), stsc(0 to 1), stco(b)) }
+        refused("two size tables") { b -> listOf(stsz(1), stsz(2), stsc(1 to 1), stco(b)) }
+        refused("stsz and stz2") { b -> listOf(stsz(1), box("stz2", ByteArray(7), byteArrayOf(8), int32(1), byteArrayOf(1)), stsc(1 to 1), stco(b)) }
+        refused("stco and co64") { b -> listOf(stsz(1), stsc(1 to 1), stco(b), box("co64", ByteArray(4), int32(1), int64(b))) }
+        refused("a width of 0") { b -> listOf(box("stz2", ByteArray(7), byteArrayOf(0), int32(0x7FFFFFFF)), stsc(1 to 1), stco(b)) }
+        // Never read (a format not known here) but still placed: an offset at the very end of the numbers is refused.
+        val djmd = box("djmd", ByteArray(8))
+        assertTrue("an offset that overflows", plan(laidOut(djmd, media, handler = "meta") { _ ->
+            listOf(stsz(5), stsc(1 to 1), box("co64", ByteArray(4), int32(1), int64(Long.MAX_VALUE - 2)))
+        }).malformed)
+        val many = 1_000_001
+        assertTrue("more than a million samples", plan(laidOut(djmd, ByteArray(many), handler = "meta") { b ->
+            listOf(box("stsz", ByteArray(4), int32(1), int32(many.toLong())), stsc(1 to many), stco(b))
+        }).malformed)
+    }
+
     // ---- A real recording (made with the emulator's screenrecord, so MPEG4Writer's own layout) ----
 
     private val recording: ByteArray get() = javaClass.getResourceAsStream("/video/screenrecord.mp4")!!.use { it.readBytes() }

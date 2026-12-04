@@ -100,6 +100,10 @@ object VideoLocation {
     /** Samples of text and metadata tracks bigger than this in all are not read: such a video is left out. */
     private const val MAX_SAMPLES = 16L * 1024 * 1024
     private const val MAX_DEPTH = 12
+    /** Samples in one track above this: not listed (each is held in memory), and the video is left out. */
+    private const val MAX_SAMPLE_COUNT = 1_000_000L
+    /** Bytes either side of where two text samples meet, checked together for a place split between them. */
+    private const val SEAM = 32
 
     private fun code(text: String): Int = text.toByteArray(Charsets.ISO_8859_1).let { int(it, 0) }
 
@@ -156,6 +160,8 @@ object VideoLocation {
     }
     private val STSZ = code("stsz"); private val STZ2 = code("stz2"); private val STSC = code("stsc")
     private val STCO = code("stco"); private val CO64 = code("co64")
+    /** The tables that say where a track's samples are. */
+    private val LOCATING_TABLES = setOf(STSZ, STZ2, STSC, STCO, CO64)
     /** Sample kinds that carry GPS: GoPro's metadata and camera motion metadata. */
     private val GPS_SAMPLES = setOf(code("gpmd"), code("camm"))
     private val FREE_NAME = "free".toByteArray(Charsets.ISO_8859_1)
@@ -248,35 +254,64 @@ object VideoLocation {
             val run = runs.lastOrNull()
             if (run != null && run.last().range.last + 1 == sample.range.first) run.add(sample) else runs.add(mutableListOf(sample))
         }
+        /** A run read and judged, held until the seam with the next run is checked. */
+        class Judged(val start: Long, val bytes: ByteArray, val run: List<Sample>, val fine: BooleanArray) {
+            fun from(i: Int) = (run[i].range.first - start).toInt()
+            fun length(i: Int) = (run[i].range.last - run[i].range.first + 1).toInt()
+            fun head(i: Int) = bytes.copyOfRange(from(i), from(i) + minOf(SEAM, length(i)))
+            fun tail(i: Int) = bytes.copyOfRange(from(i) + length(i) - minOf(SEAM, length(i)), from(i) + length(i))
+        }
+        /** Two text samples next to each other in the file, both fine alone: a place split between them zeroes both. */
+        fun seam(a: Judged, i: Int, b: Judged, j: Int) {
+            if (a.run[i].kind != Kind.TEXT || b.run[j].kind != Kind.TEXT || !a.fine[i] || !b.fine[j]) return
+            if (located(a.tail(i) + b.head(j), emptyList(), sample = true) != null) {
+                a.fine[i] = false
+                b.fine[j] = false
+            }
+        }
+        fun finish(judged: Judged) {
+            var keptFrom = -1
+            var keptTo = -1
+            fun keep() {
+                if (keptFrom >= 0) kept.add(Region(judged.start + keptFrom, (keptTo - keptFrom).toLong(), false, sha256(judged.bytes.copyOfRange(keptFrom, keptTo)), emptyList()))
+                keptFrom = -1
+            }
+            judged.run.indices.forEach { i ->
+                if (judged.fine[i]) {
+                    if (keptFrom < 0) keptFrom = judged.from(i)
+                    keptTo = judged.from(i) + judged.length(i)
+                } else {
+                    keep()
+                    blank.add(judged.run[i].range)
+                }
+            }
+            keep()
+        }
         if (runs.isNotEmpty()) {
             val source = open()
+            var held: Judged? = null
             runs.forEach { run ->
                 val start = run.first().range.first
                 val bytes = source.readAt(start, (run.last().range.last - start + 1).toInt()) ?: throw Malformed("cut short")
-                var keptFrom = -1
-                var keptTo = -1
-                fun keep() {
-                    if (keptFrom >= 0) kept.add(Region(start + keptFrom, (keptTo - keptFrom).toLong(), false, sha256(bytes.copyOfRange(keptFrom, keptTo)), emptyList()))
-                    keptFrom = -1
-                }
-                run.forEach { sample ->
-                    val from = (sample.range.first - start).toInt()
-                    val length = (sample.range.last - sample.range.first + 1).toInt()
-                    val fine = when (sample.kind) {
-                        Kind.TEXT -> located(bytes.copyOfRange(from, from + length), emptyList()) == null
+                val fine = BooleanArray(run.size)
+                val judged = Judged(start, bytes, run, fine)
+                run.forEachIndexed { i, sample ->
+                    val from = judged.from(i)
+                    val length = judged.length(i)
+                    fine[i] = when (sample.kind) {
+                        Kind.TEXT -> !wide(bytes, from, length) && located(bytes.copyOfRange(from, from + length), emptyList(), sample = true) == null
                         Kind.ANDROID -> androidShape(bytes, from, length)
                         Kind.ZERO -> false
                     }
-                    if (fine) {
-                        if (keptFrom < 0) keptFrom = from
-                        keptTo = from + length
-                    } else {
-                        keep()
-                        blank.add(sample.range)
-                    }
                 }
-                keep()
+                for (i in 1 until run.size) seam(judged, i - 1, judged, i)
+                held?.let { previous ->
+                    seam(previous, previous.run.lastIndex, judged, 0)
+                    finish(previous)
+                }
+                held = judged
             }
+            held?.let(::finish)
         }
         val zeros = ArrayList<LongRange>()
         blank.sortedBy { it.first }.forEach { range ->
@@ -288,7 +323,8 @@ object VideoLocation {
 
     /**
      * Android's binary metadata, judged by its shape: the mark, then exactly as many 8-byte values as the count says.
-     * Numbers only, so not searched for words (random values would match by chance).
+     * Numbers only, so not searched for words (random values would match by chance). By design any 8-byte values pass:
+     * an app writing the same mark could carry coordinates this way, and they would be sent.
      */
     private fun androidShape(bytes: ByteArray, from: Int, length: Int): Boolean {
         fun starts(mark: ByteArray) = length >= mark.size && mark.indices.all { bytes[from + it] == mark[it] }
@@ -369,7 +405,16 @@ object VideoLocation {
                 }
                 else -> if (BINARY[type]?.contains(parent) == true) {
                     if (end > payload) binary.add(payload until end)
-                    if (parent == STBL) track?.tables?.put(type, payload until end)
+                    if (parent == STBL) track?.let { t ->
+                        // One table of each: a second one (or stsz with stz2, stco with co64) leaves which one counts unclear.
+                        val same = when (type) {
+                            STSZ, STZ2 -> listOf(STSZ, STZ2)
+                            STCO, CO64 -> listOf(STCO, CO64)
+                            else -> listOf(type)
+                        }
+                        if (type in LOCATING_TABLES && same.any { it in t.tables }) throw Malformed("a sample table twice")
+                        t.tables[type] = payload until end
+                    }
                 }
             }
         }
@@ -394,8 +439,8 @@ object VideoLocation {
                     need(12)
                     val fixed = u32(payload + 4)
                     val count = u32(payload + 8)
+                    if (count > MAX_SAMPLE_COUNT) throw Malformed("too many samples")
                     t.sizes = if (fixed != 0L) {
-                        if (count > MAX_SAMPLES) throw Malformed("too many samples")
                         LongArray(count.toInt()) { fixed }
                     } else {
                         need(12 + count * 4)
@@ -405,7 +450,9 @@ object VideoLocation {
                 STZ2 -> {
                     need(12)
                     val bits = bytes[payload + 7].toInt() and 0xFF
+                    if (bits != 4 && bits != 8 && bits != 16) throw Malformed("a sample size width")
                     val count = u32(payload + 8)
+                    if (count > MAX_SAMPLE_COUNT) throw Malformed("too many samples")
                     need(12 + (count * bits + 7) / 8)
                     t.sizes = LongArray(count.toInt()) { i ->
                         when (bits) {
@@ -419,18 +466,25 @@ object VideoLocation {
                 STSC -> {
                     need(8)
                     val count = u32(payload + 4)
+                    if (count > MAX_SAMPLE_COUNT) throw Malformed("too many chunk runs")
                     need(8 + count * 12)
-                    t.chunkRuns = List(count.toInt()) { u32(payload + 8 + it * 12) to u32(payload + 12 + it * 12) }
+                    val runs = List(count.toInt()) { u32(payload + 8 + it * 12) to u32(payload + 12 + it * 12) }
+                    // Runs start at chunk 1 and go strictly up; any other order would be read differently by a player.
+                    if (runs.firstOrNull()?.first?.let { it != 1L } == true) throw Malformed("chunk runs don't start at 1")
+                    if (runs.zipWithNext().any { (a, b) -> b.first <= a.first }) throw Malformed("chunk runs out of order")
+                    t.chunkRuns = runs
                 }
                 STCO -> {
                     need(8)
                     val count = u32(payload + 4)
+                    if (count > MAX_SAMPLE_COUNT) throw Malformed("too many chunks")
                     need(8 + count * 4)
                     t.offsets = LongArray(count.toInt()) { u32(payload + 8 + it * 4) }
                 }
                 CO64 -> {
                     need(8)
                     val count = u32(payload + 4)
+                    if (count > MAX_SAMPLE_COUNT) throw Malformed("too many chunks")
                     need(8 + count * 8)
                     t.offsets = LongArray(count.toInt()) { long(bytes.copyOfRange(payload + 8 + it * 8, payload + 16 + it * 8)) }
                 }
@@ -445,16 +499,20 @@ object VideoLocation {
             val offsets = t.offsets ?: throw Malformed("a track without chunk offsets")
             val ranges = ArrayList<LongRange>()
             var sample = 0
+            var run = -1 // the runs go strictly up (checked when read), so the one for each chunk is found going forwards
             for (chunk in offsets.indices) {
                 val number = chunk + 1L
-                val perChunk = runs.lastOrNull { it.first <= number }?.second ?: throw Malformed("a chunk without samples")
+                while (run + 1 < runs.size && runs[run + 1].first <= number) run++
+                val perChunk = runs.getOrNull(run)?.second ?: throw Malformed("a chunk without samples")
                 var at = offsets[chunk]
+                if (at < 0) throw Malformed("a chunk outside the file")
                 repeat(perChunk.coerceAtMost(sizes.size.toLong()).toInt()) {
                     if (sample >= sizes.size) return@repeat
                     val size = sizes[sample++]
                     if (size > MAX_SAMPLES) throw Malformed("too many samples")
-                    if (size > 0) ranges.add(at until at + size)
-                    at += size
+                    val next = try { Math.addExact(at, size) } catch (_: ArithmeticException) { throw Malformed("a sample past the largest place") }
+                    if (size > 0) ranges.add(at until next)
+                    at = next
                 }
                 if (sample >= sizes.size) break
             }
@@ -610,19 +668,42 @@ object VideoLocation {
      * The last check, after cleaning: anything outside the number tables that still looks like a place (a place box, the
      * words GPS, location or ISO6709, or ISO 6709 text). Says what it found, or null.
      */
-    private fun located(bytes: ByteArray, skip: List<IntRange>): String? {
+    /**
+     * [sample]: a text sample, where a match only zeroes that sample, so every word is matched anywhere (gpsinfo,
+     * geolocation). Otherwise the details, where a match leaves the video out: there 'loci' and 'location' count only as
+     * whole words, so velocity and allocation don't.
+     */
+    private fun located(bytes: ByteArray, skip: List<IntRange>, sample: Boolean = false): String? {
         val copy = bytes.copyOf()
         skip.forEach { java.util.Arrays.fill(copy, it.first, it.last + 1, 0) }
         val text = String(copy, Charsets.ISO_8859_1)
         if (text.contains("\u00A9xyz")) return "a place box is left"
-        PLACE_WORD.findAll(text).firstOrNull { whole(text, it.range) }?.let { return "\"${it.value}\" is left" }
+        val lower = text.lowercase()
+        (if (sample) SAMPLE_WORDS else DETAIL_WORDS).firstOrNull { lower.contains(it) }?.let { return "\"$it\" is left" }
+        if (!sample) WHOLE_WORD.findAll(text).firstOrNull { whole(text, it.range) }?.let { return "\"${it.value}\" is left" }
         if (LAT_LON.containsMatchIn(text)) return "a latitude or longitude is left"
         if (ISO6709.containsMatchIn(text)) return "a place written as text is left"
         return null
     }
 
-    /** Words that name a place, and the place box 'loci'. Found only as whole words (see [whole]). */
-    private val PLACE_WORD = Regex("(?i)(?:gps|location|iso6709|latitude|longitude|loci)s?")
+    private val SAMPLE_WORDS = listOf("gps", "location", "iso6709", "latitude", "longitude", "loci")
+    private val DETAIL_WORDS = listOf("gps", "iso6709", "latitude", "longitude")
+    /** In the details, 'loci' and 'location' only as whole words (see [whole]). */
+    private val WHOLE_WORD = Regex("(?i)(?:location|loci)s?")
+
+    /** Text that isn't one byte a letter (UTF-16 with or without its mark) can't be matched as words: sent as zeros. */
+    private fun wide(bytes: ByteArray, from: Int, length: Int): Boolean {
+        fun letter(at: Int) = bytes[at].toInt().toChar().let { it in 'A'..'Z' || it in 'a'..'z' }
+        for (i in from until from + length) {
+            val b = bytes[i].toInt() and 0xFF
+            if (i + 1 < from + length) {
+                val next = bytes[i + 1].toInt() and 0xFF
+                if ((b == 0xFE && next == 0xFF) || (b == 0xFF && next == 0xFE)) return true
+            }
+            if (b == 0 && i > from && i + 1 < from + length && letter(i - 1) && letter(i + 1)) return true
+        }
+        return false
+    }
     private val LAT_LON = Regex("(?i)(?<![a-z])(?:lat|lon|lng)\\s*[=:]\\s*[+-]?\\d")
 
     /**
