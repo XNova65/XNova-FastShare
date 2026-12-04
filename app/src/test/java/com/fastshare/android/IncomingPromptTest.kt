@@ -48,9 +48,10 @@ class IncomingPromptTest {
         assertEquals("The sender stopped waiting. Ask them to send again.", IncomingPrompt.stoppedMessage(""))
     }
 
+
     @Test
-    fun anAnswerOnlyCountsWhileTheOfferIsStillWaiting() {
-        assertEquals(true, IncomingPrompt.answerIsStale(offerWaiting = false))
-        assertEquals(false, IncomingPrompt.answerIsStale(offerWaiting = true))
+    fun theLockScreenVersionsNameNoSender() {
+        assertEquals("A send request", IncomingPrompt.PUBLIC_REQUEST)
+        assertEquals("A send request expired", IncomingPrompt.PUBLIC_EXPIRED)
     }
 }

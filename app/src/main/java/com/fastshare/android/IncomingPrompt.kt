@@ -42,6 +42,10 @@ object IncomingPrompt {
     /** Said when Accept or Decline is tapped on an offer that has already expired, rather than nothing at all. */
     fun stoppedMessage(sender: String): String = "${stoppedTitle(sender)}. $STOPPED_LINE"
 
-    /** An Accept or Decline tapped when no offer is waiting any more (it expired, or was already answered). */
-    fun answerIsStale(offerWaiting: Boolean): Boolean = !offerWaiting
+
+    /** What a locked phone shows of a request: no sender name. */
+    const val PUBLIC_REQUEST = "A send request"
+
+    /** What a locked phone shows of a request that expired: no sender name. */
+    const val PUBLIC_EXPIRED = "A send request expired"
 }

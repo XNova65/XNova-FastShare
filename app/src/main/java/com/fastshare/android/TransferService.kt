@@ -349,6 +349,8 @@ class TransferService : Service() {
                 .addAction(0, "Accept", serviceAction(context, ACTION_ACCEPT, 3))
             // Only for a device that isn't paired: a paired one is removed from My devices instead.
             if (!offer.paired && offer.senderFingerprint != null) builder.addAction(0, "Decline and block", serviceAction(context, ACTION_BLOCK, 4))
+            // Locked, only that a request came: who sent it stays private.
+            builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(publicVersion(context, IncomingPrompt.PUBLIC_REQUEST))
             val notification = builder.build()
             context.getSystemService(NotificationManager::class.java).notify(INCOMING_ID, notification)
         }
@@ -436,9 +438,18 @@ class TransferService : Service() {
                 .setContentIntent(openAppIntent(context))
                 .setAutoCancel(true)
                 .setTimeoutAfter(10 * 60_000L)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion(context, IncomingPrompt.PUBLIC_EXPIRED))
                 .build()
             context.getSystemService(NotificationManager::class.java).notify(INCOMING_ID, notification)
         }
+
+        /** The lock-screen stand-in for a request notification: FastShare's icon and [title], nothing about the sender. */
+        private fun publicVersion(context: Context, title: String) =
+            NotificationCompat.Builder(context, CHANNEL_TRANSFERS)
+                .setSmallIcon(com.fastshare.android.R.drawable.ic_stat_fastshare).setColor(0xFF7C5CFF.toInt())
+                .setContentTitle(title)
+                .build()
 
         fun clearPrompts(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java)
