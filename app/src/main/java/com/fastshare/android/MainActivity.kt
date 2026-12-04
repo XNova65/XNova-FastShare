@@ -626,30 +626,28 @@ private fun SendTab(
         FilesCard(state.selectedFiles, enabled = !state.busy && state.doneTitle == null, onPick, controller::clearSelection,
             controller::removeSelected, controller::removeSelectedFolder,
             note = state.leftOutNote, onCloseNote = controller::closeLeftOutNote, onLocationSettings = onLocationSettings)
+        // 29 · A: Folder, Contact and Clipboard as one row of glass pills right under Choose files.
+        val pickContact = rememberContactPicker(controller)
+        val chips = sendChipsFor(noFiles = state.selectedFiles.isEmpty(), busy = state.busy,
+            contactDraft = state.contactDraft != null, paired = state.trustedDevices.isNotEmpty())
+        // The last pills shown stay in the row while it slides away, so it doesn't go empty first.
+        val lastChips = remember { androidx.compose.runtime.mutableStateOf(chips) }
+        if (chips.isNotEmpty()) lastChips.value = chips
+        AnimatedVisibility(chips.isNotEmpty()) {
+            SendChipsRow(lastChips.value, onTap = { chip ->
+                when (chip) {
+                    SendChip.Folder -> onPickFolder()
+                    SendChip.Contact -> pickContact()
+                    // The app has focus here, so it may read the clipboard; the text goes to the paired device last sent to.
+                    SendChip.Clipboard -> {
+                        val text = runCatching { ClipboardSendActivity.copiedText(context) }.getOrNull()
+                        android.widget.Toast.makeText(context, controller.sendClipboard(text), android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            })
+        }
         state.contactDraft?.let { ContactDraftCard(it, state.contactDraftComplete, controller) }
         com.fastshare.android.tap.TapToShare(state)
-        AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy) {
-            androidx.compose.material3.TextButton(onClick = onPickFolder, modifier = Modifier.fillMaxWidth()) {
-                Text("Send a whole folder instead", color = MaterialTheme.colorScheme.primary)
-            }
-        }
-        val pickContact = rememberContactPicker(controller)
-        AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy && state.contactDraft == null) {
-            SendContactButton(pickContact)
-        }
-        AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy && state.trustedDevices.isNotEmpty()) {
-            // The app has focus here, so it may read the clipboard; the text goes to the paired device last sent to.
-            val context = LocalContext.current
-            androidx.compose.material3.TextButton(
-                onClick = {
-                    val text = runCatching { ClipboardSendActivity.copiedText(context) }.getOrNull()
-                    android.widget.Toast.makeText(context, controller.sendClipboard(text), android.widget.Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Send clipboard", color = MaterialTheme.colorScheme.primary)
-            }
-        }
         if (rememberSlowWifi()) SlowWifiCard()
         DevicesCard(state, controller, onAdd = onPick, rowModifier = nearbyRow)
         val active = state.activeDeviceId != null
