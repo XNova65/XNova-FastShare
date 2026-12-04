@@ -197,14 +197,6 @@ fun rememberContactPicker(controller: TransferController): () -> Unit {
     }
 }
 
-/** "Send a contact" under Choose files. */
-@Composable
-fun SendContactButton(onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Text("Send a contact", color = MaterialTheme.colorScheme.primary)
-    }
-}
-
 /** The picked contact with the parts to send ticked (the address is not, unless chosen), then Choose a device. */
 @Composable
 fun ContactDraftCard(card: ContactCard, complete: Boolean, controller: TransferController) {
