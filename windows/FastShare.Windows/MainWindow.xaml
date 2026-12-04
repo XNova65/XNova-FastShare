@@ -107,7 +107,7 @@
                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Button x:Name="Tile" Tag="{Binding}" Click="Device_Click" Loaded="DeviceTile_Loaded" Cursor="Hand" Width="128" Margin="0,0,6,8" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Ink}" Opacity="{Binding Look.TileOpacity}">
+                            <Button x:Name="Tile" Tag="{Binding}" Click="Device_Click" Loaded="DeviceTile_Loaded" Cursor="Hand" AutomationProperties.Name="{Binding Title, StringFormat=Send to {0}}" Width="128" Margin="0,0,6,8" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Ink}" Opacity="{Binding Look.TileOpacity}">
                                 <Button.Template>
                                     <ControlTemplate TargetType="Button">
                                         <Border x:Name="Face" Background="Transparent" CornerRadius="16" Padding="6,10" RenderTransformOrigin="0.5,0.5">
@@ -257,9 +257,9 @@
                 </ItemsControl>
                 <TextBlock Style="{StaticResource OnScene}" x:Name="DoneTitle" FontSize="30" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,22,0,0" />
                 <TextBlock Style="{StaticResource OnSceneMuted}" Text="Every file passed its integrity check" FontSize="14" HorizontalAlignment="Center" Margin="0,4,0,20" />
-                <UniformGrid Columns="3">
-                    <Border Style="{StaticResource GlassPanel}" CornerRadius="20" Margin="0,0,8,0" Padding="10,16"><StackPanel><TextBlock x:Name="StatSpeed" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" /><TextBlock Text="Average" Foreground="{StaticResource Muted}" FontSize="13" HorizontalAlignment="Center" Margin="0,4,0,0" /></StackPanel></Border>
-                    <Border Style="{StaticResource GlassPanel}" CornerRadius="20" Margin="4,0" Padding="10,16"><StackPanel><TextBlock x:Name="StatTime" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" /><TextBlock Text="Time" Foreground="{StaticResource Muted}" FontSize="13" HorizontalAlignment="Center" Margin="0,4,0,0" /></StackPanel></Border>
+                <UniformGrid x:Name="StatGrid" Columns="3">
+                    <Border x:Name="StatSpeedTile" Style="{StaticResource GlassPanel}" CornerRadius="20" Margin="0,0,8,0" Padding="10,16"><StackPanel><TextBlock x:Name="StatSpeed" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" /><TextBlock Text="Average" Foreground="{StaticResource Muted}" FontSize="13" HorizontalAlignment="Center" Margin="0,4,0,0" /></StackPanel></Border>
+                    <Border x:Name="StatTimeTile" Style="{StaticResource GlassPanel}" CornerRadius="20" Margin="4,0" Padding="10,16"><StackPanel><TextBlock x:Name="StatTime" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" /><TextBlock Text="Time" Foreground="{StaticResource Muted}" FontSize="13" HorizontalAlignment="Center" Margin="0,4,0,0" /></StackPanel></Border>
                     <Border Style="{StaticResource GlassPanel}" CornerRadius="20" Margin="8,0,0,0" Padding="10,16"><StackPanel><TextBlock x:Name="StatSize" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" /><TextBlock Text="Size" Foreground="{StaticResource Muted}" FontSize="13" HorizontalAlignment="Center" Margin="0,4,0,0" /></StackPanel></Border>
                 </UniformGrid>
                 <WrapPanel HorizontalAlignment="Center" Margin="-6,22,-6,-4">

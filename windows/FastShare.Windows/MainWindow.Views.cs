@@ -208,13 +208,15 @@ public partial class MainWindow
         DonePillText.Text = received ? $"Received from {peer}" : $"Delivered to {peer}";
         DoneGrid.ItemsSource = rows.Take(6).ToArray();
         DoneTitle.Text = $"{(received ? "Received" : "Sent")} {Plural(paths.Count, "file")}";
-        // First byte to last byte when the progress reports saw it (the phone measures the same), else the whole send.
-        long moved = bytes;
-        if (_lastMoved is { } window && window.Seconds > 0.2 && window.Total == bytes) { seconds = window.Seconds; moved = window.Moved; }
+        // First byte to last byte when the progress reports saw it (the phone measures the same), however short: the
+        // whole send also counts connecting and the wait for Accept. Too quick to time: "Under 1 s" and no speed tile.
+        var (speed, time) = Ui.DoneNumbers.For(bytes, seconds, _lastMoved);
         _lastMoved = null;
-        var average = seconds is > 0.05 ? Ui.Sizes.AverageMegabytesPerSecond(bytes, moved, seconds.Value) : 0;
-        StatSpeed.Text = seconds is > 0.05 ? FormatSpeed((long)(average * 1e6)) : "Instant";
-        StatTime.Text = seconds is { } s ? (s < 1 ? "Under 1 s" : $"{s:0.0} s") : "–";
+        StatSpeed.Text = speed ?? "";
+        StatSpeedTile.Visibility = speed is null ? Visibility.Collapsed : Visibility.Visible;
+        StatGrid.Columns = speed is null ? 2 : 3;
+        StatTimeTile.Margin = speed is null ? new Thickness(0, 0, 4, 0) : new Thickness(4, 0, 4, 0);
+        StatTime.Text = time;
         StatSize.Text = FormatBytes(bytes);
         DonePrimary.Content = received ? "Open folder" : "Send more";
         DoneCaption.Text = received ? $"Saved to {_doneFolder}. Click a picture to open it." : "Click a picture to open it.";
