@@ -106,6 +106,7 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import com.fastshare.android.model.ShareTargets
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -133,6 +134,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -378,9 +380,15 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).imePadding()) {
                 TopBar(onQr = { cameraPermission.launch(Manifest.permission.CAMERA) }, onSettings = { showSettings = true },
                     narrow = layout.narrow, modifier = Modifier.align(Alignment.CenterHorizontally))
+                // The tab bar floats over the bottom of the tab, so content shows through its glass while scrolling;
+                // its measured height goes to the tab as room at the end of the scroll, so nothing stays hidden under it.
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                var barSpace by remember { mutableStateOf(0.dp) }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                CompositionLocalProvider(LocalBottomBarSpace provides barSpace) {
                 AnimatedContent(
                     targetState = tab,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
                         val forward = targetState > initialState
                         (slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)) { width -> if (forward) width / 5 else -width / 5 } +
@@ -396,7 +404,10 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
                         else -> HistoryTab(state)
                     }
                 }
-                TabBar(tab, { tab = it }, layout)
+                }
+                TabBar(tab, { tab = it }, layout,
+                    Modifier.align(Alignment.BottomCenter).onSizeChanged { barSpace = with(density) { it.height.toDp() } })
+                }
             }
             val context = LocalContext.current
             AnimatedVisibility(showsDevelop(state), enter = fadeIn(tween(320)), exit = fadeOut(tween(260))) {
@@ -473,76 +484,70 @@ private val TabNames = listOf("Send", "Receive", "History")
 private val TabGlyphs = listOf(Glyphs.Send, Glyphs.Receive, Glyphs.Clock)
 
 /**
- * The three tabs. As always on a phone; floating under the content column on a wide window; and thin (icon and label on
- * one line) on a short one, so a phone held sideways keeps room for content.
+ * The three tabs, as a floating glass capsule over the content (Penpot "27 · 1"): inset 16 dp from the sides, fully
+ * round, clear of the gesture bar, and never wider than the content column. A short window (a phone held sideways)
+ * gets a thin capsule instead, icon and label on one line, so it keeps room for content.
  */
 @Composable
-private fun TabBar(tab: Int, onTab: (Int) -> Unit, layout: ScreenLayout) {
+private fun TabBar(tab: Int, onTab: (Int) -> Unit, layout: ScreenLayout, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    if (layout.thinBottomBar) {
-        Row(
-            Modifier.fillMaxWidth().glass(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).navigationBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 4.dp).selectableGroup(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TabNames.forEachIndexed { i, name ->
-                val selected = tab == i
-                Box(
-                    Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
-                        .selectable(selected, role = androidx.compose.ui.semantics.Role.Tab) { onTab(i) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val tint = if (selected) Color(0xFF101830) else colors.onSurfaceVariant
-                    val weight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                    if (layout.thinBarSideBySide) Row(
-                        Modifier.clip(CircleShape).background(if (selected) Color.White else Color.Transparent).padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    val thin = layout.thinBottomBar
+    Box(
+        modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = if (thin) 6.dp else 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val capsule = Modifier.widthIn(max = ScreenLayout.CONTENT_MAX_DP.dp).fillMaxWidth().glass(CircleShape)
+        if (thin) {
+            Row(capsule.padding(horizontal = 6.dp, vertical = 3.dp).selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+                TabNames.forEachIndexed { i, name ->
+                    val selected = tab == i
+                    Box(
+                        Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
+                            .selectable(selected, role = androidx.compose.ui.semantics.Role.Tab) { onTab(i) },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(TabGlyphs[i], null, Modifier.size(18.dp), tint = tint)
-                        Text(name, color = tint, fontSize = 13.sp, fontWeight = weight, maxLines = 1, softWrap = false)
-                    } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        // Too narrow for icon and label side by side: the label goes under a small icon, still in a thin bar.
-                        Box(Modifier.clip(CircleShape).background(if (selected) Color.White else Color.Transparent).padding(horizontal = 12.dp, vertical = 2.dp)) {
+                        val tint = if (selected) Color(0xFF101830) else colors.onSurfaceVariant
+                        val weight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        if (layout.thinBarSideBySide) Row(
+                            Modifier.clip(CircleShape).background(if (selected) Color.White else Color.Transparent).padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             Icon(TabGlyphs[i], null, Modifier.size(18.dp), tint = tint)
+                            Text(name, color = tint, fontSize = 13.sp, fontWeight = weight, maxLines = 1, softWrap = false)
+                        } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            // Too narrow for icon and label side by side: the label goes under a small icon, still in a thin bar.
+                            Box(Modifier.clip(CircleShape).background(if (selected) Color.White else Color.Transparent).padding(horizontal = 12.dp, vertical = 2.dp)) {
+                                Icon(TabGlyphs[i], null, Modifier.size(18.dp), tint = tint)
+                            }
+                            FitText(name, 11.sp, color = if (selected) Color.White else colors.onSurfaceVariant, weight = weight)
                         }
-                        FitText(name, 11.sp, color = if (selected) Color.White else colors.onSurfaceVariant, weight = weight)
                     }
                 }
             }
+            return@Box
         }
-        return
-    }
-    val floating = layout.floatingBottomBar
-    Box(Modifier.fillMaxWidth().then(if (floating) Modifier.navigationBarsPadding().padding(bottom = 12.dp) else Modifier), contentAlignment = Alignment.Center) {
-        NavigationBar(
-            modifier = if (floating) Modifier.widthIn(max = (ScreenLayout.CONTENT_MAX_DP + 32).dp).padding(horizontal = 16.dp).glass(RoundedCornerShape(28.dp))
-                else Modifier.glass(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)),
-            containerColor = Color.Transparent, tonalElevation = 0.dp,
-            windowInsets = if (floating) WindowInsets(0) else androidx.compose.material3.NavigationBarDefaults.windowInsets,
-        ) {
-            // Drawn here rather than with NavigationBarItem, so the selected tab is a true capsule (fully round ends).
-            Row(Modifier.fillMaxWidth().selectableGroup()) {
-                TabNames.forEachIndexed { i, name ->
-                    val selected = tab == i
-                    val pill by animateColorAsState(if (selected) Color.White else Color.Transparent, label = "tabPill")
-                    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                    Column(
-                        Modifier.weight(1f).heightIn(min = 64.dp)
-                            .selectable(selected, interactionSource = press, indication = null,
-                                role = androidx.compose.ui.semantics.Role.Tab) { onTab(i) },
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+        // Drawn here rather than with NavigationBar items, so the selected tab is a true capsule (fully round ends).
+        Row(capsule.heightIn(min = 78.dp).padding(horizontal = 8.dp, vertical = 6.dp).selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+            TabNames.forEachIndexed { i, name ->
+                val selected = tab == i
+                val pill by animateColorAsState(if (selected) Color.White else Color.Transparent, label = "tabPill")
+                val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                Column(
+                    Modifier.weight(1f).heightIn(min = 64.dp)
+                        .selectable(selected, interactionSource = press, indication = null,
+                            role = androidx.compose.ui.semantics.Role.Tab) { onTab(i) },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                ) {
+                    Box(
+                        Modifier.size(width = 68.dp, height = 34.dp).clip(CircleShape)
+                            .indication(press, androidx.compose.material3.ripple()).background(pill),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            Modifier.size(width = 68.dp, height = 34.dp).clip(CircleShape)
-                                .indication(press, androidx.compose.material3.ripple()).background(pill),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(TabGlyphs[i], null, Modifier.size(24.dp), tint = if (selected) Color(0xFF101830) else colors.onSurfaceVariant)
-                        }
-                        Text(name, Modifier.padding(top = 4.dp), color = if (selected) Color.White else colors.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1, softWrap = false)
+                        Icon(TabGlyphs[i], null, Modifier.size(24.dp), tint = if (selected) Color(0xFF101830) else colors.onSurfaceVariant)
                     }
+                    Text(name, Modifier.padding(top = 4.dp), color = if (selected) Color.White else colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -583,7 +588,8 @@ private fun Card(modifier: Modifier = Modifier, radius: Int = 24, content: @Comp
 @Composable
 private fun SendTab(state: UiState, controller: TransferController, onPick: () -> Unit, onPickFolder: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).contentColumn(),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(bottom = LocalBottomBarSpace.current).contentColumn(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val choosing = !state.busy && state.multiSend?.running != true
@@ -1195,7 +1201,8 @@ private fun ReceiveTab(state: UiState, controller: TransferController, onSeeAll:
         }
     }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).contentColumn(),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(bottom = LocalBottomBarSpace.current).contentColumn(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // The code card (mockups 26 · 8 and 27) takes the hero card's place while it is up.

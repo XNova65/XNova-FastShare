@@ -85,6 +85,12 @@ val LocalBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 val LocalScreenLayout = androidx.compose.runtime.compositionLocalOf { com.fastshare.android.model.ScreenLayout(400, 800) }
 
 /**
+ * How much of the bottom of a tab the floating tab bar covers (the bar, its gap and the gesture bar). Each tab's
+ * scrolling content ends with this much room, so its last card scrolls fully clear of the bar.
+ */
+val LocalBottomBarSpace = androidx.compose.runtime.compositionLocalOf { 0.dp }
+
+/**
  * Full-screen backdrop behind every screen: the first photo being shared when there is one, so the
  * glass floats over real content, otherwise a dusk scene drawn once at start. Blurring is done once
  * by scaling the image down and back up, so the frosted panels cost nothing per frame.

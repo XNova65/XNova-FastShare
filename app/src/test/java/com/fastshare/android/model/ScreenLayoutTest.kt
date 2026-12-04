@@ -28,7 +28,7 @@ class ScreenLayoutTest {
             assertFalse(layout.short)
             assertFalse(layout.narrow)
             assertFalse(layout.thinBottomBar)
-            assertFalse(layout.floatingBottomBar)
+            assertTrue(layout.floatingBottomBar)
             assertFalse(layout.heroBeside)
             assertTrue(layout.roomy)
         }
@@ -74,7 +74,24 @@ class ScreenLayoutTest {
         val tablet = ScreenLayout.from(800f, 1280f)
         assertEquals(600, ScreenLayout.CONTENT_MAX_DP)
         assertTrue(tablet.floatingBottomBar)
-        assertFalse(ScreenLayout.from(599f, 1000f).floatingBottomBar)
+    }
+
+    @Test
+    fun phonesHeldUprightUseTheFloatingCapsuleBarNotAnEdgeToEdgeSlab() {
+        // The design (Penpot "27 · 1") floats the tab bar as an inset, fully round glass capsule on a phone.
+        for ((w, h, font) in listOf(Triple(411f, 914f, 1f), Triple(360f, 640f, 1f), Triple(360f, 780f, 1.3f), Triple(320f, 568f, 2f))) {
+            val layout = ScreenLayout.from(w, h, font)
+            assertTrue("$w x $h at $font", layout.floatingBottomBar)
+            assertFalse("$w x $h at $font", layout.thinBottomBar)
+        }
+    }
+
+    @Test
+    fun everyWindowGetsExactlyOneKindOfBar() {
+        for ((w, h) in listOf(411f to 914f, 914f to 411f, 300f to 300f, 800f to 1280f, 1280f to 800f, 599f to 479f)) {
+            val layout = ScreenLayout.from(w, h)
+            assertTrue("$w x $h", layout.floatingBottomBar != layout.thinBottomBar)
+        }
     }
 
     @Test

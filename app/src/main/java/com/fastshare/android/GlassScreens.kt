@@ -217,7 +217,7 @@ fun HistoryTab(state: UiState) {
     androidx.compose.foundation.lazy.LazyColumn(
         Modifier.fillMaxSize(),
         // Each item sits in the same centred column, at most 600 dp, as the other tabs; the whole width still scrolls.
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp + LocalBottomBarSpace.current),
     ) {
       item(key = "header") {
        Column(Modifier.fillMaxWidth().contentColumn(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
