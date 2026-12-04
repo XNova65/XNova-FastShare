@@ -25,8 +25,9 @@ public sealed record IncomingOffer(string SenderName, IReadOnlyList<TransferFile
 public sealed record ReceivedSummary(string SenderName, int FileCount, long TotalBytes, bool FromMyDevice,
     string? FirstSavedPath = null, IReadOnlyList<string>? SavedPaths = null, double? Seconds = null, long MovedBytes = 0);
 
+/// <param name="SavedPath">Set on the report right after a received file is saved: where it was saved.</param>
 public sealed record TransferProgress(string Direction, string CurrentFile, long CompletedBytes,
-    long TotalBytes, long BytesPerSecond);
+    long TotalBytes, long BytesPerSecond, string? SavedPath = null);
 
 /// <summary>TLS receiver bound only to a selected local IPv4 address. Both ends prove their identity.</summary>
 public sealed class LanTransferServer : IAsyncDisposable
@@ -524,7 +525,7 @@ public sealed class LanTransferServer : IAsyncDisposable
         phase.Accepted = true;
         _receiving.TryAdd(client, 0);
         _status?.Invoke("Transfer approved");
-        _started?.Invoke(new IncomingOffer(senderName, offer.Files, peerFingerprint));
+        _started?.Invoke(new IncomingOffer(senderName, offer.Files, peerFingerprint, AcceptPreviews(offer.Previews, offer.Files)));
         string? firstSaved = null;
         var savedPaths = new List<string>();
 
@@ -614,7 +615,7 @@ public sealed class LanTransferServer : IAsyncDisposable
                 firstSaved ??= known.Path;
                 savedPaths.Add(known.Path);
                 await WriteMessageAsync(tls, new AckMessage("ack", file.FileId, file.SizeBytes), cancellationToken).ConfigureAwait(false);
-                _progress?.Report(new TransferProgress("Receiving", file.DisplayName, completedBytes, totalBytes, 0));
+                _progress?.Report(new TransferProgress("Receiving", file.DisplayName, completedBytes, totalBytes, 0, known.Path));
                 continue;
             }
             _status?.Invoke($"Receiving {file.DisplayName}");
@@ -719,7 +720,7 @@ public sealed class LanTransferServer : IAsyncDisposable
             if (!trusted) ZoneMark.Apply(savedPath);
             await WriteMessageAsync(tls, new AckMessage("ack", file.FileId, file.SizeBytes), cancellationToken)
                 .ConfigureAwait(false);
-            _progress?.Report(new TransferProgress("Receiving", file.DisplayName, completedBytes, totalBytes, 0));
+            _progress?.Report(new TransferProgress("Receiving", file.DisplayName, completedBytes, totalBytes, 0, savedPath));
         }
 
         var finalPayload = await ProtocolFrameCodec.ReadAsync(tls, cancellationToken).ConfigureAwait(false);
