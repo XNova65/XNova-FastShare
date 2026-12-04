@@ -16,8 +16,7 @@ class AcceptSurfaceTest {
             val expected = when {
                 front -> AcceptSurface.IN_APP_SHEET
                 locked -> AcceptSurface.NOTIFICATION_ONLY
-                home -> AcceptSurface.HOME_EFFECT
-                !overlay -> AcceptSurface.NOTIFICATION_ONLY
+                !overlay -> if (home) AcceptSurface.HOME_EFFECT else AcceptSurface.NOTIFICATION_ONLY
                 else -> AcceptSurface.DROP_CARD
             }
             assertEquals("overlay=$overlay locked=$locked home=$home front=$front",
@@ -41,8 +40,14 @@ class AcceptSurfaceTest {
     }
 
     @Test
-    fun theHomeScreenKeepsTodaysBehaviour() {
-        assertEquals(AcceptSurface.HOME_EFFECT, AcceptSurface.choose(overlayAllowed = true, locked = false, onHome = true, appInFront = false))
+    fun theHomeScreenGetsTheDropCardWhenFastShareMayDrawOverApps() {
+        // MIUI blocks heads-up notifications by default: on a Redmi the request went only into the shade, unseen.
+        assertEquals(AcceptSurface.DROP_CARD, AcceptSurface.choose(overlayAllowed = true, locked = false, onHome = true, appInFront = false))
+    }
+
+    @Test
+    fun theHomeScreenWithoutOverlayPermissionKeepsTheHeadsUpNotification() {
+        assertEquals(AcceptSurface.HOME_EFFECT, AcceptSurface.choose(overlayAllowed = false, locked = false, onHome = true, appInFront = false))
     }
 
     @Test
