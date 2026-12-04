@@ -152,8 +152,8 @@ fun PixelAssembleScreen() {
             withFrameNanos { now ->
                 val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
                 last = now
-                // With animations removed the cards simply fade in place as their files arrive.
-                val next = if (reduce) maxOf(cursor, latestTarget) else PixelAssemble.cursorStep(cursor, latestTarget, dt)
+                // The same pace with animations removed; then each card only fades (see the drawing below).
+                val next = PixelAssemble.cursorStep(cursor, latestTarget, dt)
                 if (next != cursor) cursor = next
             }
         }
@@ -215,14 +215,16 @@ fun PixelAssembleScreen() {
                     if (current < items.size) {
                         val img = images[current]
                         val built = PixelAssemble.built(c)
-                        if (shrink > 0f) {
+                        if (reduce) {
+                            // Animations removed: the card fades in where it is, then fades out as its tile fades in below.
+                            val fade = if (shrink > 0f) 1f - shrink else built
+                            drawTile(img, card, 22.dp.toPx(), building * fade, items[current].kind == FileKind.VIDEO, 1f)
+                            if (shrink > 0f) drawTile(img, slotRect(trayCount - 1), 9.dp.toPx(), building * shrink, items[current].kind == FileKind.VIDEO, 0.55f)
+                        } else if (shrink > 0f) {
                             val to = slotRect(trayCount - 1)
                             val r = Rect(lerpF(card.left, to.left, ease(shrink)), lerpF(card.top, to.top, ease(shrink)),
                                 lerpF(card.right, to.right, ease(shrink)), lerpF(card.bottom, to.bottom, ease(shrink)))
                             drawTile(img, r, lerpF(22.dp.toPx(), 9.dp.toPx(), shrink), building, items[current].kind == FileKind.VIDEO, 1f)
-                        } else if (reduce) {
-                            // Animations removed: the whole card fades in place.
-                            drawTile(img, card, 22.dp.toPx(), building * built, items[current].kind == FileKind.VIDEO, 1f)
                         } else {
                             drawAssembling(img, card, built, current, building, items[current].kind == FileKind.VIDEO)
                         }
