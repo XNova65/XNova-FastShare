@@ -1695,7 +1695,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val ours = com.fastshare.android.transfer.NoLocationVideos.isOurs(file.uri)
         val sendLocation = _state.value.sendLocation
         val stillOriginal = !ours && locationCopies.needsCleaning(listOf(file))
-        when (com.fastshare.android.model.LocationSetting.howToOpen(ours, sendLocation, stillOriginal)) {
+        when (com.fastshare.android.model.ReadFrom.send(file.uri.toString(), sendLocation, stillOriginal)) {
             com.fastshare.android.model.LocationSetting.Open.WithoutLocation -> return com.fastshare.android.transfer.NoLocationVideos.open(context, file.uri)
             com.fastshare.android.model.LocationSetting.Open.CleanNow -> {
                 AppLog.i("Phase: location switched off during the send; cleaning ${file.name} now")
@@ -3064,7 +3064,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             com.fastshare.android.model.HistoryStore.add(context, com.fastshare.android.model.HistoryEntry(
                 time = System.currentTimeMillis(), received = false, peer = receiver.displayName,
                 firstName = files.first().name, firstMime = files.first().mimeType, count = files.size, bytes = total,
-                speed = speed, folder = files.first().folder?.substringBefore('/'), firstUri = files.first().uri.toString(),
+                speed = speed, folder = files.first().folder?.substringBefore('/'), firstUri = locationCopies.originalUri(files.first().uri).toString(),
             ))
         }.getOrNull()
         if (history != null) _state.update { it.copy(history = history) }

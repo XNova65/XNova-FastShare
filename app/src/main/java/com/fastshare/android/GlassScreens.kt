@@ -115,7 +115,7 @@ private fun dayLabel(time: Long, short: Boolean = false): String {
 
 /** One finished transfer. A received photo, video or app shows its real picture once it is saved. */
 @Composable
-private fun HistoryRow(entry: HistoryEntry, short: Boolean) {
+internal fun HistoryRow(entry: HistoryEntry, short: Boolean) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val uri = remember(entry.firstUri) { entry.firstUri?.let(android.net.Uri::parse) }
     // A received contact opens as its card, with Save contact.
@@ -498,10 +498,8 @@ private fun PreviewRow(tiles: List<PreviewRowTile>) {
                 if (tile == null) return@Box
                 val picture = tile.picture
                 if (picture != null) {
-                    androidx.compose.foundation.Image(picture, tile.name, Modifier.fillMaxSize(),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                    if (com.fastshare.android.receive.FileKind.of(tile.name, tile.mime) == com.fastshare.android.receive.FileKind.VIDEO)
-                        PlayMark(Modifier.align(Alignment.Center), 26.dp)
+                    FilePicture(picture, video = com.fastshare.android.receive.FileKind.of(tile.name, tile.mime) == com.fastshare.android.receive.FileKind.VIDEO,
+                        shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxSize(), badge = 26.dp, background = Color.Transparent)
                 } else {
                     FileIcon(tile.name, tile.folder, Modifier.size(44.dp).offset(y = if (tile.warning != null) (-6).dp else 0.dp))
                 }

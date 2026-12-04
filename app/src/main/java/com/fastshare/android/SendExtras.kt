@@ -146,7 +146,7 @@ fun RecentPhotosStrip(selected: List<SelectedFile>, enabled: Boolean, originalOf
 }
 
 @Composable
-private fun RecentPhoto(uri: Uri, index: Int, picked: Boolean, enabled: Boolean, onToggle: () -> Unit) {
+internal fun RecentPhoto(uri: Uri, index: Int, picked: Boolean, enabled: Boolean, onToggle: () -> Unit) {
     val context = LocalContext.current
     val bitmap by produceState(thumbnails.get(uri), uri) {
         if (value == null) value = withContext(Dispatchers.IO) { thumbnail(context, uri)?.asImageBitmap()?.also { thumbnails.put(uri, it) } }

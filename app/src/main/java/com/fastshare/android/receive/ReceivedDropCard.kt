@@ -146,7 +146,7 @@ object ReceivedDropCard {
     }
 
     @Composable
-    private fun Card(s: FxState) {
+    internal fun Card(s: FxState) {
         val context = LocalContext.current
         val shape = RoundedCornerShape(30.dp)
         val first = s.files.first()
@@ -162,12 +162,14 @@ object ReceivedDropCard {
                 .padding(16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
+                if (picture != null) {
+                    com.fastshare.android.FilePicture(picture, video = first.kind == FileKind.VIDEO, shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.size(84.dp), background = Color.White.copy(alpha = 0.08f))
+                } else Box(
                     Modifier.size(84.dp).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.08f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (picture != null) Image(picture, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(84.dp))
-                    else FileIcon(first.name, s.fromFolder, Modifier.size(56.dp))
+                    FileIcon(first.name, s.fromFolder, Modifier.size(56.dp))
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {

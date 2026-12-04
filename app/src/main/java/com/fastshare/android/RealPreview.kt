@@ -135,10 +135,7 @@ fun PreviewTile(preview: FilePreview?, name: String, mime: String, size: Dp, rad
             }
         }
     } else if (picture != null) {
-        Box(Modifier.size(size).clip(shape).background(Color(0x26FFFFFF))) {
-            Image(picture, null, Modifier.fillMaxSize(), contentScale = if (preview is FilePreview.App) ContentScale.Fit else ContentScale.Crop)
-            if (kind == FileKind.VIDEO && size >= 40.dp) PlayMark(Modifier.align(Alignment.Center), size * 0.38f)
-        }
+        FilePicture(picture, video = kind == FileKind.VIDEO, shape = shape, modifier = Modifier.size(size), fit = preview is FilePreview.App)
     } else {
         FileIcon(name, folder || kind == FileKind.FOLDER, Modifier.size(size))
     }
@@ -165,10 +162,7 @@ fun PreviewCard(preview: FilePreview, name: String, mime: String, modifier: Modi
     val kind = FileKind.of(name, mime)
     val shape = RoundedCornerShape(22.dp)
     when (preview) {
-        is FilePreview.Picture -> Box(modifier.size(220.dp).clip(shape).background(Color(0x26FFFFFF))) {
-            Image(preview.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            if (kind == FileKind.VIDEO) PlayMark(Modifier.align(Alignment.Center), 52.dp)
-        }
+        is FilePreview.Picture -> FilePicture(preview.image, video = kind == FileKind.VIDEO, shape = shape, modifier = modifier.size(220.dp), badge = 52.dp)
         is FilePreview.Song -> Column(modifier.size(200.dp, 220.dp).clip(shape).background(Color(0xFF1C1F29))) {
             Box(Modifier.fillMaxWidth().height(160.dp).background(kindTone(kind).copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
                 if (preview.art != null) Image(preview.art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -277,6 +271,26 @@ private fun PaperContent(p: FilePreview) {
         }
         is FilePreview.Text -> p.lines.forEach { Line(it, 7.sp, PaperInk, mono = true) }
         else -> Unit
+    }
+}
+
+/**
+ * A file's picture, drawn the same way everywhere: it fills its rounded box edge to edge (cropped, so no square corner or
+ * gap shows inside the frame), and a video carries the play badge. [frame] is drawn on the same shape, so the picture and
+ * its outline share one edge. [badge] defaults to 38% of the box, from 40 dp up.
+ */
+@Composable
+fun FilePicture(
+    image: ImageBitmap, video: Boolean, shape: androidx.compose.ui.graphics.Shape, modifier: Modifier = Modifier,
+    fit: Boolean = false, badge: Dp = Dp.Unspecified, frame: androidx.compose.foundation.BorderStroke? = null,
+    background: Color = Color(0x26FFFFFF),
+) {
+    BoxWithConstraints(modifier.clip(shape).background(background)) {
+        Image(image, null, Modifier.fillMaxSize(), contentScale = if (fit) ContentScale.Fit else ContentScale.Crop)
+        val side = minOf(maxWidth, maxHeight)
+        val mark = if (badge != Dp.Unspecified) badge else if (side >= 40.dp) side * 0.38f else 0.dp
+        if (video && mark > 0.dp) PlayMark(Modifier.align(Alignment.Center), mark)
+        if (frame != null) Box(Modifier.matchParentSize().border(frame, shape))
     }
 }
 

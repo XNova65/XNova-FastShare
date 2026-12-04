@@ -202,7 +202,7 @@ object AcceptDropCard {
     }
 
     @Composable
-    private fun Card(
+    internal fun Card(
         offer: IncomingOffer, picture: Bitmap?, deadline: Long, totalMillis: Long,
         onDecline: () -> Unit, onAccept: () -> Unit, onBlock: () -> Unit,
     ) {
@@ -221,12 +221,17 @@ object AcceptDropCard {
                 .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (block != null) 12.dp else 16.dp),
         ) {
             Row(verticalAlignment = Alignment.Top) {
-                Box(
+                if (image != null) {
+                    // The picture is the sender's first preview (checked before it got here): a video's frame carries the play badge.
+                    val pictured = offer.previews.firstOrNull()?.name ?: first?.name.orEmpty()
+                    val mime = offer.files.firstOrNull { it.name == pictured }?.mimeType.orEmpty()
+                    com.fastshare.android.FilePicture(image, video = FileKind.of(pictured, mime) == FileKind.VIDEO,
+                        shape = RoundedCornerShape(16.dp), modifier = Modifier.size(64.dp), background = Color.White.copy(alpha = 0.08f))
+                } else Box(
                     Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.08f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (image != null) Image(image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(64.dp))
-                    else FileIcon(first?.name.orEmpty(), IncomingPrompt.isFolder(offer), Modifier.size(44.dp))
+                    FileIcon(first?.name.orEmpty(), IncomingPrompt.isFolder(offer), Modifier.size(44.dp))
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f).padding(top = 4.dp)) {

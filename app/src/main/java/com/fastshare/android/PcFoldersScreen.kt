@@ -813,10 +813,10 @@ private fun EntryThumb(entry: PcEntry, entryPath: String, loadThumb: suspend (Pc
     ) {
         Text(label, color = tint, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.graphicsLayer { this.alpha = 1f - alpha })
         bitmap?.let {
-            Image(
-                it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha },
-            )
+            // A video's frame carries the play badge, as everywhere else in the app.
+            val video = com.fastshare.android.receive.FileKind.of(entry.name, "") == com.fastshare.android.receive.FileKind.VIDEO
+            FilePicture(it.asImageBitmap(), video = video, shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }, background = Color.Transparent)
         }
     }
 }
