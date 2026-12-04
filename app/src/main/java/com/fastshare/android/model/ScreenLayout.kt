@@ -29,8 +29,12 @@ data class ScreenLayout(val widthDp: Int, val heightDp: Int, val fontScale: Floa
     /** In the thin bar, icon and label sit side by side when each tab has room for both (about 120 dp of normal text). */
     val thinBarSideBySide: Boolean get() = widthDp / fontScale.coerceAtLeast(1f) >= 360f
 
-    /** On a wide, tall window the bottom bar floats under the content column instead of spanning the screen. */
-    val floatingBottomBar: Boolean get() = !short && width != WindowWidth.Compact
+    /**
+     * The bottom bar floats as a glass capsule over the content, inset from the sides and clear of the gesture bar, as
+     * the design draws it (Penpot "27 · 1"): on a phone held upright and on any tall window, where it stays under the
+     * content column. Only a short window uses the thin bar instead.
+     */
+    val floatingBottomBar: Boolean get() = !short
 
     /** The Receive hero puts its icon beside the text when the window is short but has the width for it. */
     val heroBeside: Boolean get() = short && widthDp >= 480

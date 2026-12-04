@@ -146,7 +146,8 @@ fun chipGlyphColor(tint: Color): Color = if (tint == Color.White) tint.copy(alph
  */
 @Composable
 fun FsChip(label: String, icon: ChipIcon, modifier: Modifier = Modifier, tint: Color = Color.White, onClick: (() -> Unit)? = null) {
-    val shape = RoundedCornerShape(14.dp)
+    // Fully round ends at any height: a fixed 14 dp radius left flat sides once larger text made the chip taller.
+    val shape = FsShape.Round
     val tap = if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = onClick) else Modifier
     Row(
         modifier.clip(shape).background(Color(0x1AFFFFFF)).border(1.dp, Color(0x38FFFFFF), shape).then(tap)
