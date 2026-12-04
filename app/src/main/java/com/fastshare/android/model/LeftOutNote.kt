@@ -107,3 +107,27 @@ data class LeftOutNote(val photos: Int, val videos: Int, val noSpace: Boolean = 
 /** Two notes together: the counts add up, and either one's lack of space (or files not sent) is said. */
 operator fun LeftOutNote?.plus(other: LeftOutNote): LeftOutNote =
     if (this == null) other else LeftOutNote(photos + other.photos, videos + other.videos, noSpace || other.noSpace, notSent || other.notSent)
+
+/**
+ * What the running send had to leave out of the files added to it: [unreadable] files, photos and videos left out for
+ * their location ([noLocation]), and a plain [aside] such as a folder's location notice. Kept as one tally so the notice
+ * is always built from all of it, never from part of it.
+ */
+data class AddedLeftOut(val unreadable: Int = 0, val noLocation: LeftOutNote? = null, val aside: String? = null) {
+    fun add(unreadable: Int = 0, noLocation: LeftOutNote? = null, aside: String? = null): AddedLeftOut = AddedLeftOut(
+        this.unreadable + unreadable.coerceAtLeast(0),
+        if (noLocation != null) this.noLocation + noLocation else this.noLocation,
+        aside ?: this.aside,
+    )
+
+    /** The running send's notice, or null when nothing was left out. */
+    val notice: String? get() {
+        val base = LeftOutNote.addedNotice(unreadable, noLocation)
+        return when {
+            base == null -> aside
+            aside == null -> base
+            base.endsWith(".") -> "$base $aside"
+            else -> "$base. $aside"
+        }
+    }
+}

@@ -144,4 +144,29 @@ class LeftOutNoteTest {
         assertEquals(note, state.copy(error = null, status = "Ready").leftOutNote)
         assertNull(UiState().leftOutNote)
     }
+    @Test fun addedTallyKeepsUnreadableWhenLocationLeftOutComesLater() {
+        // A share joined the running send with 1 unreadable file; a later added part left a video out for its location.
+        val tally = AddedLeftOut().add(unreadable = 1).add(noLocation = LeftOutNote(0, 1))
+        assertEquals("1 added file could not be read and was left out. 1 video left out. Couldn't remove its location, so it wasn't added. It stays on your phone.",
+            tally.notice)
+    }
+
+    @Test fun addedTallyAddsUpEachKind() {
+        val tally = AddedLeftOut().add(unreadable = 2, noLocation = LeftOutNote(1, 0)).add(unreadable = 1, noLocation = LeftOutNote(0, 1))
+        assertEquals(AddedLeftOut(unreadable = 3, noLocation = LeftOutNote(1, 1)), tally)
+        assertEquals(LeftOutNote.addedNotice(3, LeftOutNote(1, 1)), tally.notice)
+    }
+
+    @Test fun addedTallyKeepsItsAsideAfterLaterCounts() {
+        val tally = AddedLeftOut().add(aside = "Folder photos keep their location.").add(unreadable = 1)
+        assertEquals("1 added file could not be read and was left out. Folder photos keep their location.", tally.notice)
+        assertEquals("Folder photos keep their location.", AddedLeftOut().add(aside = "Folder photos keep their location.").notice)
+        assertEquals("1 video left out. Couldn't remove its location, so it wasn't added. It stays on your phone. Folder photos keep their location.",
+            AddedLeftOut().add(aside = "Folder photos keep their location.").add(noLocation = LeftOutNote(0, 1)).notice)
+    }
+
+    @Test fun emptyAddedTallyHasNoNotice() {
+        assertNull(AddedLeftOut().notice)
+        assertNull(AddedLeftOut().add(unreadable = 0, noLocation = null, aside = null).notice)
+    }
 }
