@@ -139,10 +139,10 @@ public partial class PromptWindow : Window
         return brush;
     }
 
-    /// <summary>One 76 px tile (four fill the card): the preview, or the file's type icon; a play mark on a video; "⚠ App" / "⚠ Program" on files that run.</summary>
+    /// <summary>One 75.5 px tile (four and three 8 px gaps fill the card's 326 px exactly; 76 cut the last one off by 2 px): the preview, or the file's type icon; a play mark on a video; "⚠ App" / "⚠ Program" on files that run.</summary>
     private static UIElement Tile(OfferTile tile)
     {
-        const double size = 76;
+        const double size = 75.5;
         var grid = new System.Windows.Controls.Grid { Width = size, Height = size };
         // The same picture box as everywhere else on the PC: fills and follows the corners, the phone's play mark on a video.
         grid.Children.Add(new Ui.RoundedPicture

@@ -167,7 +167,8 @@ public sealed class WindowShotsTests
     /// <summary>Lets layout, pictures and the page's glide-in animation finish before the picture is taken.</summary>
     private static void Settle(Window window)
     {
-        var until = DateTime.UtcNow.AddMilliseconds(700);
+        // FASTSHARE_SHOTS_SETTLE_MS gives slow previews (videos, PDFs) longer to arrive.
+        var until = DateTime.UtcNow.AddMilliseconds(int.TryParse(Environment.GetEnvironmentVariable("FASTSHARE_SHOTS_SETTLE_MS"), out var wait) ? wait : 700);
         while (DateTime.UtcNow < until)
         {
             var frame = new DispatcherFrame();
@@ -220,7 +221,13 @@ public sealed class WindowShotsTests
     private static void OnUiThread(Action action)
     {
         Exception? failure = null;
-        var thread = new Thread(() => { try { action(); } catch (Exception error) { failure = error; } });
+        // As in the app, pictures that load later come back on the window's own thread (without this, rows filled before
+        // the first frame never showed their pictures here).
+        var thread = new Thread(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+            try { action(); } catch (Exception error) { failure = error; }
+        });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();

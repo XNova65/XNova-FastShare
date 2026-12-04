@@ -21,6 +21,7 @@ public sealed class RoundedPicture : FrameworkElement
     public static readonly DependencyProperty FrameThicknessProperty = Register(nameof(FrameThickness), typeof(double), 0.0);
     public static readonly DependencyProperty IconScaleProperty = Register(nameof(IconScale), typeof(double), 1.0);
     public static readonly DependencyProperty ShowsPlayMarkProperty = Register(nameof(ShowsPlayMark), typeof(bool), true);
+    public static readonly DependencyProperty WholeProperty = Register(nameof(Whole), typeof(bool), false);
 
     private static DependencyProperty Register(string name, Type type, object? value) =>
         DependencyProperty.Register(name, type, typeof(RoundedPicture), new FrameworkPropertyMetadata(value, FrameworkPropertyMetadataOptions.AffectsRender));
@@ -44,6 +45,9 @@ public sealed class RoundedPicture : FrameworkElement
     public double IconScale { get => (double)GetValue(IconScaleProperty); set => SetValue(IconScaleProperty, value); }
 
     public bool ShowsPlayMark { get => (bool)GetValue(ShowsPlayMarkProperty); set => SetValue(ShowsPlayMarkProperty, value); }
+
+    /// <summary>Shows the whole picture with its own corners rounded, instead of filling the box (big previews).</summary>
+    public bool Whole { get => (bool)GetValue(WholeProperty); set => SetValue(WholeProperty, value); }
 
     private static readonly Geometry Triangle = Frozen(Geometry.Parse("M0,0 L1,0.5 L0,1 Z"));
     private static readonly Brush MarkBack = Frozen(new SolidColorBrush(Color.FromArgb(0x99, 0, 0, 0)));
@@ -79,6 +83,18 @@ public sealed class RoundedPicture : FrameworkElement
                 double iw = source.Width * scale, ih = source.Height * scale;
                 dc.DrawImage(source, new Rect((w - iw) / 2, (h - ih) / 2, iw, ih));
             }
+            else if (Whole)
+            {
+                // The whole picture, as large as fits, with its own corners rounded (a big preview, nothing cropped).
+                var scale = Math.Min(w / Math.Max(1, source.Width), h / Math.Max(1, source.Height));
+                double iw = source.Width * scale, ih = source.Height * scale;
+                var picture = new Rect((w - iw) / 2, (h - ih) / 2, iw, ih);
+                var r = Math.Min(radius, Math.Min(iw, ih) / 2);
+                dc.PushClip(new RectangleGeometry(picture, r, r));
+                dc.DrawImage(source, picture);
+                dc.Pop();
+                if (ShowsPlayMark && IsVideo(FileName) && Math.Min(iw, ih) >= 40) DrawPlayMark(dc, w, h, Math.Min(iw, ih));
+            }
             else
             {
                 // Fills the box, cut to its rounded shape, reaching under the middle of the frame.
@@ -90,7 +106,7 @@ public sealed class RoundedPicture : FrameworkElement
                 double iw = source.Width * scale, ih = source.Height * scale;
                 dc.DrawImage(source, new Rect(inner.X + (inner.Width - iw) / 2, inner.Y + (inner.Height - ih) / 2, iw, ih));
                 dc.Pop();
-                if (ShowsPlayMark && IsVideo(FileName) && Math.Min(w, h) >= 40) DrawPlayMark(dc, w, h);
+                if (ShowsPlayMark && IsVideo(FileName) && Math.Min(w, h) >= 40) DrawPlayMark(dc, w, h, Math.Min(w, h));
             }
         }
         if (frame > 0)
@@ -103,9 +119,9 @@ public sealed class RoundedPicture : FrameworkElement
     }
 
     /// <summary>The phone's play mark: a dark circle 38% of the box, a white triangle 38% of the circle, nudged right.</summary>
-    private static void DrawPlayMark(DrawingContext dc, double w, double h)
+    private static void DrawPlayMark(DrawingContext dc, double w, double h, double side)
     {
-        var d = Math.Min(w, h) * 0.38;
+        var d = side * 0.38;
         var centre = new Point(w / 2, h / 2);
         dc.DrawEllipse(MarkBack, null, centre, d / 2, d / 2);
         var t = d * 0.38;

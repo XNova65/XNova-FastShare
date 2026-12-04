@@ -680,6 +680,7 @@ public partial class MainWindow : Window
         PreviewName.Text = info.Name;
         PreviewDetail.Text = FormatBytes(info.Length) + (_selectedFiles.Count > 1 ? $" · and {Plural(_selectedFiles.Count - 1, "more file")}" : "");
         PreviewImage.Source = null;
+        PreviewImage.FileName = info.Name;
         PreviewKind.Text = "";
         _ = Ui.Thumbnails.GetAsync(path, 640).ContinueWith(task => Dispatcher.InvokeAsync(() =>
         {

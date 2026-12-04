@@ -685,7 +685,7 @@
                     <StackPanel DockPanel.Dock="Top" Margin="2,0,2,0">
                         <Border x:Name="PreviewFrame" CornerRadius="16" ClipToBounds="True" Background="{StaticResource Glass}" Height="330">
                             <Grid>
-                                <Image x:Name="PreviewImage" Stretch="Uniform" Margin="10" />
+                                <ui:RoundedPicture x:Name="PreviewImage" Whole="True" CornerRadius="10" Margin="10" />
                                 <TextBlock x:Name="PreviewKind" FontSize="22" FontWeight="Bold" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Grid>
                         </Border>

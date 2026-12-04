@@ -58,11 +58,41 @@ public sealed class RoundedPictureBoxTests
         {
             var text = File.ReadAllText(file);
             Assert.False(Regex.IsMatch(text, @"ImageSource=""\{Binding Thumb"), $"{Path.GetFileName(file)} draws a thumbnail with its own ImageBrush");
-            foreach (var name in new[] { "SavedThumb", "PillThumb", "LiquidThumb", "NowImage" })
+            foreach (var name in new[] { "SavedThumb", "PillThumb", "LiquidThumb", "NowImage", "PreviewImage" })
                 Assert.False(Regex.IsMatch(text, $@"<Image\b[^>]*x:Name=""{name}"""), $"{Path.GetFileName(file)}: {name} is a plain Image again");
         }
         Assert.DoesNotContain("new System.Windows.Controls.Image", File.ReadAllText(Path.Combine(root, "PromptWindow.xaml.cs")));
     }
+
+    /// <summary>A big preview shows the whole picture with its own corners rounded, not square.</summary>
+    [Fact]
+    public void AWholePictureHasRoundedCornersToo() => OnUiThread(() =>
+    {
+        // A wide picture in a square box: it sits across the middle, 200 x 100.
+        var shot = Render(new RoundedPicture { Source = Solid(255, 0, 0, 400, 200), Whole = true, CornerRadius = 10 }, 200, 100);
+        Assert.True(IsRed(Pixel(shot, 100, 100)), "the picture is missing");
+        Assert.True(IsRed(Pixel(shot, 1, 100)), "the picture doesn't reach the sides");
+        Assert.True(Pixel(shot, 100, 40)[3] < 20, "the picture was cropped to fill instead of shown whole");
+        Assert.True(Pixel(shot, 0, 50)[3] < 60, "the picture's corner is square");
+    });
+
+    /// <summary>The Accept prompt's four tiles fit across its card: the last one isn't cut off at the edge.</summary>
+    [Fact]
+    public void FourOfferTilesFitAcrossThePrompt() => OnUiThread(() =>
+    {
+        var tiles = new[] { "a.jpg", "b.mp4", "c.apk", "d.pdf" }.Select(name => new OfferTile(name, null, false, null)).ToList();
+        var prompt = (Window)typeof(PromptWindow).GetConstructor(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null,
+            [typeof(string), typeof(string), typeof(string), typeof(string), typeof(string)], null)!.Invoke(["Pixel wants to share", "4 files", null, "Accept", "Decline"]);
+        typeof(PromptWindow).GetMethod("ShowOffer", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(prompt, [new OfferPrompt("Pixel wants to share", "4 files", tiles, null, null)]);
+        var card = (FrameworkElement)prompt.FindName("Card");
+        var width = prompt.Width - card.Margin.Left - card.Margin.Right;
+        card.Measure(new Size(width, double.PositiveInfinity));
+        card.Arrange(new Rect(0, 0, width, card.DesiredSize.Height));
+        var panel = (FrameworkElement)prompt.FindName("TilesPanel");
+        Assert.True(panel.DesiredSize.Width <= panel.ActualWidth + 0.01, $"the tiles need {panel.DesiredSize.Width} px but have {panel.ActualWidth}");
+        prompt.Close();
+    });
 
     private static RenderTargetBitmap Render(RoundedPicture box, double size, int scale)
     {
