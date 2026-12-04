@@ -173,6 +173,7 @@ class LocationCopies {
             }
             is VideoLocation.Prepared -> {
                 AppLog.i("Phase: video ready to send without location (location found: ${result.hadLocation}, ${result.regions.size} checked parts)")
+                if (result.blankedSamples) AppLog.i("Phase: video sent with unknown metadata blanked")
                 result
             }
         }

@@ -390,24 +390,45 @@ class VideoLocationTest {
         assertFalse(plan(withSamples("meta", mettEntry(octetStream), listOf(words))).malformed)
         // Binary data that isn't that shape is a format not known here: never sent.
         val other = ByteArray(64).also { java.util.Random(2).nextBytes(it) }
-        assertTrue("unknown binary", plan(withSamples("meta", mettEntry(octetStream), listOf(other))).malformed)
+        assertBlanked("unknown binary", withSamples("meta", mettEntry(octetStream), listOf(other)), other.size)
         val counted = androidSample(4).copyOf(20 + 8 * 3)
-        assertTrue("count doesn't match the size", plan(withSamples("meta", mettEntry(octetStream), listOf(counted))).malformed)
+        assertBlanked("count doesn't match the size", withSamples("meta", mettEntry(octetStream), listOf(counted)), counted.size)
     }
 
-    @Test fun onlyKnownMetadataFormatsAreSent() {
-        assertTrue("DJI's metadata", plan(withSamples("meta", box("djmd", ByteArray(8)), listOf(latin1("frame")))).malformed)
-        assertTrue("an unknown mime", plan(withSamples("meta", mettEntry("application/x-drone"), listOf(latin1("frame")))).malformed)
-        assertTrue("no mime", plan(withSamples("meta", box("mett", ByteArray(8)), listOf(latin1("frame")))).malformed)
+    /**
+     * [file] is sent, not left out, with its sample track's last [blanked] bytes of samples (they end 32 bytes before the end
+     * of the mdat, [after] bytes from the end of the file) as zeros, and every other byte as it is.
+     */
+    private fun assertBlanked(what: String, file: ByteArray, blanked: Int, after: Int = 0) {
+        val result = prepare(file)
+        assertTrue("$what refused: " + (result as? VideoLocation.Refused)?.reason, result is VideoLocation.Prepared)
+        assertTrue("$what: said to be blanked", (result as VideoLocation.Prepared).blankedSamples)
+        val end = file.size - after - 32
+        val expected = file.copyOf().also { java.util.Arrays.fill(it, end - blanked, end, 0) }
+        assertArrayEquals(what, expected, streamed(file))
+    }
+
+    @Test fun unknownMetadataIsSentAsZeros() {
+        val coordinates = latin1("N22.5431 E113.9500 alt 40")
+        assertBlanked("DJI-like metadata with coordinates", withSamples("meta", box("djmd", ByteArray(8)), listOf(coordinates, latin1("frame"))), coordinates.size + 5)
+        assertBlanked("an unknown mime", withSamples("meta", mettEntry("application/x-drone"), listOf(latin1("frame"))), 5)
+        assertBlanked("no mime", withSamples("meta", box("mett", ByteArray(8)), listOf(latin1("frame"))), 5)
+        val gopro = ByteArray(40) { (it * 13).toByte() }
+        assertBlanked("GoPro GPS, its samples found exactly", withSamples("meta", box("gpmd", ByteArray(8)), listOf(gopro)), gopro.size)
+        // Known formats without a place go as they are.
+        assertFalse(prepare(withSamples("meta", mettEntry("text/plain"), listOf(latin1("frame 1")))).let { (it as VideoLocation.Prepared).blankedSamples })
+    }
+
+    @Test fun onlyKnownMetadataFormatsAreReadAsTheyAre() {
         assertFalse("plain text", plan(withSamples("meta", mettEntry("text/plain"), listOf(latin1("frame 1")))).malformed)
         assertFalse("WebVTT", plan(withSamples("text", box("wvtt", ByteArray(8)), listOf(latin1("Hello")))).malformed)
     }
 
     @Test fun latitudeAndLongitudeInTextAreFound() {
-        assertTrue(plan(withSampleTrack("meta", "mett", "lat=22.54 lon=113.95")).malformed)
-        assertTrue(plan(withSampleTrack("meta", "mett", "Latitude: 22.54")).malformed)
-        assertTrue(plan(withSampleTrack("text", "tx3g", "longitude 113.95")).malformed)
-        assertTrue(plan(withSampleTrack("text", "tx3g", "GPSLatitude")).malformed)
+        for (text in listOf("lat=22.54 lon=113.95", "Latitude: 22.54")) assertBlanked(text, withSampleTrack("meta", "mett", text), text.length)
+        for (text in listOf("longitude 113.95", "GPSLatitude")) assertBlanked(text, withSampleTrack("text", "tx3g", text), text.length)
+        // Only the sample with the place: the one before it goes as it is.
+        assertBlanked("one of two", withSampleTrack("text", "tx3g", "Hello", "lat=22.54"), "lat=22.54".length)
     }
 
     @Test fun wordsCountOnlyWhole() {
@@ -420,6 +441,18 @@ class VideoLocationTest {
 
     private val mvex = box("mvex", box("trex", ByteArray(24)))
     private val moof = box("moof", box("mfhd", ByteArray(8)), box("traf", box("tfhd", ByteArray(8)), box("trun", ByteArray(12))))
+
+    @Test fun sampleTablesThatDontAddUpAreStillRefused() {
+        // Two samples listed, one chunk that holds one: where the second is can't be known, so nothing can be blanked.
+        val track = box("trak", box("tkhd", ByteArray(84)), box("mdia", handlerBox("meta"), box("minf", box("stbl",
+            stsd(box("djmd", ByteArray(8))),
+            box("stsz", ByteArray(4), int32(0), int32(2), int32(4), int32(4)),
+            box("stsc", ByteArray(4), int32(1), int32(1), int32(1), int32(1)),
+            box("stco", ByteArray(4), int32(1), int32(200))))))
+        assertTrue(plan(ftyp + box("moov", mvhd, videoTrak, track) + box("mdat", ByteArray(400))).malformed)
+        val gps = withSamples("meta", box("gpmd", ByteArray(8)), listOf(ByteArray(8)), moovExtra = mvex, after = moof + mdat)
+        assertTrue("GPS in a fragmented video", plan(gps).malformed)
+    }
 
     @Test fun aFragmentedVideoWithTextOrMetadataIsLeftOut() {
         val fragmented = withSamples("text", box("tx3g", ByteArray(8)), listOf(latin1("Hello")), moovExtra = mvex, after = moof + mdat)
@@ -438,8 +471,8 @@ class VideoLocationTest {
 
     @Test fun textAndMetadataTracksAreReadAndChecked() {
         assertFalse("subtitles without a place", plan(withSampleTrack("sbtl", "tx3g", "Hello", "there")).malformed)
-        assertTrue("a dash cam's GPS text", plan(withSampleTrack("text", "text", "N48.8577 E2.2950 GPS")).malformed)
-        assertTrue("ISO 6709 samples", plan(withSampleTrack("meta", "mett", "+48.8577+002.2950/")).malformed)
+        assertBlanked("a dash cam's GPS text", withSampleTrack("text", "text", "N48.8577 E2.2950 GPS"), "N48.8577 E2.2950 GPS".length)
+        assertBlanked("ISO 6709 samples", withSampleTrack("meta", "mett", "+48.8577+002.2950/"), "+48.8577+002.2950/".length)
         val fine = withSampleTrack("meta", "mett", "frame 1", "frame 2")
         assertFalse(plan(fine).malformed)
         assertArrayEquals("sent as it is", fine, streamed(fine))

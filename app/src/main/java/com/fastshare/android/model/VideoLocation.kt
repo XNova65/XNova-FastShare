@@ -76,7 +76,7 @@ object VideoLocation {
     /** The video can't be sent without its location: it couldn't be read, or something in it still looks like a place. */
     class Refused(val reason: String) : Result()
     /** The video, [size] bytes, can be sent without its location through [PatchedStream]. */
-    class Prepared(val size: Long, val regions: List<Region>) : Result() {
+    class Prepared(val size: Long, val regions: List<Region>, val blankedSamples: Boolean = false) : Result() {
         val hadLocation: Boolean get() = regions.any { it.patches.isNotEmpty() }
     }
 
@@ -142,8 +142,11 @@ object VideoLocation {
     private val ANDROID_ONE = "#VV1NSC0PET1ME!#".toByteArray(Charsets.ISO_8859_1)
     private val ANDROID_TWO = "#VV1NSC0PET1ME2#".toByteArray(Charsets.ISO_8859_1)
 
-    /** How a metadata or text track's samples are checked. */
-    private enum class Kind { TEXT, ANDROID }
+    /**
+     * How a metadata or text track's samples are checked: read as text, judged by Android's shape, or (a format not known
+     * here, or GPS) sent as zeros without being read. A sample that fails its check is sent as zeros too.
+     */
+    private enum class Kind { TEXT, ANDROID, ZERO }
     private class Sample(val range: LongRange, val kind: Kind)
     /** What the walk of the details found, across all of them. */
     private class Found {
@@ -213,43 +216,74 @@ object VideoLocation {
         // In a fragmented video the samples are listed in the fragments, which this doesn't follow: a text or metadata
         // track there can't be checked, so the video is left out. Pictures and sound only still go.
         if (found.fragmented && found.sampleTracks > 0) throw Malformed("a fragmented video with text or metadata")
-        if (found.samples.isNotEmpty()) regions.addAll(checkedSamples(open, end, found.samples, regions))
-        return Prepared(end, regions.sortedBy { it.start })
+        var blanked = false
+        if (found.samples.isNotEmpty()) {
+            val (sampleRegions, anyBlanked) = checkedSamples(open, end, found.samples, regions)
+            regions.addAll(sampleRegions)
+            blanked = anyBlanked
+        }
+        return Prepared(end, regions.sortedBy { it.start }, blanked)
     }
 
     /**
      * The samples of metadata and text tracks, read in a second pass and checked like the details: a place in them and the
      * video is not sent. Each part becomes a region, so the send checks it is still the same.
      */
-    private fun checkedSamples(open: () -> Source, end: Long, samples: List<Sample>, details: List<Region>): List<Region> {
+    private fun checkedSamples(open: () -> Source, end: Long, samples: List<Sample>, details: List<Region>): Pair<List<Region>, Boolean> {
         val sorted = samples.sortedBy { it.range.first }
-        if (sorted.sumOf { it.range.last - it.range.first + 1 } > MAX_SAMPLES) throw Malformed("too many samples to check")
         sorted.forEach { sample ->
             val range = sample.range
             if (range.first < 0 || range.last >= end) throw Malformed("a sample outside the file")
             if (details.any { it.start <= range.last && range.first < it.start + it.length }) throw Malformed("a sample inside the details")
         }
         sorted.zipWithNext().forEach { (a, b) -> if (b.range.first <= a.range.last) throw Malformed("samples overlap") }
-        // Samples next to each other are read, checked one by one, and kept as one region.
+        val toRead = sorted.filter { it.kind != Kind.ZERO }
+        if (toRead.sumOf { it.range.last - it.range.first + 1 } > MAX_SAMPLES) throw Malformed("too many samples to check")
+        val blank = sorted.filter { it.kind == Kind.ZERO }.mapTo(ArrayList()) { it.range }
+        val kept = ArrayList<Region>()
+        // Samples next to each other are read together and checked one by one. Those that pass are kept as they are
+        // (checked again when sent); those that don't are sent as zeros.
         val runs = ArrayList<MutableList<Sample>>()
-        sorted.forEach { sample ->
+        toRead.forEach { sample ->
             val run = runs.lastOrNull()
             if (run != null && run.last().range.last + 1 == sample.range.first) run.add(sample) else runs.add(mutableListOf(sample))
         }
-        val source = open()
-        return runs.map { run ->
-            val start = run.first().range.first
-            val bytes = source.readAt(start, (run.last().range.last - start + 1).toInt()) ?: throw Malformed("cut short")
-            run.forEach { sample ->
-                val from = (sample.range.first - start).toInt()
-                val length = (sample.range.last - sample.range.first + 1).toInt()
-                when (sample.kind) {
-                    Kind.TEXT -> located(bytes.copyOfRange(from, from + length), emptyList())?.let { throw Malformed("a track's samples: $it") }
-                    Kind.ANDROID -> if (!androidShape(bytes, from, length)) throw Malformed("metadata of a shape not known here")
+        if (runs.isNotEmpty()) {
+            val source = open()
+            runs.forEach { run ->
+                val start = run.first().range.first
+                val bytes = source.readAt(start, (run.last().range.last - start + 1).toInt()) ?: throw Malformed("cut short")
+                var keptFrom = -1
+                var keptTo = -1
+                fun keep() {
+                    if (keptFrom >= 0) kept.add(Region(start + keptFrom, (keptTo - keptFrom).toLong(), false, sha256(bytes.copyOfRange(keptFrom, keptTo)), emptyList()))
+                    keptFrom = -1
                 }
+                run.forEach { sample ->
+                    val from = (sample.range.first - start).toInt()
+                    val length = (sample.range.last - sample.range.first + 1).toInt()
+                    val fine = when (sample.kind) {
+                        Kind.TEXT -> located(bytes.copyOfRange(from, from + length), emptyList()) == null
+                        Kind.ANDROID -> androidShape(bytes, from, length)
+                        Kind.ZERO -> false
+                    }
+                    if (fine) {
+                        if (keptFrom < 0) keptFrom = from
+                        keptTo = from + length
+                    } else {
+                        keep()
+                        blank.add(sample.range)
+                    }
+                }
+                keep()
             }
-            Region(start, bytes.size.toLong(), false, sha256(bytes), emptyList())
         }
+        val zeros = ArrayList<LongRange>()
+        blank.sortedBy { it.first }.forEach { range ->
+            val last = zeros.lastOrNull()
+            if (last != null && last.last + 1 == range.first) zeros[zeros.size - 1] = last.first..range.last else zeros.add(range)
+        }
+        return kept + zeros.map { Region(it.first, it.last - it.first + 1, true, null, emptyList()) } to zeros.isNotEmpty()
     }
 
     /**
@@ -435,14 +469,17 @@ object VideoLocation {
          * the video is left out.
          */
         fun checkTracks(found: Found) = tracks.forEach { t ->
-            if (t.entries.any { it in GPS_SAMPLES }) throw Malformed("a GPS track")
-            when (t.handler) {
-                in MEDIA_HANDLERS -> Unit
-                in READ_HANDLERS -> if (t.entries.isEmpty() || !t.entries.all { it == MEBX }) {
-                    val kinds = t.entries.indices.map { kindOf(t.entries[it], t.mimes[it]) }.toSet()
-                    val kind = kinds.singleOrNull() ?: throw Malformed(if (kinds.isEmpty()) "a track without a format" else "a track of mixed formats")
-                    found.sampleTracks++
-                    sampleRanges(t).forEach { found.samples.add(Sample(it, kind)) }
+            fun samples(kind: Kind) {
+                found.sampleTracks++
+                // Sample tables that don't add up throw here: then where the samples are isn't known, and nothing is sent.
+                sampleRanges(t).forEach { found.samples.add(Sample(it, kind)) }
+            }
+            when {
+                t.entries.any { it in GPS_SAMPLES } -> samples(Kind.ZERO)
+                t.handler in MEDIA_HANDLERS -> Unit
+                t.handler in READ_HANDLERS -> if (t.entries.isEmpty() || !t.entries.all { it == MEBX }) {
+                    // One known format for the whole track, or its samples go as zeros.
+                    samples(t.entries.indices.map { kindOf(t.entries[it], t.mimes[it]) }.toSet().singleOrNull() ?: Kind.ZERO)
                 }
                 else -> throw Malformed("a track of an unknown kind")
             }
@@ -452,7 +489,7 @@ object VideoLocation {
             entry in TEXT_ENTRIES -> Kind.TEXT
             entry == METT && mime != null && (mime.startsWith("text/") || mime == "application/xml") -> Kind.TEXT
             entry == METT && mime == "application/octet-stream" -> Kind.ANDROID
-            else -> throw Malformed("a metadata format not known here")
+            else -> Kind.ZERO
         }
 
         /** Walks the boxes from [from] to [to] inside a box of type [parent], calling [each] with (start, end, header size, type). */
