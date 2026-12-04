@@ -131,7 +131,6 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     private var server: LanTransferServer? = null
     @Volatile private var client: LanTransferClient? = null
     private val fileIds = mutableMapOf<String, String>()
-    @Volatile private var offerDecisionLatch: CountDownLatch? = null
     /** The answer to the offer being asked: first answer wins, and only a real timeout counts as expired. */
     private val offerGate = OfferGate()
     @Volatile private var pendingTurboOffer: TurboOffer? = null
@@ -1060,7 +1059,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
 
     @Synchronized
     fun stopReceiver() {
-        rejectOffer()
+        // Declines an offer still waiting; never a tap, so never "stopped waiting".
+        offerGate.cancel()
         server?.close()
         server = null
         _state.update { it.copy(receiverSession = null, incomingOffer = null, status = "Receiver stopped") }
@@ -3089,9 +3089,9 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
 
     /** The first answer to a waiting offer counts; a tap on one that expired says so; any other late tap is ignored. */
     private fun answerOffer(yes: Boolean) {
-        val latch = offerDecisionLatch
+        // The gate releases the very offer it counted the answer for.
         when (offerGate.answer(yes)) {
-            OfferGate.Answer.COUNTED -> latch?.countDown()
+            OfferGate.Answer.COUNTED -> Unit
             OfferGate.Answer.STOPPED_WAITING -> answeredTooLate()
             OfferGate.Answer.IGNORED -> Unit
         }
@@ -3153,22 +3153,23 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             return true
         }
         val latch = CountDownLatch(1)
-        offerGate.open(offer.senderName)
-        offerDecisionLatch = latch
+        offerGate.open(offer.senderName, latch)
         _state.update { it.copy(incomingOffer = offer, lastSender = offer.senderName, incomingFiles = offer.files, error = null, doneTitle = null, turboSummary = null, status = "Review incoming files") }
         val deadline = android.os.SystemClock.elapsedRealtime() + OFFER_TIMEOUT_MILLIS
         appContext?.let { ask(it, offer, deadline) }
         // Only running out of time counts as expired: an interrupt (receiving stopped, the service shut down) doesn't.
+        // Cut short by an interrupt, even an Accept doesn't go ahead.
         var timedOut = false
+        var interrupted = false
         var end = OfferGate.End(accepted = false, expired = false)
         try {
             timedOut = !latch.await(OFFER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
+            interrupted = true
             Thread.currentThread().interrupt()
         } finally {
             // The answer and the timeout settle under one lock: whichever came first counts.
-            end = offerGate.close(timedOut)
-            offerDecisionLatch = null
+            end = offerGate.close(timedOut, interrupted)
             // Cleared first, so a notification still being put up for the accept card sees the offer is gone.
             _state.update { it.copy(incomingOffer = null) }
             appContext?.let(TransferService::clearPrompts)
