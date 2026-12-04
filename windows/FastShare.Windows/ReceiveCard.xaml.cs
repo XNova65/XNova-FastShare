@@ -33,14 +33,14 @@ public partial class ReceiveCard : Window
         {
             var area = FastShare.Windows.Background.ScreenPlacement.WorkAreaFor(this);
             _area = area;
-            Left = area.Right - ActualWidth - 8;
-            Top = area.Bottom - ActualHeight - 8;
+            Left = area.Right - ActualWidth - 8 + Spill;
+            Top = area.Bottom - ActualHeight - 8 + Spill;
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
             Card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)));
             Slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, new DoubleAnimation(36, 0, TimeSpan.FromMilliseconds(320)) { EasingFunction = ease });
         };
         // Keep it in the corner as it grows when the buttons appear.
-        SizeChanged += (_, _) => Top = _area.Bottom - ActualHeight - 8;
+        SizeChanged += (_, _) => Top = _area.Bottom - ActualHeight - 8 + Spill;
     }
 
     /// <summary>Hidden while the main window is in front, since it already shows the transfer.</summary>
@@ -99,9 +99,9 @@ public partial class ReceiveCard : Window
         var name = summary.FirstSavedPath is { } path ? Path.GetFileName(path) : "files";
         card.SavedTitle.Text = summary.FileCount == 1 ? name : $"{summary.FileCount} {Noun(paths.Select(Path.GetFileName).OfType<string>().ToArray())}";
         card.SavedDetail.Text = $"{summary.SenderName} · {MainWindow.FormatBytes(summary.TotalBytes)} · checked";
-        card.SavedThumb.ImageSource = null;
+        ShowPicture(card, null, null);
         if (summary.FirstSavedPath is { } first)
-            _ = Ui.Thumbnails.GetAsync(first, 200).ContinueWith(task => card.Dispatcher.InvokeAsync(() => card.SavedThumb.ImageSource = task.Result), TaskScheduler.Default);
+            _ = Ui.Thumbnails.GetAsync(first, 200).ContinueWith(task => card.Dispatcher.InvokeAsync(() => ShowPicture(card, first, task.Result)), TaskScheduler.Default);
         card.Pill.Visibility = Visibility.Collapsed;
         card.Actions.Visibility = Visibility.Visible;
         // The saved card settles in with a small spring, as on the phone.
@@ -110,6 +110,25 @@ public partial class ReceiveCard : Window
         card.SavedScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(480)) { EasingFunction = spring });
         PlaySound("Notification.Default", IntPtr.Zero, SoundAlias | SoundAsync | SoundNoDefault);
         card._autoHide.Start();
+    }
+
+    /// <summary>
+    /// How far the window reaches past the card on each side, so the whole shadow fits inside it (the window is
+    /// see-through there). The window is placed that much further out, so the card itself sits where it always did.
+    /// </summary>
+    internal const double Spill = 20;
+
+    /// <summary>
+    /// Puts the first file's picture in the saved card's box, filling it, as the phone does; a file with no picture of
+    /// its own shows its type icon whole in the middle instead. A null [path] empties the box while the picture loads.
+    /// </summary>
+    internal static void ShowPicture(ReceiveCard card, string? path, System.Windows.Media.ImageSource? picture)
+    {
+        if (path is not null && picture is null) picture = Ui.FileIcons.Draw(path, 112);
+        var icon = picture is not null && Ui.FileIcons.IsTypeIcon(picture);
+        card.SavedThumb.ImageSource = icon ? null : Ui.Thumbnails.TrimClearEdges(picture);
+        card.SavedIcon.Source = icon ? picture : null;
+        card.SavedIcon.Visibility = icon ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>
@@ -142,7 +161,7 @@ public partial class ReceiveCard : Window
     internal static bool IsShowing => _current is { IsVisible: true };
 
     /// <summary>The card's height on screen, so prompts can sit above it instead of on top of it.</summary>
-    public static double VisibleHeight => _current is { IsVisible: true } card ? card.ActualHeight : 0;
+    public static double VisibleHeight => _current is { IsVisible: true } card ? Math.Max(0, card.ActualHeight - Spill) : 0;
 
     private bool _leaving;
     private Rect _area = SystemParameters.WorkArea;

@@ -289,6 +289,32 @@ public static class Thumbnails
         return image;
     }
 
+    /// <summary>
+    /// [image] without the see-through bars some thumbnail makers put round a picture to make it square (a video's
+    /// frame especially), so it can fill a box edge to edge; anything else is returned as it is.
+    /// </summary>
+    internal static ImageSource? TrimClearEdges(ImageSource? image)
+    {
+        if (image is not BitmapSource source || source.PixelWidth < 2 || source.PixelHeight < 2) return image;
+        BitmapSource bgra = source.Format == PixelFormats.Bgra32 || source.Format == PixelFormats.Pbgra32 ? source : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+        int width = bgra.PixelWidth, height = bgra.PixelHeight, stride = width * 4;
+        var pixels = new byte[stride * height];
+        bgra.CopyPixels(pixels, stride, 0);
+        bool Clear(int x, int y) => pixels[y * stride + x * 4 + 3] < 8;
+        bool RowClear(int y) { for (var x = 0; x < width; x++) if (!Clear(x, y)) return false; return true; }
+        bool ColumnClear(int x) { for (var y = 0; y < height; y++) if (!Clear(x, y)) return false; return true; }
+        int top = 0, bottom = height - 1, left = 0, right = width - 1;
+        while (top < bottom && RowClear(top)) top++;
+        while (bottom > top && RowClear(bottom)) bottom--;
+        while (left < right && ColumnClear(left)) left++;
+        while (right > left && ColumnClear(right)) right--;
+        if (top == 0 && left == 0 && bottom == height - 1 && right == width - 1) return image;
+        if (top >= bottom || left >= right) return image;
+        var cropped = new CroppedBitmap(source, new Int32Rect(left, top, right - left + 1, bottom - top + 1));
+        cropped.Freeze();
+        return cropped;
+    }
+
     private const int ThumbnailOnly = 0x8;
     private const int BiggerSizeOk = 0x1;
 
