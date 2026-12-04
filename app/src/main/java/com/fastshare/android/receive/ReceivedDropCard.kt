@@ -164,7 +164,7 @@ object ReceivedDropCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (picture != null) {
                     com.fastshare.android.FilePicture(picture, video = first.kind == FileKind.VIDEO, radius = 18.dp,
-                        modifier = Modifier.size(84.dp), background = Color.White.copy(alpha = 0.08f))
+                        modifier = Modifier.size(84.dp), badge = com.fastshare.android.playBadgeSize(84.dp), background = Color.White.copy(alpha = 0.08f))
                 } else Box(
                     Modifier.size(84.dp).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.08f)),
                     contentAlignment = Alignment.Center,

@@ -18,6 +18,10 @@ object OfferPictures {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     }.getOrNull()
 
+    /** The first preview that decodes, kept with the name of the file it shows. */
+    fun first(previews: List<OfferPreview>): Pair<String, Bitmap>? =
+        previews.firstNotNullOfOrNull { preview -> decode(preview)?.let { preview.name to it } }
+
     /** File name to picture, for the previews that decode. */
     fun decodeAll(previews: List<OfferPreview>): Map<String, Bitmap> =
         previews.mapNotNull { preview -> decode(preview)?.let { preview.name to it } }.toMap()

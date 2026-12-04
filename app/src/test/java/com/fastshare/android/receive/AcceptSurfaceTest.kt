@@ -88,4 +88,13 @@ class AcceptSurfaceTest {
         assertNull(AcceptSurface.blockLine(stranger.copy(paired = true)))
         assertNull(AcceptSurface.blockLine(stranger.copy(senderFingerprint = null)))
     }
+
+    @Test
+    fun thePlayBadgeFollowsTheFileThePictureCameFrom() {
+        // First preview a photo that didn't decode, the picture shown is the video's: the badge goes by the video.
+        val offer = IncomingOffer("PC", listOf(OfferedFile("1", "IMG_1.jpg", 1, "image/jpeg"), OfferedFile("2", "VID_2.mp4", 1, "video/mp4")))
+        org.junit.Assert.assertTrue(AcceptSurface.picturedIsVideo(offer, "VID_2.mp4"))
+        org.junit.Assert.assertFalse(AcceptSurface.picturedIsVideo(offer, "IMG_1.jpg"))
+        org.junit.Assert.assertFalse("a name not in the offer", AcceptSurface.picturedIsVideo(offer, "other.mp4"))
+    }
 }

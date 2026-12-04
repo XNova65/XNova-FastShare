@@ -233,8 +233,10 @@ fun FilePreviewView(file: FxFile, s: FxState, modifier: Modifier, compact: Boole
 private fun BoxScope.Picture(image: ImageBitmap, video: Boolean, compact: Boolean) {
     Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     // The badge keeps the app's proportion (38% of the picture, at most 46 dp), so it doesn't cover a small tile.
-    if (video) androidx.compose.foundation.layout.BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
-        PlayMark(if (compact) 18.dp else minOf(46.dp, maxOf(18.dp, minOf(maxWidth, maxHeight) * 0.38f)), Modifier)
+    // Small tiles (the bar's) have a set badge, so no extra measuring pass there.
+    if (video && compact) PlayMark(18.dp, Modifier.align(Alignment.Center))
+    else if (video) androidx.compose.foundation.layout.BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
+        PlayMark(minOf(46.dp, maxOf(18.dp, minOf(maxWidth, maxHeight) * 0.38f)), Modifier)
     }
 }
 

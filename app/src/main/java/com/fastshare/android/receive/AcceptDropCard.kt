@@ -94,7 +94,8 @@ object AcceptDropCard {
      */
     fun show(context: Context, offer: IncomingOffer, deadline: Long, totalMillis: Long, answers: Answers, onResult: (Boolean) -> Unit) {
         val app = context.applicationContext
-        val picture = offer.previews.firstNotNullOfOrNull(OfferPictures::decode)
+        // The picture and the name of the file it shows stay together (the first preview may not decode).
+        val picture = OfferPictures.first(offer.previews)
         main.post {
             closeNow()
             val density = app.resources.displayMetrics.density
@@ -145,7 +146,7 @@ object AcceptDropCard {
 
     @Composable
     private fun DropHost(
-        shown: Shown, offer: IncomingOffer, picture: Bitmap?, deadline: Long, totalMillis: Long,
+        shown: Shown, offer: IncomingOffer, picture: Pair<String, Bitmap>?, deadline: Long, totalMillis: Long,
         top: Int, reduce: Boolean, answers: Answers,
     ) {
         val density = LocalDensity.current
@@ -203,14 +204,14 @@ object AcceptDropCard {
 
     @Composable
     internal fun Card(
-        offer: IncomingOffer, picture: Bitmap?, deadline: Long, totalMillis: Long,
+        offer: IncomingOffer, picture: Pair<String, Bitmap>?, deadline: Long, totalMillis: Long,
         onDecline: () -> Unit, onAccept: () -> Unit, onBlock: () -> Unit,
     ) {
         val shape = RoundedCornerShape(34.dp)
         val first = offer.files.firstOrNull()
         val badge = remember(offer) { AcceptSurface.riskyBadge(offer.files.map { it.name }) }
         val block = remember(offer) { AcceptSurface.blockLine(offer) }
-        val image = remember(picture) { picture?.asImageBitmap() }
+        val image = remember(picture) { picture?.second?.asImageBitmap() }
         Column(
             Modifier
                 .fillMaxWidth()
@@ -222,11 +223,10 @@ object AcceptDropCard {
         ) {
             Row(verticalAlignment = Alignment.Top) {
                 if (image != null) {
-                    // The picture is the sender's first preview (checked before it got here): a video's frame carries the play badge.
-                    val pictured = offer.previews.firstOrNull()?.name ?: first?.name.orEmpty()
-                    val mime = offer.files.firstOrNull { it.name == pictured }?.mimeType.orEmpty()
-                    com.fastshare.android.FilePicture(image, video = FileKind.of(pictured, mime) == FileKind.VIDEO,
-                        radius = 16.dp, modifier = Modifier.size(64.dp), background = Color.White.copy(alpha = 0.08f))
+                    // A video's frame carries the play badge: decided by the file this picture was decoded from.
+                    val video = remember(offer, picture) { picture != null && AcceptSurface.picturedIsVideo(offer, picture.first) }
+                    com.fastshare.android.FilePicture(image, video = video, radius = 16.dp, modifier = Modifier.size(64.dp),
+                        badge = com.fastshare.android.playBadgeSize(64.dp), background = Color.White.copy(alpha = 0.08f))
                 } else Box(
                     Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.08f)),
                     contentAlignment = Alignment.Center,

@@ -132,6 +132,19 @@ class IconsScreenshotTest {
         assertTrue("the video's frame, read from the original: $preview", preview is FilePreview.Picture)
     }
 
+    /** The same video on the Tap to share panel. */
+    @Test fun tapToShareShowsTheFrameOfAVideoChosenWithoutLocation() {
+        assertTrue("a thumbnail from the original", com.fastshare.android.tap.tapThumbnail(context, withoutLocation()) != null)
+    }
+
+    /** What is sent for it is still the cleaned stream, the size announced, read from the original. */
+    @Test fun theVideoChosenWithoutLocationIsStillSentCleaned() {
+        val cleaned = withoutLocation()
+        val sent = NoLocationVideos.open(context, cleaned.uri).use { it.readBytes() }
+        assertTrue("sent through the patched stream", NoLocationVideos.isOurs(cleaned.uri))
+        org.junit.Assert.assertEquals(video.size, sent.size.toLong())
+    }
+
     @Test fun sendCard() {
         val cleaned = withoutLocation()
         shoot("send") {
@@ -204,8 +217,8 @@ class IconsScreenshotTest {
             com.fastshare.android.receive.ReceivedDropCard.Card(clipState)
             com.fastshare.android.receive.ReceivedDropCard.Card(photoState)
             val deadline = System.currentTimeMillis() + 20_000
-            com.fastshare.android.receive.AcceptDropCard.Card(offer, clipBitmap, deadline, 30_000, {}, {}, {})
-            com.fastshare.android.receive.AcceptDropCard.Card(photoOffer, stillBitmap, deadline, 30_000, {}, {}, {})
+            com.fastshare.android.receive.AcceptDropCard.Card(offer, clipBitmap?.let { video.name to it }, deadline, 30_000, {}, {}, {})
+            com.fastshare.android.receive.AcceptDropCard.Card(photoOffer, stillBitmap?.let { wide.name to it }, deadline, 30_000, {}, {}, {})
         }
     }
 

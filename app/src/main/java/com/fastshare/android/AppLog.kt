@@ -21,6 +21,8 @@ object AppLog {
         if (file == null) file = File(context.applicationContext.filesDir, "log.txt")
     }
 
+    /** Routine detail for logcat only; not kept in the file. */
+    fun d(message: String) { Log.d(TAG, message) }
     fun i(message: String) = write("I", message, null)
     fun w(message: String, error: Throwable? = null) = write("W", message, error)
     fun e(message: String, error: Throwable? = null) = write("E", message, error)

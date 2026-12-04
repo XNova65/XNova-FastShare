@@ -95,18 +95,14 @@ class NoLocationProvider : ContentProvider() {
         val source = NoLocationVideos.open(context, uri)
         val (read, write) = ParcelFileDescriptor.createReliablePipe()
         Thread({
-            try {
-                // Closed by hand: a failure must reach the reader as an error, never as a clean (short) end.
-                source.use { input -> input.copyTo(java.io.FileOutputStream(write.fileDescriptor), 256 * 1024) }
-                write.close()
-            } catch (error: Exception) {
-                if (ReadFrom.readerLeftEarly(error)) {
-                    // The reader had what it needed (a player or thumbnail maker that read the start) and closed its end.
-                    runCatching { write.close() }
-                } else {
-                    AppLog.w("A video without location couldn't be read", error)
-                    runCatching { write.closeWithError(error.message ?: "The video couldn't be read") }
-                }
+            // Closed by hand: a failure must reach the reader as an error, never as a clean (short) end. A reader that
+            // closed its end early (it had what it needed) is normal: noted at debug level only.
+            val result = com.fastshare.android.model.PipeCopy.run(source, java.io.FileOutputStream(write.fileDescriptor),
+                note = AppLog::d, warn = { message, error -> AppLog.w(message, error) })
+            when (result.end) {
+                com.fastshare.android.model.PipeCopy.End.Failed ->
+                    runCatching { write.closeWithError(result.error?.message ?: "The video couldn't be read") }
+                else -> runCatching { write.close() }
             }
         }, "no-location-video").start()
         return read
