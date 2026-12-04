@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import com.fastshare.android.model.IncomingOffer
 import com.fastshare.android.model.NearbyReceiver
 import com.fastshare.android.model.SelectedFile
+import com.fastshare.android.model.plus
 import com.fastshare.android.model.TransferProgress
 import com.fastshare.android.model.UiState
 import com.fastshare.android.network.AvatarClient
@@ -1092,19 +1093,25 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                     resolveSize(context, selectedFile(context, uri))
                 }.onFailure { AppLog.w("Couldn't read a chosen file", it) }.getOrNull()
             }
-            val (selected, noLocationLeftOut) = withoutLocation(context, readable)
+            val cleaned = withoutLocation(context, readable)
+            val selected = cleaned.files
             val unreadable = uris.size - readable.size
-            val notice = listOfNotNull(
-                if (unreadable > 0) "FastShare couldn't read $unreadable of the chosen files." else null,
-                if (noLocationLeftOut > 0) locationNotice(noLocationLeftOut) else null,
-            ).joinToString(" ").ifEmpty { null }
+            val notice = if (unreadable > 0) "FastShare couldn't read $unreadable of the chosen files." else null
+            // Read once: asking clears the "no space" reason.
+            val leftOut = locationNote(cleaned)
             if (selected.isEmpty()) {
                 pickerCancelled()
                 if (addedFiles.waiting != null) noteLeftOut(uris.size)
-                else if (noLocationLeftOut > 0) _state.update { it.copy(error = notice) }
+                else {
+                    // Every chosen file was left out: the note shows on its own, and stays until closed.
+                    if (leftOut != null) {
+                        setLeftOutNote(com.fastshare.android.model.LeftOutNote.Event.LeftOut(leftOut))
+                        if (notice != null) _state.update { it.copy(error = notice) }
+                    }
+                }
             }
             else {
-                val chosen = applySelection(selected, notice = notice, target = target)
+                val chosen = applySelection(selected, notice = notice, target = target, leftOut = leftOut)
                 if (chosen && target != null) sendWhenFound(context, target, selected, share)
             }
         }
@@ -1281,22 +1288,23 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     private fun cleanedShareFiles(context: Context, share: com.fastshare.android.transfer.WaitingShares.Share<SelectedFile, TrustedDevice>, token: Any): List<SelectedFile>? {
         if (_state.value.sendLocation || !locationCopies.needsCleaning(share.files)) return share.files
         AppLog.i("Phase: removing location from the photos of a waiting share")
-        val (cleaned, leftOut) = runCatching {
+        val result = runCatching {
             // The share takes its copies on the selection thread itself, so no clean-up queued meanwhile can delete them first.
-            selectionWorker.submit<Pair<List<SelectedFile>, Int>> {
-                withoutLocation(context, share.files).also { (copies, _) -> waitingShares.replace(share.id, copies) }
+            selectionWorker.submit<com.fastshare.android.transfer.LocationCopies.Cleaned> {
+                withoutLocation(context, share.files).also { waitingShares.replace(share.id, it.files) }
             }.get()
         }.getOrElse {
             AppLog.w("Couldn't remove location from a waiting share", it)
             return null
         }
-        val notice = if (leftOut > 0) locationNotice(leftOut) else null
+        val cleaned = result.files
+        locationNote(result)?.let { setLeftOutNote(com.fastshare.android.model.LeftOutNote.Event.LeftOut(it)) }
         if (cleaned.isEmpty()) {
             // Nothing left that may go: the share is over, rather than tried again and again.
             waitingShares.finished(share.id, sent = true)
             heldBack.remove(share.id)
             if (latestShare === token) latestShare = null
-            val said = listOfNotNull(notice, "Nothing was sent to ${share.target.name}.").joinToString(" ")
+            val said = "Nothing was sent to ${share.target.name}."
             _state.update { s -> s.copy(selectedFiles = if (s.selectedFiles === share.files) emptyList() else s.selectedFiles, error = said) }
             showWaiting()
             dropUnusedCopies()
@@ -1307,7 +1315,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         var chosen = false
         _state.update { s ->
             chosen = latestShare === token && s.selectedFiles === share.files
-            if (chosen) s.copy(selectedFiles = cleaned, error = notice ?: s.error) else s
+            if (chosen) s.copy(selectedFiles = cleaned) else s
         }
         showWaiting()
         return if (chosen) cleaned else null
@@ -1455,7 +1463,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     }
 
     /** True when [selected] became the chosen files; false when they joined the running send or have to wait. */
-    private fun applySelection(selected: List<SelectedFile>, notice: String? = null, target: TrustedDevice? = null): Boolean {
+    private fun applySelection(selected: List<SelectedFile>, notice: String? = null, target: TrustedDevice? = null,
+                               leftOut: com.fastshare.android.model.LeftOutNote? = null): Boolean {
         // A send is running: these go next, to the same devices, and what is being sent stays as it is.
         // (Not copied text meant for its own device: that one is told to wait, below.)
         // Shared to one device while files go to another: never to that other one. They wait for it to end instead.
@@ -1485,7 +1494,9 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             return false
         }
         // New files go straight in, even from the "Sent" screen: no need to tap Done or reopen the app first.
-        _state.update { it.copy(selectedFiles = selected, error = notice, addedNotice = null, transfer = null, doneTitle = null, turboSummary = null, activeDeviceId = null) }
+        // The new choice's own note (or none) replaces the old one.
+        _state.update { it.copy(selectedFiles = selected, error = notice, addedNotice = null, transfer = null, doneTitle = null, turboSummary = null, activeDeviceId = null,
+            leftOutNote = com.fastshare.android.model.LeftOutNote.after(it.leftOutNote, com.fastshare.android.model.LeftOutNote.Event.Chosen(leftOut))) }
         dropUnusedCopies()
         val tapped = pendingReceiver
         if (tapped != null && selected.isNotEmpty()) {
@@ -1512,10 +1523,18 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     fun clearSelection() {
         latestShare = null
         waitingForCleaning = null
-        _state.update { it.copy(selectedFiles = emptyList(), transfer = null, addedNotice = null) }
+        _state.update { it.copy(selectedFiles = emptyList(), transfer = null, addedNotice = null,
+            leftOutNote = com.fastshare.android.model.LeftOutNote.after(it.leftOutNote, com.fastshare.android.model.LeftOutNote.Event.SelectionCleared)) }
         dropUnusedCopies()
         // Nothing chosen any more: a share waiting for its device can go.
         sendWaiting()
+    }
+
+    /** The × on the "left out" note: it goes, and nothing else changes. */
+    fun closeLeftOutNote() = setLeftOutNote(com.fastshare.android.model.LeftOutNote.Event.Closed)
+
+    private fun setLeftOutNote(event: com.fastshare.android.model.LeftOutNote.Event) {
+        _state.update { it.copy(leftOutNote = com.fastshare.android.model.LeftOutNote.after(it.leftOutNote, event)) }
     }
 
     /** Takes one wrongly chosen file out of the selection. */
@@ -1632,10 +1651,9 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     fun originalUri(uri: Uri): Uri = locationCopies.originalUri(uri)
 
     /** [files] with each photo swapped for a copy without its location when the switch is on, and how many had to be left out. */
-    private fun withoutLocation(context: Context, files: List<SelectedFile>): Pair<List<SelectedFile>, Int> {
-        if (_state.value.sendLocation) return files to 0
-        val cleaned = locationCopies.clean(context, files)
-        return cleaned.files to cleaned.leftOut
+    private fun withoutLocation(context: Context, files: List<SelectedFile>): com.fastshare.android.transfer.LocationCopies.Cleaned {
+        if (_state.value.sendLocation) return com.fastshare.android.transfer.LocationCopies.Cleaned(files, 0)
+        return locationCopies.clean(context, files)
     }
 
     /**
@@ -1682,9 +1700,17 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
      * it at once: on, they go back to the originals; off, they are swapped for copies without location. During a send
      * they are left as they are; every send checks the setting again before it starts.
      */
-    /** The notice for [count] photos or videos left out, saying when it was for lack of storage space. */
-    private fun locationNotice(count: Int): String =
-        com.fastshare.android.model.PhotoPrivacy.leftOutNotice(count, noSpace = locationCopies.takeNoSpace())
+    /**
+     * The note for the photos and videos [cleaned] left out, saying when it was for lack of storage space; null when none
+     * were. Read once per cleaning: asking clears the "no space" reason.
+     */
+    private fun locationNote(cleaned: com.fastshare.android.transfer.LocationCopies.Cleaned): com.fastshare.android.model.LeftOutNote? =
+        locationNote(cleaned.leftOutPhotos, cleaned.leftOutVideos)
+
+    private fun locationNote(photos: Int, videos: Int): com.fastshare.android.model.LeftOutNote? {
+        if (photos + videos <= 0) return null
+        return com.fastshare.android.model.PhotoPrivacy.leftOutNotice(photos, videos, noSpace = locationCopies.takeNoSpace())
+    }
 
     /**
      * Opens [file] to be sent (every send path comes through here, see SendSource). The switch is read now, not when the
@@ -1743,17 +1769,24 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         selectionWorker.execute {
             try {
                 val files = _state.value.selectedFiles
-                var leftOut = 0
+                var leftOutPhotos = 0
+                var leftOutVideos = 0
                 val replaced: Map<Uri, SelectedFile?> = files.associate { file ->
                     file.uri to if (!enabled) locationCopies.restore(listOf(file)).single()
                     else if (_state.value.sendLocation) file
-                    else locationCopies.clean(context, listOf(file)).let { leftOut += it.leftOut; it.files.firstOrNull() }
+                    else locationCopies.clean(context, listOf(file)).let {
+                        leftOutPhotos += it.leftOutPhotos
+                        leftOutVideos += it.leftOutVideos
+                        it.files.firstOrNull()
+                    }
                 }
+                val note = locationNote(leftOutPhotos, leftOutVideos)
                 _state.update { s ->
                     if (s.busy) s
                     else s.copy(
                         selectedFiles = s.selectedFiles.mapNotNull { if (it.uri in replaced) replaced[it.uri] else it },
-                        error = if (leftOut > 0) locationNotice(leftOut) else s.error,
+                        leftOutNote = if (note != null) com.fastshare.android.model.LeftOutNote.after(s.leftOutNote,
+                            com.fastshare.android.model.LeftOutNote.Event.LeftOut(note)) else s.leftOutNote,
                     )
                 }
             } catch (error: Throwable) {
@@ -1795,14 +1828,14 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 _state.update { it.copy(error = "FastShare couldn't read that photo.") }
                 return@execute
             }
-            val (cleaned, leftOut) = withoutLocation(context, listOf(file))
-            if (leftOut > 0) {
-                _state.update { it.copy(error = locationNotice(leftOut)) }
+            val result = withoutLocation(context, listOf(file))
+            locationNote(result)?.let {
+                setLeftOutNote(com.fastshare.android.model.LeftOutNote.Event.LeftOut(it))
                 return@execute
             }
             // Added to what is chosen already (a finished send's files are not kept).
             val current = _state.value.let { if (it.doneTitle != null) emptyList() else it.selectedFiles }
-            applySelection(current + cleaned)
+            applySelection(current + result.files)
         }
     }
 
@@ -2002,7 +2035,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         firstProgressNanos = 0L
         stopFlag = java.util.concurrent.atomic.AtomicBoolean(false)
         addedLeftOut = 0
-        addedNoLocation = 0
+        addedNoLocation = null
         beginSend(state.selectedFiles, listOf(receiver))
         // The results of an earlier send to several give way, so this device's own progress shows.
         _state.update { it.copy(addedCount = addedFiles.waiting, addedNotice = null, turboActive = true, turboSummary = null, doneTitle = null, transfer = null, error = null, activeDeviceId = receiver.deviceId, turboStatus = "Connecting to ${receiver.displayName}…", multiSend = null, sendingByTap = viaTap, tapHolding = false) }
@@ -2040,26 +2073,31 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     /** How many added files this send had to leave out. */
     @Volatile private var addedLeftOut = 0
 
-    private fun noteLeftOut(count: Int, noLocation: Int = 0) {
-        if (count <= 0 && noLocation <= 0) return
+    private fun noteLeftOut(count: Int, noLocation: com.fastshare.android.model.LeftOutNote? = null) {
+        if (count <= 0 && noLocation == null) return
         addedLeftOut += count
-        addedNoLocation += noLocation
-        val notice = listOfNotNull(com.fastshare.android.model.AddedFilesCopy.leftOut(addedLeftOut),
-            if (addedNoLocation > 0) locationNotice(addedNoLocation) else null).joinToString(". ")
+        noLocation?.let { addedNoLocation = addedNoLocation + it }
+        val notice = listOfNotNull(com.fastshare.android.model.AddedFilesCopy.leftOut(addedLeftOut), addedNoLocation?.line).joinToString(". ")
         _state.update { it.copy(addedNotice = notice) }
     }
 
-    /** Added photos left out of this send because their location could not be removed. */
-    @Volatile private var addedNoLocation = 0
+    /** Added photos and videos left out of this send because their location could not be removed. */
+    @Volatile private var addedNoLocation: com.fastshare.android.model.LeftOutNote? = null
 
     /**
      * Files added to a running send follow the switch as it is when their part starts: with it on, their photos are cleaned
      * first, on the selection thread like any choice. Photos that can't be cleaned are left out (and counted).
      */
-    private fun addedWithoutLocation(context: Context, files: List<SelectedFile>): Pair<List<SelectedFile>, Int> =
-        com.fastshare.android.model.PhotoPrivacy.beforeSending(files, !_state.value.sendLocation, { locationCopies.needsCleaning(listOf(it)) }) { batch ->
-            selectionWorker.submit<Pair<List<SelectedFile>, Int>> { withoutLocation(context, batch) }.get()
+    private fun addedWithoutLocation(context: Context, files: List<SelectedFile>): Pair<List<SelectedFile>, com.fastshare.android.model.LeftOutNote?> {
+        val (kept, leftOut) = com.fastshare.android.model.PhotoPrivacy.beforeSending(files, !_state.value.sendLocation, { locationCopies.needsCleaning(listOf(it)) }) { batch ->
+            selectionWorker.submit<Pair<List<SelectedFile>, Int>> { withoutLocation(context, batch).let { it.files to it.leftOut } }.get()
         }
+        if (leftOut <= 0) return kept to null
+        // Copies keep their names and types, so the videos left out are the videos that did not come back.
+        fun videos(list: List<SelectedFile>) = list.count { com.fastshare.android.model.VideoLocation.isVideo(it.name, it.mimeType) }
+        val videos = (videos(files) - videos(kept)).coerceIn(0, leftOut)
+        return kept to locationNote(leftOut - videos, videos)
+    }
 
     /** Whether the files being sent to one device all arrived. */
     @Volatile private var sentWell = false
@@ -2959,7 +2997,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         multiSend = run
         sentShown = null
         addedLeftOut = 0
-        addedNoLocation = 0
+        addedNoLocation = null
         beginSend(state.selectedFiles, targets)
         _state.update {
             it.copy(addedCount = addedFiles.waiting, addedNotice = null, multiSend = com.fastshare.android.model.MultiSendState(targets.map { t -> t.deviceId }, eachBytes = it.selectedFiles.sumOf { f -> f.size }),

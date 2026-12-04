@@ -112,6 +112,11 @@ data class UiState(
     val sending: Boolean = false,
     val transfer: TransferProgress? = null,
     val error: String? = null,
+    /**
+     * Photos and videos left out of the chosen files because their location could not be removed. Stays until closed,
+     * new files are chosen or the choice is cleared; sends, errors and status changes leave it alone.
+     */
+    val leftOutNote: LeftOutNote? = null,
     val turboScanning: Boolean = false,
     val turboActive: Boolean = false,
     val turboNeedsFiles: Boolean = false,

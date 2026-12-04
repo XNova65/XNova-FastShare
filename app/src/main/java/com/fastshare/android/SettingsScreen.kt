@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -73,7 +74,7 @@ import kotlinx.coroutines.delay
 
 /** My devices, Add a device, and background settings. */
 @Composable
-fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -> Unit) {
+fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -> Unit, atLocation: Boolean = false) {
     BackHandler(onBack = onClose)
     val context = LocalContext.current
     var removing by remember { mutableStateOf<TrustedDevice?>(null) }
@@ -244,7 +245,7 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
                 }
             }
         }
-        PrivacySection(state, controller)
+        PrivacySection(state, controller, atLocation)
         WallpaperSection()
         DoubleSnapSection()
         com.fastshare.android.update.UpdatesSection()
@@ -388,8 +389,17 @@ private fun SwitchRow(title: String, body: String, checked: Boolean, onChange: (
  * on, Android is asked to let FastShare see where photos and videos were taken; until it does, the text says so.
  */
 @Composable
-private fun PrivacySection(state: UiState, controller: TransferController) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun PrivacySection(state: UiState, controller: TransferController, atLocation: Boolean = false) {
     val context = LocalContext.current
+    // Opened from the "left out" note's Location settings link: this switch is scrolled into view.
+    val bring = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    LaunchedEffect(atLocation) {
+        if (atLocation) {
+            delay(250) // after the sheet has slid in and been laid out
+            bring.bringIntoView()
+        }
+    }
     var allowed by remember { mutableStateOf(TransferController.mediaLocationAllowed(context)) }
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
         allowed = TransferController.mediaLocationAllowed(context)
@@ -398,7 +408,7 @@ private fun PrivacySection(state: UiState, controller: TransferController) {
     val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
         allowed = TransferController.mediaLocationAllowed(context)
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().bringIntoViewRequester(bring), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Privacy", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
         Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(horizontal = 16.dp, vertical = 8.dp)) {
             SwitchRow("Send location with photos and videos", com.fastshare.android.model.LocationSetting.subtitle(state.sendLocation, allowed),

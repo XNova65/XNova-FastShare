@@ -28,7 +28,9 @@ class LocationCopies {
     private val checked = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Uri, Boolean>())
 
     /** What cleaning gave: the files to send (copies in place of photos) and how many photos had to be left out. */
-    data class Cleaned(val files: List<SelectedFile>, val leftOut: Int)
+    data class Cleaned(val files: List<SelectedFile>, val leftOut: Int, val leftOutVideos: Int = 0) {
+        val leftOutPhotos: Int get() = leftOut - leftOutVideos
+    }
 
     fun originalUri(uri: Uri): Uri = originals[uri]?.uri ?: uri
 
@@ -51,17 +53,21 @@ class LocationCopies {
      */
     fun clean(context: Context, files: List<SelectedFile>): Cleaned {
         var leftOut = 0
+        var leftOutVideos = 0
         val out = files.mapNotNull { file ->
             if (file.folder != null || isCopy(file.uri) || file.uri in checked || !PhotoPrivacy.isCleanable(file.name, file.mimeType)) return@mapNotNull file
             val result = runCatching { cleanOne(context, file) }.onFailure {
                 AppLog.w("Couldn't remove location from ${file.name}", it)
                 if (isNoSpace(it)) noSpace = true
             }.getOrNull()
-            if (result == null) leftOut++
+            if (result == null) {
+                leftOut++
+                if (VideoLocation.isVideo(file.name, file.mimeType)) leftOutVideos++
+            }
             result
         }
-        if (leftOut > 0) AppLog.i("Phase: $leftOut photo(s) left out, location could not be removed")
-        return Cleaned(out, leftOut)
+        if (leftOut > 0) AppLog.i("Phase: $leftOut photo(s) left out ($leftOutVideos video(s)), location could not be removed")
+        return Cleaned(out, leftOut, leftOutVideos)
     }
 
     /** The originals in place of their copies ("Send location with photos and videos" was turned on). The copies are deleted later, by [deleteUnused]. */
