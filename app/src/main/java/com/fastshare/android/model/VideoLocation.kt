@@ -115,6 +115,8 @@ object VideoLocation {
     private val XML = code("xml "); private val XMP_ = code("XMP_")
     private val LOCI = code("loci"); private val GPS_ = code("gps "); private val GPS0 = code("gps0")
     private val XYZ = 0xA978797A.toInt() // ©xyz (the © is the single byte 0xA9)
+    /** Samsung's boxes in udta: smta holds sthm, which holds the preview picture, a JPEG, in stjp. */
+    private val SMTA = code("smta"); private val STHM = code("sthm"); private val STJP = code("stjp")
     private val EDTS = code("edts"); private val MOOF = code("moof"); private val TRAF = code("traf")
     private val MVEX = code("mvex"); private val MFRA = code("mfra")
     private val CONTAINERS = setOf(MOOV, MDIA, MINF, STBL, UDTA, EDTS, code("dinf"), MOOF, TRAF, MVEX, MFRA)
@@ -407,6 +409,18 @@ object VideoLocation {
                         track?.mimes?.add(if (entry == METT) mime(entryStart + entryHeader, entryEnd) else null)
                     }
                 }
+                // Samsung's boxes: smta starts with 4 bytes of version, sthm may too. Ones that don't hold boxes go as zeros.
+                SMTA, STHM -> {
+                    val from = when {
+                        holdsBoxes(payload, end) -> payload
+                        end - payload >= 4 && holdsBoxes(payload + 4, end) -> payload + 4
+                        else -> -1
+                    }
+                    if (from >= 0) children(from, end, depth, type) else zero(payload, end)
+                }
+                // The preview picture (a JPEG with its own Exif): always sent as zeros, same size, never read. Searching a
+                // picture's bytes for words finds them by chance; a blank preview is fine (the Gallery makes its own).
+                STJP -> zero(payload, end)
                 else -> if (BINARY[type]?.contains(parent) == true) {
                     if (end > payload) binary.add(payload until end)
                     if (parent == STBL) track?.let { t ->
@@ -630,6 +644,23 @@ object VideoLocation {
                 at += size.toInt()
             }
             return found
+        }
+
+        /** Whether [from] to [to] is a list of boxes whose sizes add up exactly (32-bit sizes only). */
+        fun holdsBoxes(from: Int, to: Int): Boolean {
+            var at = from
+            while (at < to) {
+                if (to - at < 8) return false
+                val size = int(bytes, at).toLong() and 0xFFFFFFFFL
+                if (size < 8 || size > to - at) return false
+                at += size.toInt()
+            }
+            return true
+        }
+
+        /** Sends [from] to [to] as zeros, same size (nothing to do if it already is). */
+        fun zero(from: Int, to: Int) {
+            if ((from until to).any { bytes[it].toInt() != 0 }) patches.add(Patch(base + from, ByteArray(to - from)))
         }
 
         /** Renames the box at [start] to 'free' and zeroes what was in it. A 64-bit size stays as it is. */
