@@ -97,7 +97,7 @@ class LeftOutNoteTest {
     }
 
     @Test fun addedNoticeSaysBothReasons() {
-        assertEquals("1 added file could not be read and was left out. 1 video left out. There wasn't enough free space to remove its location, so it wasn't added. It stays on your phone.",
+        assertEquals("1 added file couldn't be read and was left out. 1 video left out. There wasn't enough free space to remove its location, so it wasn't added. It stays on your phone.",
             LeftOutNote.addedNotice(1, LeftOutNote(0, 1, noSpace = true)))
         assertEquals("1 video left out. Couldn't remove its location, so it wasn't added. It stays on your phone.", LeftOutNote.addedNotice(0, LeftOutNote(0, 1)))
         assertNull(LeftOutNote.addedNotice(0, null))
@@ -143,5 +143,68 @@ class LeftOutNoteTest {
         val state = UiState(leftOutNote = note, error = "Couldn't connect")
         assertEquals(note, state.copy(error = null, status = "Ready").leftOutNote)
         assertNull(UiState().leftOutNote)
+    }
+    @Test fun addedTallyKeepsUnreadableWhenLocationLeftOutComesLater() {
+        // A share joined the running send with 1 unreadable file; a later added part left a video out for its location.
+        val tally = AddedLeftOut().add(unreadable = 1).add(noLocation = LeftOutNote(0, 1))
+        assertEquals("1 added file couldn't be read and was left out. 1 video left out. Couldn't remove its location, so it wasn't added. It stays on your phone.",
+            tally.notice)
+    }
+
+    @Test fun addedTallyAddsUpEachKind() {
+        val tally = AddedLeftOut().add(unreadable = 2, noLocation = LeftOutNote(1, 0)).add(unreadable = 1, noLocation = LeftOutNote(0, 1))
+        assertEquals(AddedLeftOut(unreadable = 3, noLocation = LeftOutNote(1, 1)), tally)
+        assertEquals("3 added files couldn't be read and were left out. 2 photos and videos left out. Couldn't remove their location, so they weren't added. They stay on your phone.",
+            tally.notice)
+    }
+
+    @Test fun addedTallyKeepsItsAsideAfterLaterCounts() {
+        val tally = AddedLeftOut().add(aside = "Folder photos keep their location.").add(unreadable = 1)
+        assertEquals("1 added file couldn't be read and was left out. Folder photos keep their location.", tally.notice)
+        assertEquals("Folder photos keep their location.", AddedLeftOut().add(aside = "Folder photos keep their location.").notice)
+        assertEquals("1 video left out. Couldn't remove its location, so it wasn't added. It stays on your phone. Folder photos keep their location.",
+            AddedLeftOut().add(aside = "Folder photos keep their location.").add(noLocation = LeftOutNote(0, 1)).notice)
+    }
+
+    @Test fun emptyAddedTallyHasNoNotice() {
+        assertNull(AddedLeftOut().notice)
+        assertNull(AddedLeftOut().add(unreadable = 0, noLocation = null, aside = null).notice)
+    }
+    @Test fun remapSwapsTheFilesDuringAReceive() {
+        val note = LeftOutNote(1, 0, notSent = true)
+        // "b" could not be cleaned (left out), "a" became its copy; a receive is running but no send.
+        val r = LeftOutNote.remapped(busy = true, sending = false, files = listOf("a", "b", "c"), key = { it },
+            replaced = mapOf("a" to "a'", "b" to null), current = null, leftOut = note)
+        assertEquals(listOf("a'", "c"), r.files)
+        assertEquals(note, r.note)
+        assertEquals(false, r.deleteUnused)
+    }
+
+    @Test fun remapWhenIdleSwapsAndMayDeleteCopies() {
+        val r = LeftOutNote.remapped(busy = false, sending = false, files = listOf("a"), key = { it },
+            replaced = mapOf("a" to "a'"), current = null, leftOut = null)
+        assertEquals(listOf("a'"), r.files)
+        assertNull(r.note)
+        assertEquals(true, r.deleteUnused)
+    }
+
+    @Test fun remapLeavesARunningSendAlone() {
+        val older = LeftOutNote(0, 1)
+        val r = LeftOutNote.remapped(busy = true, sending = true, files = listOf("a", "b"), key = { it },
+            replaced = mapOf("a" to "a'", "b" to null), current = older, leftOut = LeftOutNote(1, 0, notSent = true))
+        assertEquals(listOf("a", "b"), r.files)
+        assertSame(older, r.note)
+        assertEquals(false, r.deleteUnused)
+    }
+
+    @Test fun cleaningTwiceDoesNotAddTheNoteTwice() {
+        val note = LeftOutNote(1, 0, notSent = true)
+        val first = LeftOutNote.remapped(busy = true, sending = false, files = listOf("p"), key = { it },
+            replaced = mapOf("p" to null), current = null, leftOut = note)
+        assertEquals(emptyList<String>(), first.files)
+        // The same photo reported again (a second cleaning of the same choice): it is no longer chosen, so it isn't counted again.
+        val second = LeftOutNote.remapped(busy = false, sending = false, files = first.files, key = { it },
+            replaced = mapOf("p" to null), current = first.note, leftOut = note)
+        assertEquals(note, second.note)
     }
 }
