@@ -551,6 +551,13 @@ public sealed class LanTransferServer : IAsyncDisposable
         // First byte to last byte of the bodies, as this end saw them: the done screen's and History's time.
         long? firstByteAt = null;
         long lastByteAt = 0, movedBytes = 0;
+        // Moved here from Wi-Fi half way: the transfer started there, so it is timed from its first byte there.
+        var fileIds = offer.Files.Select(file => file.FileId).ToArray();
+        if (HandoffClocks.Shared.Take(_sessionId, peerFingerprint, fileIds) is { } carried)
+        {
+            firstByteAt = carried.FirstByteAt;
+            movedBytes = carried.MovedBytes;
+        }
         foreach (var file in offer.Files)
         {
             var fileId = Guid.ParseExact(file.FileId, "N");
@@ -617,7 +624,8 @@ public sealed class LanTransferServer : IAsyncDisposable
                 var lastBytes = completedBytes;
                 // The bytes start now: the done screen times the transfer from this report, not from the first 200 ms one.
                 _progress?.Report(new TransferProgress("Receiving", file.DisplayName, completedBytes, totalBytes, 0));
-                firstByteAt ??= System.Diagnostics.Stopwatch.GetTimestamp();
+                // An empty file has no first byte: a batch of them is not timed by its round trips.
+                if (start.LengthBytes > 0) firstByteAt ??= System.Diagnostics.Stopwatch.GetTimestamp();
                 var bodyStartBytes = completedBytes;
                 try
                 {
@@ -663,6 +671,7 @@ public sealed class LanTransferServer : IAsyncDisposable
             }
             if (movedToLink)
             {
+                if (firstByteAt is { } startedAt) HandoffClocks.Shared.Leave(_sessionId, peerFingerprint, fileIds, startedAt, movedBytes);
                 _status?.Invoke("Switching to the direct link…");
                 Background.AppLog.Info($"Phase: sender moved to the direct link at {completedBytes / 1_000_000} MB");
                 return;
@@ -719,7 +728,9 @@ public sealed class LanTransferServer : IAsyncDisposable
             throw new InvalidDataException("Transfer completion did not match the offer");
         phase.GrantSpent = true;
         _status?.Invoke($"Received {offer.Files.Count} verified file(s)");
-        double? seconds = firstByteAt is { } first ? (lastByteAt - first) / (double)System.Diagnostics.Stopwatch.Frequency : null;
+        // Nothing to move (every file empty): no time, rather than the round trips' or the wait for Accept's.
+        double? seconds = totalBytes == 0 ? 0
+            : firstByteAt is { } first && lastByteAt >= first ? (lastByteAt - first) / (double)System.Diagnostics.Stopwatch.Frequency : null;
         _received?.Invoke(new ReceivedSummary(senderName, offer.Files.Count, totalBytes, trusted, firstSaved, savedPaths, seconds, movedBytes));
     }
 

@@ -83,8 +83,8 @@ public sealed class PictureFixesTests
         foreach (var file in Directory.GetFiles(root, "*.xaml", SearchOption.AllDirectories).Where(path => !path.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)))
         {
             var text = File.ReadAllText(file);
-            Assert.False(Regex.IsMatch(text, @"<Image\b[^>]*Source=""\{Binding\s+Thumb"), $"{Path.GetFileName(file)} has an Image bound to a thumbnail");
-            Assert.False(Regex.IsMatch(text, @"<ImageBrush\b[^>]*ImageSource=""\{Binding\s+Thumb"), $"{Path.GetFileName(file)} has an ImageBrush bound to a thumbnail");
+            foreach (var (element, path) in XamlImageBindings.In(text))
+                Assert.False(path.StartsWith("Thumb", StringComparison.Ordinal), $"{Path.GetFileName(file)} has an {element} bound to a thumbnail");
         }
         foreach (var file in Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories).Where(path => !path.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)))
             Assert.False(Regex.IsMatch(File.ReadAllText(file), @"new\s+(System\.Windows\.Controls\.)?Image\s*[({]"), $"{Path.GetFileName(file)} builds a plain Image");

@@ -57,7 +57,8 @@ public sealed class RoundedPictureBoxTests
         foreach (var file in Directory.GetFiles(root, "*.xaml"))
         {
             var text = File.ReadAllText(file);
-            Assert.False(Regex.IsMatch(text, @"ImageSource=""\{Binding Thumb"), $"{Path.GetFileName(file)} draws a thumbnail with its own ImageBrush");
+            Assert.False(XamlImageBindings.In(text).Any(bound => bound.Element == "ImageBrush" && bound.Path.StartsWith("Thumb", StringComparison.Ordinal)),
+                $"{Path.GetFileName(file)} draws a thumbnail with its own ImageBrush");
             foreach (var name in new[] { "SavedThumb", "PillThumb", "LiquidThumb", "NowImage", "PreviewImage" })
                 Assert.False(Regex.IsMatch(text, $@"<Image\b[^>]*x:Name=""{name}"""), $"{Path.GetFileName(file)}: {name} is a plain Image again");
         }
