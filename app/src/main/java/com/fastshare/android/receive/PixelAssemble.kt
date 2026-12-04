@@ -65,6 +65,31 @@ object PixelAssemble {
         else -> DoneView.GRID_NOW
     }
 
+    /** What a tap on the layer does (outside the grid, which opens the files). */
+    enum class Tap {
+        /** While the cards build: Pixel Assemble is off for this receive and the bar carries on. */
+        OFF_FOR_RECEIVE,
+        /** Saved, but the grid isn't up yet: the bar shows it is done, for its usual 6 s. */
+        BAR_DONE,
+        /** Today's saved stage (one file): as before. */
+        AS_TODAY,
+    }
+
+    fun tap(assembling: Boolean, done: Boolean): Tap = when {
+        !assembling -> Tap.AS_TODAY
+        done -> Tap.BAR_DONE
+        else -> Tap.OFF_FOR_RECEIVE
+    }
+
+    /** A picture not found yet is looked for again at most every 2 s, so the saved files aren't rescanned constantly. */
+    fun mayLookAgain(lastMillis: Long, nowMillis: Long): Boolean = nowMillis - lastMillis >= LOOK_AGAIN_MS
+
+    private const val LOOK_AGAIN_MS = 2_000L
+
+    /** A picture read for [loadSession] is kept only while that receive's Pixel Assemble is still up. */
+    fun keepLoaded(stateSession: Long, loadSession: Long, visible: Boolean, assembling: Boolean): Boolean =
+        stateSession == loadSession && visible && assembling
+
     /** The least speed (cards a second) once done with [left] cards to go, so they all land within [FINISH_SECONDS]. */
     fun finishSpeed(left: Float): Float = max(1f / 0.9f, left / (FINISH_SECONDS - 0.05f))
 

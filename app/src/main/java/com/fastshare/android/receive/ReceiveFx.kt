@@ -419,10 +419,13 @@ object ReceiveFx {
      */
     fun hide() {
         val context = app ?: return
-        val tappedAway = _state.value.assemble && _state.value.phase != FxPhase.DONE
-        _state.update { it.copy(mode = FxMode.BAR, expanded = false, assemble = if (tappedAway) false else it.assemble,
-            assembleOff = it.assembleOff || tappedAway) }
-        if (tappedAway) { homeWatch?.cancel(); clearThumbs() }
+        val tap = PixelAssemble.tap(assembling = _state.value.assemble, done = _state.value.phase == FxPhase.DONE)
+        val off = tap != PixelAssemble.Tap.AS_TODAY
+        _state.update { it.copy(mode = FxMode.BAR, expanded = false, assemble = if (off) false else it.assemble,
+            assembleOff = it.assembleOff || off) }
+        if (off) { homeWatch?.cancel(); clearThumbs() }
+        // Saved, with the grid not up yet: the bar shows it is done for its usual 6 s (the grid's 8 s never start).
+        if (tap == PixelAssemble.Tap.BAR_DONE) { main.removeCallbacks(autoHide); main.postDelayed(autoHide, 6_000) }
         main.post { stage?.close(); stage = null; showWindows(context, FxMode.BAR) }
     }
 
@@ -529,19 +532,22 @@ object ReceiveFx {
         homeWatch?.cancel()
         homeWatch = scope.launch {
             var since = System.currentTimeMillis() - 1_000
+            // Looked up once for the whole receive.
+            val launcher = HomeDetector.launcher(context)
+            var lastLook = 0L
             while (isActive) {
                 delay(HOME_CHECK_MS)
                 val now = _state.value
                 if (!now.visible || now.session != session || !now.assemble || now.phase == FxPhase.DONE || now.phase == FxPhase.FAILED) break
                 val at = System.currentTimeMillis()
-                if (!HomeDetector.inUse(context) || HomeDetector.leftHomeSince(context, since)) {
+                if (!HomeDetector.inUse(context) || HomeDetector.leftHomeSince(context, since, launcher)) {
                     AppLog.i("Pixel Assemble: left the home screen")
                     main.post { leaveAssemble() }
                     break
                 }
                 since = at - 200
-                // A picture that wasn't readable a moment ago (still being saved) is tried again.
-                loadThumbs(context, now.index)
+                // A picture that wasn't readable a moment ago (still being saved) is tried again, at most every 2 s.
+                if (PixelAssemble.mayLookAgain(lastLook, at)) { lastLook = at; loadThumbs(context, now.index) }
             }
         }
     }
@@ -591,7 +597,8 @@ object ReceiveFx {
             try {
                 val names = now.files.map { it.name }
                 val counts = wanted.map { names[it] }.distinct().associateWith { n -> names.count { it == n } }
-                val saved = runCatching { Previews.findSavedAll(context, counts) }.getOrDefault(emptyMap())
+                // Only copies saved by this receive, so a same-named file from an earlier one is never picked.
+                val saved = runCatching { Previews.findSavedAll(context, counts, addedSinceSeconds = Previews.addedSince(session)) }.getOrDefault(emptyMap())
                 val uris = PixelAssemble.matchSaved(names, saved)
                 found = wanted.mapNotNull { i ->
                     val uri = uris[i] ?: return@mapNotNull null
@@ -602,7 +609,11 @@ object ReceiveFx {
                     loading.removeAll(wanted.toSet())
                     if (thumbsFinalFor == session) wanted.filter { it !in found }.toSet() else emptySet()
                 }
-                _state.update { if (it.session == session && it.visible) it.copy(thumbs = it.thumbs + found, thumbMissing = it.thumbMissing + missing) else it }
+                // A picture landing after a tap-away, a dismiss or a newer receive is let go, not kept.
+                _state.update {
+                    if (PixelAssemble.keepLoaded(it.session, session, it.visible, it.assemble)) it.copy(thumbs = it.thumbs + found, thumbMissing = it.thumbMissing + missing)
+                    else it
+                }
             }
         }
     }

@@ -58,19 +58,25 @@ object HomeDetector {
         return power?.isInteractive == true && keyguard?.isKeyguardLocked != true
     }
 
-    /** Apps that came to the front since the last look, oldest first: home was left if the last of them isn't the launcher. */
-    fun leftHome(resumed: List<String>, launcher: String): Boolean = resumed.isNotEmpty() && resumed.last() != launcher
+    /**
+     * Apps that came to the front since the last look, oldest first: home was left if the last of them isn't the
+     * launcher. Without Usage access the home screen can't be known any more, which counts as having left it.
+     */
+    fun leftHome(resumed: List<String>, launcher: String, hasAccess: Boolean = true): Boolean =
+        !hasAccess || (resumed.isNotEmpty() && resumed.last() != launcher)
 
-    private fun launcher(context: Context): String? = context.packageManager.resolveActivity(
+    /** The home-screen app's package; looked up once per receive by the caller. */
+    fun launcher(context: Context): String? = context.packageManager.resolveActivity(
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0,
     )?.activityInfo?.packageName
 
     /**
-     * Whether another app came to the front since [sinceMillis]. Reads only the usage events since then, so it is
-     * cheap enough to ask a couple of times a second while Pixel Assemble is up.
+     * Whether another app came to the front since [sinceMillis] (or Usage access was taken away). Reads only the
+     * usage events since then, so it is cheap enough to ask a couple of times a second while Pixel Assemble is up.
      */
-    fun leftHomeSince(context: Context, sinceMillis: Long): Boolean {
-        val launcher = launcher(context) ?: return true
+    fun leftHomeSince(context: Context, sinceMillis: Long, launcher: String?): Boolean {
+        if (launcher == null) return true
+        if (!hasUsageAccess(context)) return leftHome(emptyList(), launcher, hasAccess = false)
         return runCatching {
             val usage = context.getSystemService(UsageStatsManager::class.java)
             val events = usage.queryEvents(sinceMillis, System.currentTimeMillis())

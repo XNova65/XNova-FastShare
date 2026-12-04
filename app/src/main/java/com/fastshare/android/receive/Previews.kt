@@ -97,6 +97,12 @@ object Previews {
             }
         }
 
+    /** Newest first; copies saved in the same second (DATE_ADDED is in seconds) are kept in a fixed order. */
+    const val SAVED_ORDER = "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC"
+
+    /** The DATE_ADDED (seconds) a copy saved by the receive begun at [sessionMillis] has at least, with 2 s to spare. */
+    fun addedSince(sessionMillis: Long): Long = sessionMillis / 1000 - 2
+
     /** Where FastShare saved files with these names, newest first, so several photos can be shown. */
     fun findSaved(context: Context, names: List<String>): Map<String, Uri> =
         findSavedAll(context, names.associateWith { 1 }).mapValues { it.value.first() }
@@ -105,7 +111,7 @@ object Previews {
      * Up to [counts] saved copies of each name, newest first: a name sent twice in one transfer was saved twice
      * (the second as "name (1)"), and each file gets its own copy.
      */
-    fun findSavedAll(context: Context, counts: Map<String, Int>): Map<String, List<Uri>> {
+    fun findSavedAll(context: Context, counts: Map<String, Int>, addedSinceSeconds: Long? = null): Map<String, List<Uri>> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || counts.isEmpty()) return emptyMap()
         val wanted = counts.keys
         val needed = counts.values.sum()
@@ -125,8 +131,11 @@ object Previews {
                 context.contentResolver.query(
                     collection,
                     arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
-                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf(path),
-                    "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+                    // With [addedSinceSeconds], only copies saved since then (this receive's own).
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?" +
+                        (if (addedSinceSeconds != null) " AND ${MediaStore.MediaColumns.DATE_ADDED} >= ?" else ""),
+                    listOfNotNull(path, addedSinceSeconds?.toString()).toTypedArray(),
+                    SAVED_ORDER,
                 )?.use { cursor ->
                     while (cursor.moveToNext() && total < needed) {
                         val name = copy.replace(cursor.getString(1) ?: continue, "")
