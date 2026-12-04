@@ -73,6 +73,50 @@ class PixelAssembleFreezeTest {
         assertEquals(null, ids["other"])
     }
 
+    @Test
+    fun picturesAreReadFromTheSavedFileAndTheMediaStoreIsAskedOnlyOnceAllAreSaved() {
+        // Seen on a Redmi (Android 12): every card fell back to the file-type tile. A media-store lookup made while a
+        // file was still being saved held that file, so the exact place the save returned was never read.
+        val plan = PixelAssemble.picturePlan(candidates = listOf(0, 1, 2, 3), saved = setOf(1, 3), final = false)
+        assertEquals(listOf(1, 3), plan.fromSaved)
+        assertEquals(emptyList<Int>(), plan.lookUp)
+        // Once every file is saved, anything FastShare didn't see saved (an earlier try's file) is looked up.
+        val last = PixelAssemble.picturePlan(candidates = listOf(0, 2), saved = setOf(1, 3), final = true)
+        assertEquals(emptyList<Int>(), last.fromSaved)
+        assertEquals(listOf(0, 2), last.lookUp)
+    }
+
+    @Test
+    fun onlyAReadMadeOnceAllFilesAreSavedMayGiveAPictureUp() {
+        // A read that began before the end and finishes after it must not turn its pictures into file-type tiles:
+        // they are read again, now from where they were saved.
+        assertEquals(emptySet<Int>(), PixelAssemble.givenUp(jobWasFinal = false, wanted = listOf(0, 1, 2), found = setOf(1)))
+        assertEquals(setOf(0, 2), PixelAssemble.givenUp(jobWasFinal = true, wanted = listOf(0, 1, 2), found = setOf(1)))
+    }
+
+    @Test
+    fun aReadThatEndsDecidesWhatIsGivenUpAndWhatIsReadAgain() {
+        val wanted = listOf(0, 1, 2)
+        val found = setOf(1)
+        // A read made once all files are saved gives up what it didn't find: those cards use the file-type tile.
+        val last = PixelAssemble.readEnd(jobWasFinal = true, endCameFor = 7L, jobSession = 7L, currentSession = 7L, wanted = wanted, found = found)
+        assertEquals(setOf(0, 2), last.givenUp)
+        assertEquals(emptyList<Int>(), last.readAgain)
+        // An earlier read that ends before the end: nothing given up, nothing read again yet.
+        val early = PixelAssemble.readEnd(jobWasFinal = false, endCameFor = 0L, jobSession = 7L, currentSession = 7L, wanted = wanted, found = found)
+        assertEquals(emptySet<Int>(), early.givenUp)
+        assertEquals(emptyList<Int>(), early.readAgain)
+        // The end came while an earlier read was running: what it didn't get is read again, as part of the end.
+        val during = PixelAssemble.readEnd(jobWasFinal = false, endCameFor = 7L, jobSession = 7L, currentSession = 7L, wanted = wanted, found = found)
+        assertEquals(emptySet<Int>(), during.givenUp)
+        assertEquals(listOf(0, 2), during.readAgain)
+        // A newer receive began meanwhile: this one's places mean nothing to it, so nothing is read again.
+        val newer = PixelAssemble.readEnd(jobWasFinal = false, endCameFor = 7L, jobSession = 7L, currentSession = 9L, wanted = wanted, found = found)
+        assertEquals(emptyList<Int>(), newer.readAgain)
+        val newerEnd = PixelAssemble.readEnd(jobWasFinal = false, endCameFor = 9L, jobSession = 7L, currentSession = 9L, wanted = wanted, found = found)
+        assertEquals(emptyList<Int>(), newerEnd.readAgain)
+    }
+
     private fun photos(n: Int) = (1..n).map { FxFile("p$it.jpg", 100, "image/jpeg", FileKind.PHOTO) }
 
     @Test
