@@ -74,7 +74,7 @@ public partial class ReceiveCard : Window
         {
             var round = card._picture.Round;
             _ = Task.Run(() => Ui.OfferPictures.Decode(preview))
-                .ContinueWith(task => card.Dispatcher.InvokeAsync(() => card.ShowPillPicture(round, task.Result)), TaskScheduler.Default);
+                .ContinueWith(task => card.Dispatcher.InvokeAsync(() => card.ShowPillPicture(round, task.IsCompletedSuccessfully ? task.Result : null)), TaskScheduler.Default);
         }
         card.Liquid.BeginAnimation(WidthProperty, null);
         card.Liquid.Width = 64;
@@ -139,7 +139,7 @@ public partial class ReceiveCard : Window
         if (path is null) return;
         var round = _picture.Round;
         _ = Ui.Thumbnails.GetAsync(path, 200)
-            .ContinueWith(task => Dispatcher.InvokeAsync(() => ShowPillPicture(round, task.Result)), TaskScheduler.Default);
+            .ContinueWith(task => Dispatcher.InvokeAsync(() => ShowPillPicture(round, task.IsCompletedSuccessfully ? task.Result : null)), TaskScheduler.Default);
     }
 
     /// <summary>
