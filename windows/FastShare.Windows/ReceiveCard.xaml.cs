@@ -21,6 +21,8 @@ public partial class ReceiveCard : Window
     private readonly DispatcherTimer _autoHide = new() { Interval = TimeSpan.FromSeconds(9) };
     // Keeps the pill up long enough to be seen before the saved card replaces it.
     private readonly Ui.PillHold _hold = new();
+    // Which picture the pill shows, and which receive it is for.
+    private readonly Ui.PillPicture _picture = new();
     private DispatcherTimer? _holdTimer;
     private string? _savedPath;
     private string _sender = "";
@@ -67,6 +69,13 @@ public partial class ReceiveCard : Window
         card.DetailText.Text = $"{offer.SenderName} · starting";
         card.SpeedText.Text = "";
         card.PillThumb.Source = null;
+        // The pill shows the offer's preview as soon as it decodes; without one, the first photo or video saved (Progress).
+        if (card._picture.Begin(card._names, offer.Previews) is { } preview)
+        {
+            var round = card._picture.Round;
+            _ = Task.Run(() => Ui.OfferPictures.Decode(preview))
+                .ContinueWith(task => card.Dispatcher.InvokeAsync(() => card.ShowPillPicture(round, task.Result)), TaskScheduler.Default);
+        }
         card.Liquid.BeginAnimation(WidthProperty, null);
         card.Liquid.Width = 64;
         card.Liquid.Visibility = Visibility.Visible;
@@ -81,6 +90,7 @@ public partial class ReceiveCard : Window
 
     public static void Progress(TransferProgress progress)
     {
+        if (_current is { } saving && progress.SavedPath is { } saved) saving.LoadPillPicture(saving._picture.Saved(saved));
         if (_current is not { } card || card.Actions.Visibility == Visibility.Visible || !card.StopButton.IsEnabled || card._hold.Finishing) return;
         var fraction = progress.TotalBytes <= 0 ? 0 : Math.Clamp((double)progress.CompletedBytes / progress.TotalBytes, 0, 1);
         var width = Math.Max(64, card.Pill.ActualWidth * fraction);
@@ -121,6 +131,26 @@ public partial class ReceiveCard : Window
         };
         card._holdTimer = timer;
         timer.Start();
+    }
+
+    /// <summary>Loads the picture of the saved file at [path] for the pill, off the UI thread (same thumbnails as the saved card).</summary>
+    private void LoadPillPicture(string? path)
+    {
+        if (path is null) return;
+        var round = _picture.Round;
+        _ = Ui.Thumbnails.GetAsync(path, 200)
+            .ContinueWith(task => Dispatcher.InvokeAsync(() => ShowPillPicture(round, task.Result)), TaskScheduler.Default);
+    }
+
+    /// <summary>
+    /// A pill picture came back for receive [round]: shown when it is still this receive's and a real picture (a type icon
+    /// keeps the placeholder box). When it was none, a photo or video saved meanwhile is tried instead.
+    /// </summary>
+    private void ShowPillPicture(int round, System.Windows.Media.ImageSource? picture)
+    {
+        var isPicture = picture is not null && !Ui.RoundedPicture.IsIcon(picture);
+        if (_picture.Loaded(round, isPicture, out var next)) PillThumb.Source = picture;
+        else LoadPillPicture(next);
     }
 
     /// <summary>The files are all in: the liquid rises to full over [time] and the pill says 100%.</summary>
