@@ -505,15 +505,16 @@
                             <TextBlock Text="{x:Static bg:ClipboardShortcut.Title}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock Text="{x:Static bg:ClipboardShortcut.Detail}" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
                         </StackPanel>
+                        <!-- Empty as designed while off; once a shortcut is on it says where copies go, or that the keys are taken. -->
                         <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,12,12,0">
-                            <TextBlock x:Name="ClipboardKeysText" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Mint}" TextWrapping="Wrap" />
-                            <TextBlock x:Name="ClipboardTargetText" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" />
+                            <TextBlock x:Name="ClipboardKeysText" FontSize="13" FontWeight="SemiBold" Foreground="#FF8A7E" TextWrapping="Wrap" Visibility="Collapsed" />
+                            <TextBlock x:Name="ClipboardTargetText" Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Visibility="Collapsed" />
                         </StackPanel>
                         <ComboBox x:Name="ClipboardShortcutChoices" Grid.Row="1" Grid.Column="1" Style="{StaticResource GlassComboBox}" Margin="0,12,0,0" ItemsSource="{x:Static bg:ClipboardShortcut.Menu}" SelectedIndex="0"
                                   VerticalAlignment="Top" AutomationProperties.Name="{x:Static bg:ClipboardShortcut.Title}" SelectionChanged="ClipboardShortcut_Changed" />
                     </Grid>
                 </Border>
-                <TextBlock Text="{x:Static bg:ClipboardShortcut.SafeNote}" Style="{StaticResource OnSceneMuted}" FontSize="12" Margin="24,8,0,0" TextWrapping="Wrap" />
+                <TextBlock Style="{StaticResource OnSceneMuted}" FontSize="12" Margin="24,8,24,0" TextWrapping="Wrap"><Run Text="{x:Static bg:ClipboardShortcut.SafeNote}" /> <Run Text="{x:Static bg:ClipboardShortcut.InUseNote}" /></TextBlock>
 
                 <!-- Clipboard the other way: text from a phone lands on this PC's clipboard. -->
                 <Border Style="{StaticResource GlassPanel}" Padding="24,8" Margin="0,14,0,0">

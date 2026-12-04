@@ -300,6 +300,20 @@
         <Setter Property="MinWidth" Value="200" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="ItemContainerStyle" Value="{StaticResource GlassComboItem}" />
+        <!-- A mint ring when it is reached with the keyboard (Tab), as WPF shows focus visuals only for keyboard focus. -->
+        <Setter Property="FocusVisualStyle">
+            <Setter.Value>
+                <Style>
+                    <Setter Property="Control.Template">
+                        <Setter.Value>
+                            <ControlTemplate>
+                                <Border Margin="-3" CornerRadius="13" BorderThickness="2" BorderBrush="{StaticResource Mint}" SnapsToDevicePixels="True" />
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Setter.Value>
+        </Setter>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ComboBox">
@@ -319,8 +333,9 @@
                         </ToggleButton>
                         <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" IsHitTestVisible="False"
                                           VerticalAlignment="Center" HorizontalAlignment="Left" Margin="14,9,36,9" />
-                        <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" VerticalOffset="6" AllowsTransparency="True"
-                               PopupAnimation="Fade" Focusable="False">
+                        <!-- PART_Popup: the name ComboBox looks for to close the list on an outside click and to place it. -->
+                        <Popup x:Name="PART_Popup" IsOpen="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                               Placement="Bottom" VerticalOffset="6" AllowsTransparency="True" PopupAnimation="Fade" Focusable="False">
                             <Border Background="#F2262636" BorderBrush="{StaticResource GlassEdge}" BorderThickness="1" CornerRadius="12" Padding="6"
                                     MinWidth="{TemplateBinding ActualWidth}">
                                 <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" VerticalScrollBarVisibility="Auto">
@@ -329,11 +344,6 @@
                             </Border>
                         </Popup>
                     </Grid>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                            <Setter TargetName="Field" Property="Opacity" Value="0.95" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

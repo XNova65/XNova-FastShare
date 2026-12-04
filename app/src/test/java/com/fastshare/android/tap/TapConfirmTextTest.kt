@@ -47,6 +47,13 @@ class TapConfirmTextTest {
     }
 
     @Test
+    fun theHoldPanelDoesNotNameAPhoneWhoseQuestionIsHidden() {
+        // An incoming Accept sheet hides "Send to <name>?" until the controller closes it.
+        assertNull(TapConfirmText.holdPanel(holding = false, askingName = "Galaxy A35", questionHidden = true))
+        assertEquals("Hold steady…" to null, TapConfirmText.holdPanel(holding = true, askingName = "Galaxy A35", questionHidden = true))
+    }
+
+    @Test
     fun theHoldPanelIsGoneOtherwise() {
         assertNull(TapConfirmText.holdPanel(holding = false, askingName = null))
     }

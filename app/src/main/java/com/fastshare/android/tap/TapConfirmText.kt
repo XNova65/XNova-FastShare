@@ -23,10 +23,11 @@ object TapConfirmText {
 
     /**
      * The hold panel's title and second line: "Hold steady…" while the other phone is read, then its name over "Phones touched"
-     * while [askingName] is asked about; null when there is no panel.
+     * while [askingName] is asked about; null when there is no panel. While [questionHidden] (an incoming Accept sheet is up)
+     * the phone isn't named, since no question is showing.
      */
-    fun holdPanel(holding: Boolean, askingName: String?): Pair<String, String?>? = when {
-        askingName != null -> askingName to PHONES_TOUCHED
+    fun holdPanel(holding: Boolean, askingName: String?, questionHidden: Boolean = false): Pair<String, String?>? = when {
+        askingName != null && !questionHidden -> askingName to PHONES_TOUCHED
         holding -> HOLD_STEADY to null
         else -> null
     }

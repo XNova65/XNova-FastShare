@@ -97,6 +97,16 @@ public sealed class ClipboardShortcutTests
         Assert.Equal("Clipboard shortcut", ClipboardShortcut.Title);
         Assert.Equal("Press it anywhere on the PC to send what you copied to your phone. Off unless you pick one.", ClipboardShortcut.Detail);
         Assert.Equal("Only safe keys are offered: never Ctrl+Alt or Win.", ClipboardShortcut.SafeNote);
+        Assert.Equal("While one is on, other apps can't use those keys.", ClipboardShortcut.InUseNote);
+    }
+
+    [Fact]
+    public void TheCardOnlyAddsALineWhenThePickedKeysCantBeUsed()
+    {
+        // Off, or on and working: the drop-down already says it all.
+        Assert.Null(ClipboardShortcut.Problem(null, available: false));
+        Assert.Null(ClipboardShortcut.Problem(ClipboardShortcut.Choices[0], available: true));
+        Assert.Equal("Ctrl+Shift+F12 is unavailable: another app uses it", ClipboardShortcut.Problem(ClipboardShortcut.Choices[0], available: false));
     }
 
     [Fact]

@@ -33,6 +33,11 @@ public static class ClipboardShortcut
     public const string Title = "Clipboard shortcut";
     public const string Detail = "Press it anywhere on the PC to send what you copied to your phone. Off unless you pick one.";
     public const string SafeNote = "Only safe keys are offered: never Ctrl+Alt or Win.";
+    public const string InUseNote = "While one is on, other apps can't use those keys.";
+
+    /// <summary>The line the card adds under its text: only when the picked keys can't be used; null when off or working.</summary>
+    public static string? Problem(Choice? saved, bool available) =>
+        saved is null || available ? null : $"{saved.Keys} is unavailable: another app uses it";
 
     /// <summary>The Settings drop-down, in order: Off, then each of <see cref="Choices"/>.</summary>
     public static readonly IReadOnlyList<MenuItem> Menu = [new("", "Off"), .. Choices.Select(choice => new MenuItem(choice.Id, choice.Keys))];
