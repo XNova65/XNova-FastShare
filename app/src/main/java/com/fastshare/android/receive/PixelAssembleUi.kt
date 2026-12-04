@@ -148,8 +148,8 @@ fun PixelAssembleScreen() {
     val items = remember(s.session, s.files) { PixelAssemble.items(s.files) }
     val done = s.phase == FxPhase.DONE
     // Cards are queued: each one starts once its file is fully in and, for a photo or video, its real picture is read.
-    val ready = PixelAssemble.readyCount(items, arrived = s.index, done = done) { it.files.first() in s.thumbs || it.files.first() in s.thumbMissing }
-    val target = rememberUpdatedState(ready.toFloat())
+    val ready = PixelAssemble.readyCount(items, arrived = s.arrived, done = done) { it.files.first() in s.thumbs || it.files.first() in s.thumbMissing }
+    val target = rememberUpdatedState(ready)
     val doneNow by rememberUpdatedState(done)
 
     // The on-screen position (cards done plus how far the current one is): it only moves forward, about 0.9 s a card,
@@ -161,15 +161,16 @@ fun PixelAssembleScreen() {
         var finishSpeed = 0f
         while (true) {
             // Nothing to do: wait without drawing frames until there is another card to build.
-            snapshotFlow { target.value }.first { it > cursor }
+            // A card already on its way is always finished (PixelAssemble.goal): pieces never hang in mid-air.
+            snapshotFlow { PixelAssemble.goal(cursor, target.value) }.first { it > cursor }
             var last = 0L
-            while (cursor < target.value) {
+            while (cursor < PixelAssemble.goal(cursor, target.value)) {
                 withFrameNanos { now ->
                     val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
                     last = now
                     if (doneNow && finishSpeed == 0f) finishSpeed = PixelAssemble.finishSpeed(items.size - cursor)
                     // The same pace with animations removed; then each card only fades (see the drawing below).
-                    val next = PixelAssemble.cursorStep(cursor, target.value, dt, finishSpeed)
+                    val next = PixelAssemble.cursorStep(cursor, PixelAssemble.goal(cursor, target.value), dt, finishSpeed)
                     if (next != cursor) cursor = next
                 }
             }
@@ -236,7 +237,8 @@ fun PixelAssembleScreen() {
                         if (i >= doneCount) continue
                         drawTile(images[i], slotRect(k), 9.dp.toPx(), building, items[i].kind == FileKind.VIDEO, 0.55f)
                     }
-                    if (current < items.size) {
+                    // A card whose picture isn't read yet shows nothing: only the words and the halo while it waits.
+                    if (PixelAssemble.drawsCard(c, ready, items.size)) {
                         val img = images[current]
                         val built = PixelAssemble.built(c)
                         if (reduce) {
