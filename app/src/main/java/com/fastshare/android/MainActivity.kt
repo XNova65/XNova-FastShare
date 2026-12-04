@@ -105,6 +105,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.core.content.pm.ShortcutManagerCompat
 import com.fastshare.android.model.ShareTargets
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -352,6 +353,8 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
     var showSettings by rememberSaveable { mutableStateOf(false) }
     // Opened from the "left out" note's Location settings link: Settings scrolls to the location switch.
     var settingsAtLocation by rememberSaveable { mutableStateOf(false) }
+    // However Settings closes (Back, Close, files shared in), the next opening starts at the top.
+    LaunchedEffect(showSettings) { if (!showSettings) settingsAtLocation = false }
     // Files just chosen (from the picker or another app's Share menu): show them, wherever you were.
     val hasFiles = state.selectedFiles.isNotEmpty()
     LaunchedEffect(hasFiles) { if (hasFiles) { tab = 0; showSettings = false } }
@@ -417,7 +420,7 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
                 enter = slideInVertically(spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessLow)) { it / 3 } + fadeIn(tween(180)),
                 exit = slideOutVertically(tween(200)) { it / 4 } + fadeOut(tween(160)),
             ) {
-                SettingsScreen(state, controller, onClose = { showSettings = false; settingsAtLocation = false }, atLocation = settingsAtLocation)
+                SettingsScreen(state, controller, onClose = { showSettings = false }, atLocation = settingsAtLocation)
             }
             val offer = state.incomingOffer
             // Matched by certificate, never by name: a sender can claim any name.
@@ -752,10 +755,11 @@ internal fun FilesCard(
             }
         }
         // 27 · 3: photos or videos left out for their location; stays until closed or new files are chosen.
-        var shown by remember { mutableStateOf(note) }
-        if (note != null) shown = note
+        // The last note shown, kept (outside composition, no state write) so it can fade out after it is closed.
+        val last = remember { arrayOfNulls<com.fastshare.android.model.LeftOutNote>(1) }
+        SideEffect { if (note != null) last[0] = note }
         AnimatedVisibility(note != null, enter = fadeIn(tween(200)) + expandVertically(), exit = fadeOut(tween(160)) + shrinkVertically()) {
-            shown?.let { LeftOutNoteBox(it, onCloseNote, onLocationSettings, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) }
+            (note ?: last[0])?.let { LeftOutNoteBox(it, onCloseNote, onLocationSettings, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) }
         }
       }
     }
