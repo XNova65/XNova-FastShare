@@ -151,9 +151,12 @@ data class UiState(
     val sendingByTap: Boolean = false,
     /** Tap to Share: a phone that isn't paired was touched; "Send to <name>?" waits for the person. */
     val tapConfirm: NearbyReceiver? = null,
-    /** "Remove location from photos" on the Send tab (on unless turned off, and remembered). */
-    val removeLocation: Boolean = true,
-    /** The chosen photos are being swapped for copies without location (or back); a send waits for it. */
+    /**
+     * "Send location with photos and videos" in Settings (saved, off by default). Off, chosen photos and videos go as
+     * copies without location; on, they go untouched.
+     */
+    val sendLocation: Boolean = false,
+    /** The chosen photos and videos are being swapped for copies without location (or back); a send waits for it. */
     val cleaningPhotos: Boolean = false,
     /** A contact picked to send, shown with its parts to tick before choosing a device. */
     val contactDraft: ContactCard? = null,

@@ -53,6 +53,11 @@ import java.util.concurrent.TimeUnit
  */
 class TransferController private constructor() : LanServerCallbacks, LanClientCallbacks {
     companion object {
+        /** Whether Android lets FastShare see where photos and videos were taken (always, before Android 10). */
+        fun mediaLocationAllowed(context: Context): Boolean =
+            android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q ||
+                context.checkSelfPermission(android.Manifest.permission.ACCESS_MEDIA_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
         /** How long a held direct link stays up after FastShare leaves the screen. */
         const val HELD_LINK_GRACE_MILLIS = 3 * 60_000L
         /** A device not heard from for this long is taken off the list. */
@@ -61,6 +66,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         const val OFFER_TIMEOUT_MILLIS = 2 * 60_000L
         val shared = TransferController()
         private const val PREFS = "settings"
+        /** Saved "Send location with photos and videos" (off by default: location is removed). */
+        private const val SEND_LOCATION = com.fastshare.android.model.LocationSetting.KEY
 
         fun backgroundEnabled(context: Context): Boolean =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("background", true)
@@ -472,8 +479,11 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         return true
     }
 
-    private fun canRead(context: Context, file: SelectedFile): Boolean =
-        context.contentResolver.openFileDescriptor(file.uri, "r")?.use { true } ?: false
+    private fun canRead(context: Context, file: SelectedFile): Boolean {
+        // A video chosen without its location is readable while it is registered; opening it would start reading it.
+        if (com.fastshare.android.transfer.NoLocationVideos.isOurs(file.uri)) return com.fastshare.android.transfer.NoLocationVideos.entry(file.uri) != null
+        return context.contentResolver.openFileDescriptor(file.uri, "r")?.use { true } ?: false
+    }
 
     fun attach(context: Context) {
         if (appContext != null) return
@@ -495,8 +505,12 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             it.copy(trustedDevices = store.all, backgroundEnabled = prefs.getBoolean("background", true),
                 onlyMyDevices = prefs.getBoolean("onlyMine", false), useBluetooth = prefs.getBoolean("bluetooth", true),
                 linkMode = com.fastshare.android.model.LinkMode.of(prefs.getString("linkMode", null)),
-                history = com.fastshare.android.model.HistoryStore.load(app),
-                removeLocation = prefs.getBoolean("removeLocation", true))
+                sendLocation = com.fastshare.android.model.LocationSetting.load(prefs.all),
+                history = com.fastshare.android.model.HistoryStore.load(app))
+        }
+        // The earlier "Remove location from photos" switch is gone; its saved value means nothing now.
+        com.fastshare.android.model.LocationSetting.staleKeys(prefs.all).takeIf { it.isNotEmpty() }?.let { stale ->
+            prefs.edit().apply { stale.forEach(::remove) }.apply()
         }
         // Shares that were waiting when FastShare was last ended: their files can't be opened any more. This often starts in the
         // background with no screen, so the note is kept (added to any not shown yet) until the screen has shown it.
@@ -505,6 +519,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         _state.update { it.copy(unsentNotice = com.fastshare.android.model.ShareTargets.unsentMessage(unsent)) }
         // Photo copies and contact cards from an earlier run are never chosen any more.
         com.fastshare.android.transfer.LocationCopies.deleteAll(app)
+        com.fastshare.android.transfer.SendSource.gate = ::openForSending
         com.fastshare.android.transfer.ContactFiles.deleteAll(app)
         ble = com.fastshare.android.turbo.BleLinkService(app)
         watchNetwork(app)
@@ -1081,7 +1096,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             val unreadable = uris.size - readable.size
             val notice = listOfNotNull(
                 if (unreadable > 0) "FastShare couldn't read $unreadable of the chosen files." else null,
-                if (noLocationLeftOut > 0) com.fastshare.android.model.PhotoPrivacy.leftOutNotice(noLocationLeftOut) else null,
+                if (noLocationLeftOut > 0) locationNotice(noLocationLeftOut) else null,
             ).joinToString(" ").ifEmpty { null }
             if (selected.isEmpty()) {
                 pickerCancelled()
@@ -1258,13 +1273,13 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     }
 
     /**
-     * A waiting share's own files, ready to go. With "Remove location from photos" on, photos that still have their location
+     * A waiting share's own files, ready to go. With "Send location with photos and videos" off, photos and videos that still have their location
      * (shared while the switch was off) are swapped for copies first, on the selection thread like any choice; the share keeps
      * the copies, in its place in line. Null when it must not go now: something else was chosen meanwhile (it goes back in
      * line), or every photo had to be left out (the share ends, and says so).
      */
     private fun cleanedShareFiles(context: Context, share: com.fastshare.android.transfer.WaitingShares.Share<SelectedFile, TrustedDevice>, token: Any): List<SelectedFile>? {
-        if (!_state.value.removeLocation || !locationCopies.needsCleaning(share.files)) return share.files
+        if (_state.value.sendLocation || !locationCopies.needsCleaning(share.files)) return share.files
         AppLog.i("Phase: removing location from the photos of a waiting share")
         val (cleaned, leftOut) = runCatching {
             // The share takes its copies on the selection thread itself, so no clean-up queued meanwhile can delete them first.
@@ -1275,7 +1290,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             AppLog.w("Couldn't remove location from a waiting share", it)
             return null
         }
-        val notice = if (leftOut > 0) com.fastshare.android.model.PhotoPrivacy.leftOutNotice(leftOut) else null
+        val notice = if (leftOut > 0) locationNotice(leftOut) else null
         if (cleaned.isEmpty()) {
             // Nothing left that may go: the share is over, rather than tried again and again.
             waitingShares.finished(share.id, sent = true)
@@ -1399,7 +1414,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 if (readable.isEmpty()) _state.update { it.copy(error = "FastShare couldn't read the files in that folder") }
                 else {
                     // Folder photos are not cleaned (a folder can hold thousands): said plainly while the switch is on.
-                    val keepsLocation = _state.value.removeLocation && readable.any { com.fastshare.android.model.PhotoPrivacy.isCleanable(it.name, it.mimeType) }
+                    val keepsLocation = !_state.value.sendLocation && readable.any { com.fastshare.android.model.PhotoPrivacy.isCleanable(it.name, it.mimeType) }
                     applySelection(readable, notice = listOfNotNull(
                         if (readable.size < files.size) "Left out ${files.size - readable.size} files FastShare couldn't read." else null,
                         if (keepsLocation) com.fastshare.android.model.PhotoPrivacy.FOLDER_NOTICE else null,
@@ -1610,7 +1625,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         sendWaiting()
     }
 
-    /** Copies of photos without their location, made while "Remove location from photos" is on. */
+    /** Copies of photos and videos without their location, made while "Send location with photos and videos" is off. */
     private val locationCopies = com.fastshare.android.transfer.LocationCopies()
 
     /** The address of the photo the user chose, for a file that is a copy without its location. */
@@ -1618,7 +1633,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
 
     /** [files] with each photo swapped for a copy without its location when the switch is on, and how many had to be left out. */
     private fun withoutLocation(context: Context, files: List<SelectedFile>): Pair<List<SelectedFile>, Int> {
-        if (!_state.value.removeLocation) return files to 0
+        if (_state.value.sendLocation) return files to 0
         val cleaned = locationCopies.clean(context, files)
         return cleaned.files to cleaned.leftOut
     }
@@ -1629,7 +1644,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
      */
     private val selectionWorker = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "FastShare-Selection") }
 
-    private val LOCATION_WAIT = "Removing location from photos. Try again in a moment."
+    private val LOCATION_WAIT = "Removing location from photos and videos. Try again in a moment."
 
     /** Copies whose photo is no longer chosen (sent and cleared, removed or replaced) are deleted. Never during a send. */
     private fun dropUnusedCopies() {
@@ -1650,8 +1665,8 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     private fun locationReady(phoneSends: Boolean = true): Boolean {
         if (!phoneSends) return true
         val s = _state.value
-        val uncleaned = s.removeLocation && locationCopies.needsCleaning(s.selectedFiles)
-        if (!com.fastshare.android.model.PhotoPrivacy.sendMustWait(phoneSends, s.cleaningPhotos, s.removeLocation, uncleaned)) return true
+        val uncleaned = !s.sendLocation && locationCopies.needsCleaning(s.selectedFiles)
+        if (!com.fastshare.android.model.PhotoPrivacy.sendMustWait(phoneSends, s.cleaningPhotos, !s.sendLocation, uncleaned)) return true
         if (!s.cleaningPhotos) remapSelection(enabled = true)
         return false
     }
@@ -1662,13 +1677,59 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     /** The device tapped (or touched) while photos were being cleaned; sent to when cleaning ends, or forgotten. */
     @Volatile private var waitingForCleaning: CleaningWait? = null
 
-    /** The "Remove location from photos" switch. Photos already chosen follow it at once. */
-    fun setRemoveLocation(enabled: Boolean) {
-        val context = appContext ?: return
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("removeLocation", enabled).apply()
-        _state.update { it.copy(removeLocation = enabled) }
+    /**
+     * "Send location with photos and videos" in Settings, off by default and saved. Photos and videos already chosen follow
+     * it at once: on, they go back to the originals; off, they are swapped for copies without location. During a send
+     * they are left as they are; every send checks the setting again before it starts.
+     */
+    /** The notice for [count] photos or videos left out, saying when it was for lack of storage space. */
+    private fun locationNotice(count: Int): String =
+        com.fastshare.android.model.PhotoPrivacy.leftOutNotice(count, noSpace = locationCopies.takeNoSpace())
+
+    /**
+     * Opens [file] to be sent (every send path comes through here, see SendSource). The switch is read now, not when the
+     * send began: turned off during a send, the files still to go are cleaned at the size already announced, or not sent;
+     * turned on, a photo or video from the phone's gallery is opened with its location when Android allows it.
+     */
+    private fun openForSending(context: Context, file: SelectedFile): java.io.InputStream {
+        val ours = com.fastshare.android.transfer.NoLocationVideos.isOurs(file.uri)
+        val sendLocation = _state.value.sendLocation
+        val stillOriginal = !ours && locationCopies.needsCleaning(listOf(file))
+        when (com.fastshare.android.model.LocationSetting.howToOpen(ours, sendLocation, stillOriginal)) {
+            com.fastshare.android.model.LocationSetting.Open.WithoutLocation -> return com.fastshare.android.transfer.NoLocationVideos.open(context, file.uri)
+            com.fastshare.android.model.LocationSetting.Open.CleanNow -> {
+                AppLog.i("Phase: location switched off during the send; cleaning ${file.name} now")
+                return locationCopies.openCleanedNow(context, file)
+            }
+            com.fastshare.android.model.LocationSetting.Open.WithLocation -> withLocation(context, file)?.let { return it }
+            com.fastshare.android.model.LocationSetting.Open.AsItIs -> Unit
+        }
+        return context.contentResolver.openInputStream(file.uri) ?: throw java.io.FileNotFoundException("Could not open ${file.name}")
+    }
+
+    /**
+     * The gallery's original bytes, location included: Android 10+ hides where a photo or video was taken from apps that
+     * aren't allowed to see it (ACCESS_MEDIA_LOCATION) or don't ask for the original. Null when that isn't possible, or
+     * when the original isn't the size already announced; then the file goes as Android gives it.
+     */
+    private fun withLocation(context: Context, file: SelectedFile): java.io.InputStream? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return null
+        if (file.uri.authority != android.provider.MediaStore.AUTHORITY || !mediaLocationAllowed(context)) return null
+        return runCatching {
+            val descriptor = context.contentResolver.openFileDescriptor(android.provider.MediaStore.setRequireOriginal(file.uri), "r") ?: return null
+            if (file.sizeKnown && descriptor.statSize >= 0 && descriptor.statSize != file.size) {
+                descriptor.close()
+                return null
+            }
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor)
+        }.onFailure { AppLog.w("Couldn't open ${file.name} with its location", it) }.getOrNull()
+    }
+
+    fun setSendLocation(enabled: Boolean) {
+        appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean(SEND_LOCATION, enabled)?.apply()
+        _state.update { it.copy(sendLocation = enabled) }
         if (_state.value.busy || _state.value.selectedFiles.isEmpty()) return
-        remapSelection(enabled)
+        remapSelection(enabled = !enabled)
     }
 
     /**
@@ -1685,14 +1746,14 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 var leftOut = 0
                 val replaced: Map<Uri, SelectedFile?> = files.associate { file ->
                     file.uri to if (!enabled) locationCopies.restore(listOf(file)).single()
-                    else if (!_state.value.removeLocation) file
+                    else if (_state.value.sendLocation) file
                     else locationCopies.clean(context, listOf(file)).let { leftOut += it.leftOut; it.files.firstOrNull() }
                 }
                 _state.update { s ->
                     if (s.busy) s
                     else s.copy(
                         selectedFiles = s.selectedFiles.mapNotNull { if (it.uri in replaced) replaced[it.uri] else it },
-                        error = if (leftOut > 0) com.fastshare.android.model.PhotoPrivacy.leftOutNotice(leftOut) else s.error,
+                        error = if (leftOut > 0) locationNotice(leftOut) else s.error,
                     )
                 }
             } catch (error: Throwable) {
@@ -1736,7 +1797,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             }
             val (cleaned, leftOut) = withoutLocation(context, listOf(file))
             if (leftOut > 0) {
-                _state.update { it.copy(error = com.fastshare.android.model.PhotoPrivacy.leftOutNotice(leftOut)) }
+                _state.update { it.copy(error = locationNotice(leftOut)) }
                 return@execute
             }
             // Added to what is chosen already (a finished send's files are not kept).
@@ -1984,7 +2045,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         addedLeftOut += count
         addedNoLocation += noLocation
         val notice = listOfNotNull(com.fastshare.android.model.AddedFilesCopy.leftOut(addedLeftOut),
-            if (addedNoLocation > 0) com.fastshare.android.model.PhotoPrivacy.leftOutNotice(addedNoLocation) else null).joinToString(". ")
+            if (addedNoLocation > 0) locationNotice(addedNoLocation) else null).joinToString(". ")
         _state.update { it.copy(addedNotice = notice) }
     }
 
@@ -1996,7 +2057,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
      * first, on the selection thread like any choice. Photos that can't be cleaned are left out (and counted).
      */
     private fun addedWithoutLocation(context: Context, files: List<SelectedFile>): Pair<List<SelectedFile>, Int> =
-        com.fastshare.android.model.PhotoPrivacy.beforeSending(files, _state.value.removeLocation, { locationCopies.needsCleaning(listOf(it)) }) { batch ->
+        com.fastshare.android.model.PhotoPrivacy.beforeSending(files, !_state.value.sendLocation, { locationCopies.needsCleaning(listOf(it)) }) { batch ->
             selectionWorker.submit<Pair<List<SelectedFile>, Int>> { withoutLocation(context, batch) }.get()
         }
 

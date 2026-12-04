@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -72,7 +71,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /*
- * Send tab extras (Penpot 26 · 11): the recent photos strip, "Remove location from photos", sending a contact card,
+ * Send tab extras (Penpot 26 · 11): the recent photos strip, sending a contact card,
  * and the card shown for a contact that arrived.
  */
 
@@ -180,25 +179,6 @@ private fun thumbnail(context: Context, uri: Uri): Bitmap? = runCatching {
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
     }
 }.getOrNull()
-
-/** "Remove location from photos": on unless turned off, and remembered. */
-@Composable
-fun RemoveLocationRow(checked: Boolean, enabled: Boolean, working: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp)).heightIn(min = 60.dp)
-            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text("Remove location from photos", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Text(if (working) "Removing location…" else "Sends a copy without where it was taken. Not for folders.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-        }
-        // The row handles the tap, so the switch only shows the state.
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
-    }
-}
 
 /** Opens Contacts to pick one contact; FastShare then reads only that contact. */
 @Composable

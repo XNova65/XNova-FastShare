@@ -9,13 +9,14 @@ import com.fastshare.android.model.JpegCut
 import com.fastshare.android.model.JpegInfo
 import com.fastshare.android.model.PhotoPrivacy
 import com.fastshare.android.model.SelectedFile
+import com.fastshare.android.model.VideoLocation
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.UUID
 
 /**
- * "Remove location from photos": a photo is sent from a private copy with its GPS data taken out. The original is never
- * changed. A copy lives only while its photo is chosen, and every copy left over is deleted when the app starts.
+ * "Send location with photos and videos" off (the default): a photo or video is sent from a private copy with its
+ * location taken out. The original is never changed. A copy lives only while its photo is chosen, and every copy left over is deleted when the app starts.
  * Fails closed: a photo whose details can't be read, or that still has a location after cleaning, is left out.
  * Making and deleting copies happens on one thread (the controller's selection worker), so a copy is never deleted
  * before it is in the selection.
@@ -30,6 +31,12 @@ class LocationCopies {
     data class Cleaned(val files: List<SelectedFile>, val leftOut: Int)
 
     fun originalUri(uri: Uri): Uri = originals[uri]?.uri ?: uri
+
+    /** Set when a photo was left out because the phone's storage was full, not because of what is in it. */
+    @Volatile private var noSpace = false
+
+    /** Whether the last photos left out were for lack of space; asking clears it. */
+    fun takeNoSpace(): Boolean = noSpace.also { noSpace = false }
 
     private fun isCopy(uri: Uri): Boolean = originals.containsKey(uri)
 
@@ -46,7 +53,10 @@ class LocationCopies {
         var leftOut = 0
         val out = files.mapNotNull { file ->
             if (file.folder != null || isCopy(file.uri) || file.uri in checked || !PhotoPrivacy.isCleanable(file.name, file.mimeType)) return@mapNotNull file
-            val result = runCatching { cleanOne(context, file) }.onFailure { AppLog.w("Couldn't remove location from ${file.name}", it) }.getOrNull()
+            val result = runCatching { cleanOne(context, file) }.onFailure {
+                AppLog.w("Couldn't remove location from ${file.name}", it)
+                if (isNoSpace(it)) noSpace = true
+            }.getOrNull()
             if (result == null) leftOut++
             result
         }
@@ -54,7 +64,7 @@ class LocationCopies {
         return Cleaned(out, leftOut)
     }
 
-    /** The originals in place of their copies (the switch was turned off). The copies are deleted later, by [deleteUnused]. */
+    /** The originals in place of their copies ("Send location with photos and videos" was turned on). The copies are deleted later, by [deleteUnused]. */
     fun restore(files: List<SelectedFile>): List<SelectedFile> = files.map { originals[it.uri] ?: it }
 
     /** Deletes every copy that is not in [inUse]: once photos are sent, cleared or swapped, their copies go. */
@@ -68,6 +78,10 @@ class LocationCopies {
     }
 
     private fun delete(uri: Uri) {
+        if (NoLocationVideos.isOurs(uri)) {
+            NoLocationVideos.remove(uri)
+            return
+        }
         val path = uri.path ?: return
         val file = File(path)
         file.delete()
@@ -126,7 +140,86 @@ class LocationCopies {
         }
     }
 
+    /**
+     * A video: never copied. Its boxes outside the media are read once, in order, from the original (the same way it is
+     * opened when sent), blanked and checked; it is then chosen as a [NoLocationVideos] address that sends the original
+     * with those changes laid over it. Every video goes that way, with a location or not, so a video in which a location
+     * was found can never go as the original. One that can't be read, or still looks located, is left out.
+     */
+    private fun cleanVideo(context: Context, file: SelectedFile): SelectedFile? {
+        val prepared = prepareVideo(context, file) ?: return null
+        val uri = NoLocationVideos.add(context, file, prepared)
+        originals[uri] = file
+        return file.copy(uri = uri, size = prepared.size, sizeKnown = true)
+    }
+
+    /** Reads and checks a video's details from the original, as it will be opened when sent; null if it can't go. */
+    private fun prepareVideo(context: Context, file: SelectedFile): VideoLocation.Prepared? {
+        val size = if (file.sizeKnown) file.size else measuredSize(context, file.uri) ?: return null
+        val opened = ArrayList<java.io.InputStream>()
+        val result = try {
+            VideoLocation.prepare({
+                val input = requireNotNull(context.contentResolver.openInputStream(file.uri)) { "Couldn't open ${file.name}" }
+                opened.add(input)
+                VideoLocation.StreamSource(input, size)
+            })
+        } finally {
+            opened.forEach { runCatching { it.close() } }
+        }
+        return when (result) {
+            is VideoLocation.Refused -> {
+                AppLog.i("Phase: video left out, location could not be removed (${result.reason})")
+                null
+            }
+            is VideoLocation.Prepared -> {
+                AppLog.i("Phase: video ready to send without location (location found: ${result.hadLocation}, ${result.regions.size} checked parts)")
+                if (result.blankedSamples) AppLog.i("Phase: video sent with unknown metadata blanked")
+                result
+            }
+        }
+    }
+
+    /**
+     * For a send already under way when "Send location with photos and videos" was turned off: [file] still is the
+     * original. Its size was already announced, so it is cleaned here at the same size or not sent at all (an error stops
+     * the send). A video goes through the patched stream; a photo gets its GPS values zeroed in a private copy, which must
+     * then pass the strict check.
+     */
+    fun openCleanedNow(context: Context, file: SelectedFile): java.io.InputStream {
+        val refused = java.io.IOException("Couldn't remove location from ${file.name}, so it wasn't sent")
+        if (VideoLocation.isVideo(file.name, file.mimeType)) {
+            // Opened straight away and never chosen, so nothing is registered that would be left behind.
+            val prepared = runCatching { prepareVideo(context, file) }.getOrNull() ?: throw refused
+            if (prepared.size != file.size) throw refused
+            val original = context.contentResolver.openInputStream(file.uri) ?: throw refused
+            return VideoLocation.PatchedStream(original, prepared)
+        }
+        if (!PhotoPrivacy.canRead(file.name, file.mimeType, Build.VERSION.SDK_INT)) throw refused
+        val directory = File(root(context), UUID.randomUUID().toString()).apply { mkdirs() }
+        val copy = File(directory, file.name.substringAfterLast('/').ifEmpty { "photo" })
+        try {
+            requireNotNull(context.contentResolver.openInputStream(file.uri)).use { from -> copy.outputStream().use { from.copyTo(it, 1024 * 1024) } }
+            if (copy.length() != file.size) throw refused
+            blankGps(copy)
+            val after = ExifInterface(copy.path)
+            val a = copy.inputStream().use(PhotoPrivacy::scanMetadata)
+            val clean = !a.malformed && !a.exifGps && !a.xmpLocation && !a.video && a.secondaryImages.isEmpty() && !a.mpfBroken &&
+                !(a.exifMarker && !parsed(after)) && !hasLocation(after) && copy.length() == file.size
+            if (!clean) throw refused
+            return object : java.io.FileInputStream(copy) {
+                override fun close() {
+                    super.close()
+                    directory.deleteRecursively()
+                }
+            }
+        } catch (error: Throwable) {
+            directory.deleteRecursively()
+            throw if (error is java.io.IOException) error else refused
+        }
+    }
+
     private fun cleanOne(context: Context, file: SelectedFile): SelectedFile? {
+        if (VideoLocation.isVideo(file.name, file.mimeType)) return cleanVideo(context, file)
         if (!PhotoPrivacy.canRead(file.name, file.mimeType, Build.VERSION.SDK_INT)) return null
         val exif = readExif(context, file.uri)
         val bytes = scan(context, file.uri)
@@ -194,6 +287,11 @@ class LocationCopies {
         }
         // HEIC and DNG can't be written by ExifInterface: the GPS values are overwritten with zeros in place, so the size
         // and the file's structure stay. XMP there can't be removed, so such a photo fails the check after and is left out.
+        blankGps(copy)
+    }
+
+    /** Overwrites the GPS values of [copy] with zeros where they are: the size and the file's structure stay. */
+    private fun blankGps(copy: File) {
         val exif = ExifInterface(copy.path)
         val ranges = GPS_TAGS.mapNotNull { tag -> runCatching { exif.getAttributeRange(tag) }.getOrNull() }
         RandomAccessFile(copy, "rw").use { raf ->
@@ -212,8 +310,15 @@ class LocationCopies {
 
         private fun root(context: Context) = File(context.cacheDir, DIRECTORY)
 
+        /** A failure that came from the storage being full (ENOSPC), anywhere in its causes. */
+        fun isNoSpace(error: Throwable): Boolean = generateSequence(error) { it.cause }.any { cause ->
+            (cause is android.system.ErrnoException && cause.errno == android.system.OsConstants.ENOSPC) ||
+                cause.message?.contains("No space left", ignoreCase = true) == true || cause.message?.contains("ENOSPC") == true
+        }
+
         /** Copies from an earlier run are no longer chosen: they all go. */
         fun deleteAll(context: Context) {
+            NoLocationVideos.clear()
             runCatching { root(context).deleteRecursively() }
         }
 

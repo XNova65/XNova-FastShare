@@ -2,19 +2,19 @@ package com.fastshare.android.model
 
 import java.io.InputStream
 
-/** "Remove location from photos" and the recent photos strip: the rules, kept pure so they are easy to test. */
+/** "Send location with photos and videos" (off: location removed) and the recent photos strip: the rules, kept pure so they are easy to test. */
 object PhotoPrivacy {
     private val extensions = setOf("jpg", "jpeg", "heic", "heif", "png", "webp", "dng")
     private val types = setOf("image/jpeg", "image/jpg", "image/heic", "image/heif", "image/png", "image/webp", "image/x-adobe-dng")
     private val inPlaceExtensions = setOf("heic", "heif", "dng")
     private val inPlaceTypes = setOf("image/heic", "image/heif", "image/x-adobe-dng")
 
-    /** Shown when a folder is chosen while the switch is on: its photos are sent as they are. */
-    const val FOLDER_NOTICE = "Photos in a folder keep their location."
+    /** Shown when a folder is chosen (location not sent): its photos and videos are sent as they are. */
+    const val FOLDER_NOTICE = "Photos and videos in a folder keep their location."
 
-    /** Photos whose location is taken out of the copy that is sent. Videos and the rest go as they are. */
+    /** Photos and videos (MP4, MOV, 3GP) whose location is taken out of the copy that is sent. The rest go as they are. */
     fun isCleanable(name: String, mime: String): Boolean =
-        mime.lowercase() in types || extension(name) in extensions
+        mime.lowercase() in types || extension(name) in extensions || VideoLocation.isVideo(name, mime)
 
     /** HEIC and DNG can't be written again, so their GPS values are overwritten with zeros in place. */
     fun blanksInPlace(name: String, mime: String): Boolean =
@@ -201,8 +201,8 @@ object PhotoPrivacy {
      * Whether a send has to wait for the chosen photos to be cleaned. Only when this phone sends: receiving (a PC calling,
      * an accepted offer) never waits.
      */
-    fun sendMustWait(phoneSends: Boolean, cleaning: Boolean, switchOn: Boolean, uncleaned: Boolean): Boolean =
-        phoneSends && (cleaning || (switchOn && uncleaned))
+    fun sendMustWait(phoneSends: Boolean, cleaning: Boolean, removing: Boolean, uncleaned: Boolean): Boolean =
+        phoneSends && (cleaning || (removing && uncleaned))
 
     private fun contains(buffer: ByteArray, end: Int, pattern: ByteArray): Boolean {
         var i = 0
@@ -223,21 +223,22 @@ object PhotoPrivacy {
     }
 
     /**
-     * The one rule for every send: a photo leaves the phone uncleaned only if the switch is off at the moment it is sent.
-     * With [switchOn], files that [needsCleaning] are [clean]ed first (photos swapped for copies, those that can't be
+     * The one rule for every send: a photo or video leaves the phone uncleaned only if "Send location with photos and
+     * videos" is on in Settings when it is sent. When [removing] (the switch is off), files that [needsCleaning] are [clean]ed first (photos swapped for copies, those that can't be
      * cleaned left out); if cleaning fails outright, every file that still needs it is left out, never sent unchecked.
      * Returns the files to send and how many were left out for their location.
      */
-    fun <F> beforeSending(files: List<F>, switchOn: Boolean, needsCleaning: (F) -> Boolean, clean: (List<F>) -> Pair<List<F>, Int>): Pair<List<F>, Int> {
-        if (!switchOn || files.none(needsCleaning)) return files to 0
+    fun <F> beforeSending(files: List<F>, removing: Boolean, needsCleaning: (F) -> Boolean, clean: (List<F>) -> Pair<List<F>, Int>): Pair<List<F>, Int> {
+        if (!removing || files.none(needsCleaning)) return files to 0
         return runCatching { clean(files) }.getOrElse {
             val kept = files.filterNot(needsCleaning)
             kept to files.size - kept.size
         }
     }
 
-    /** A photo that still had its location after cleaning is never sent: this says so. */
-    fun leftOutNotice(count: Int): String =
-        if (count == 1) "Couldn't remove location from 1 photo, so it was left out."
-        else "Couldn't remove location from $count photos, so they were left out."
+    /** A photo or video that still had its location after cleaning is never sent: this says so. */
+    fun leftOutNotice(count: Int, noSpace: Boolean = false): String {
+        val start = if (noSpace) "There wasn't enough free space to remove location from" else "Couldn't remove location from"
+        return if (count == 1) "$start 1 photo or video, so it was left out." else "$start $count photos or videos, so they were left out."
+    }
 }

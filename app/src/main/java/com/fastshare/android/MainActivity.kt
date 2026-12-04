@@ -602,7 +602,6 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
         AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy && state.contactDraft == null) {
             SendContactButton(pickContact)
         }
-        RemoveLocationRow(state.removeLocation, enabled = choosing, working = state.cleaningPhotos, onChange = controller::setRemoveLocation)
         AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy && state.trustedDevices.isNotEmpty()) {
             // The app has focus here, so it may read the clipboard; the text goes to the paired device last sent to.
             val context = LocalContext.current
@@ -768,7 +767,7 @@ private fun Thumbnail(file: SelectedFile) {
     val context = LocalContext.current
     val bitmap by produceState<Bitmap?>(null, file.uri) {
         value = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) withContext(Dispatchers.IO) {
-            runCatching { context.contentResolver.loadThumbnail(file.uri, Size(200, 200), null) }.getOrNull()
+            runCatching { context.contentResolver.loadThumbnail(com.fastshare.android.transfer.NoLocationVideos.previewUri(file.uri), Size(200, 200), null) }.getOrNull()
         } else null
     }
     Box(

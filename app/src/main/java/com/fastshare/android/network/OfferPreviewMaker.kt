@@ -89,7 +89,8 @@ object OfferPreviewMaker {
         }
     }
 
-    private fun picture(context: Context, uri: Uri, video: Boolean): Bitmap? {
+    private fun picture(context: Context, chosen: Uri, video: Boolean): Bitmap? {
+        val uri = com.fastshare.android.transfer.NoLocationVideos.previewUri(chosen)
         val side = OfferPreviews.MAX_SIDE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching { return context.contentResolver.loadThumbnail(uri, Size(side, side), null) }
