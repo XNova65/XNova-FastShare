@@ -226,7 +226,7 @@ object AcceptDropCard {
                     val pictured = offer.previews.firstOrNull()?.name ?: first?.name.orEmpty()
                     val mime = offer.files.firstOrNull { it.name == pictured }?.mimeType.orEmpty()
                     com.fastshare.android.FilePicture(image, video = FileKind.of(pictured, mime) == FileKind.VIDEO,
-                        shape = RoundedCornerShape(16.dp), modifier = Modifier.size(64.dp), background = Color.White.copy(alpha = 0.08f))
+                        radius = 16.dp, modifier = Modifier.size(64.dp), background = Color.White.copy(alpha = 0.08f))
                 } else Box(
                     Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.08f)),
                     contentAlignment = Alignment.Center,

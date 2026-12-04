@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
@@ -247,6 +251,45 @@ class IconsScreenshotTest {
                     onBack = {}, onCrumb = {}, onOpen = {}, onToggle = {}, onRetry = {}, onPull = {},
                     loadThumb = { entry, _, _ -> if (entry.name.endsWith(".mp4")) bitmap(frame) else if (entry.name.endsWith(".jpg")) bitmap(still) else null })
             }
+        }
+    }
+
+    /** The receive overlay's open card, saved card (green frame) and fanned stack, with a video and photos. */
+    @Test fun receiveOverlay() {
+        val frame = picture(video)
+        val files = listOf(video, wide, tall)
+        val state = FxState(sender = "Office PC", files = files.map { FxFile(it.name, it.size, it.mimeType, FileKind.of(it.name, it.mimeType)) },
+            total = files.sumOf { it.size }, completed = files.sumOf { it.size } / 2, speed = 40_000_000,
+            content = files.mapNotNull { f -> picture(f)?.let { f.name to it } }.toMap())
+        val single = FxState(sender = "Office PC", files = listOf(FxFile(video.name, video.size, video.mimeType, FileKind.VIDEO)),
+            total = video.size, completed = video.size, content = listOfNotNull(frame?.let { video.name to it }).toMap())
+        shoot("overlay") {
+            com.fastshare.android.receive.OpenCard(single)
+            com.fastshare.android.receive.SavedCard(single, context)
+            com.fastshare.android.receive.SavedCard(state.copy(files = state.files.drop(1)), context)
+            Text("Stack tiles 38 / 72 (video, photo)")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                com.fastshare.android.receive.FilePreviewView(state.files[0], state, Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)), compact = true)
+                com.fastshare.android.receive.FilePreviewView(state.files[1], state, Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)), compact = true)
+                com.fastshare.android.receive.FilePreviewView(state.files[0], state, Modifier.size(210.dp, 268.dp).clip(RoundedCornerShape(24.dp))
+                    .border(2.dp, androidx.compose.ui.graphics.Color(0xFF5DE0A5), RoundedCornerShape(24.dp)))
+            }
+        }
+    }
+
+    /** The sending / done view: the stacked cards and the big picture of the file. */
+    @Test fun doneStack() {
+        shoot("done", whole = true) {
+            DevelopScreen(com.fastshare.android.model.UiState(doneTitle = "Sent 3 files", selectedFiles = listOf(video, wide, tall), lastSender = "Office PC"),
+                onStop = {}, onDone = {}, onAdd = {}, onOpenDownloads = {})
+        }
+    }
+
+    @Test fun sendingOneVideo() {
+        shoot("sending") {
+            DevelopScreen(com.fastshare.android.model.UiState(
+                transfer = com.fastshare.android.model.TransferProgress(20_000, video.size, 4_000_000, video.name, receiving = false),
+                selectedFiles = listOf(video)), onStop = {}, onDone = {}, onAdd = {}, onOpenDownloads = {})
         }
     }
 }

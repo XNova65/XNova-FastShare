@@ -153,12 +153,15 @@ internal fun RecentPhoto(uri: Uri, index: Int, picked: Boolean, enabled: Boolean
     }
     val shape = RoundedCornerShape(14.dp)
     Box(
-        Modifier.size(72.dp).clip(shape).background(Color.White.copy(alpha = 0.08f))
-            .border(if (picked) 3.dp else 1.dp, if (picked) Color.White else Color.White.copy(alpha = 0.18f), shape)
+        Modifier.size(72.dp).clip(shape)
             .toggleable(value = picked, enabled = enabled, role = Role.Checkbox, onValueChange = { onToggle() })
             .semantics { contentDescription = "Recent photo ${index + 1}"; stateDescription = if (picked) "Chosen" else "Not chosen" },
     ) {
-        bitmap?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        // The photo sits inside its outline (FramedBox), so no edge of it shows past the line.
+        val frame = androidx.compose.foundation.BorderStroke(if (picked) 3.dp else 1.dp, if (picked) Color.White else Color.White.copy(alpha = 0.18f))
+        FramedBox(14.dp, Modifier.matchParentSize(), frame, Color.White.copy(alpha = 0.08f)) {
+            bitmap?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
         if (picked) Box(
             Modifier.align(Alignment.TopEnd).padding(5.dp).size(20.dp).clip(CircleShape).background(Color.White),
             contentAlignment = Alignment.Center,

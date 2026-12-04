@@ -232,7 +232,10 @@ fun FilePreviewView(file: FxFile, s: FxState, modifier: Modifier, compact: Boole
 @Composable
 private fun BoxScope.Picture(image: ImageBitmap, video: Boolean, compact: Boolean) {
     Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-    if (video) PlayMark(if (compact) 18.dp else 46.dp, Modifier.align(Alignment.Center))
+    // The badge keeps the app's proportion (38% of the picture, at most 46 dp), so it doesn't cover a small tile.
+    if (video) androidx.compose.foundation.layout.BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
+        PlayMark(if (compact) 18.dp else minOf(46.dp, maxOf(18.dp, minOf(maxWidth, maxHeight) * 0.38f)), Modifier)
+    }
 }
 
 @Composable
@@ -455,10 +458,13 @@ private fun LiquidCard(s: FxState, context: Context, modifier: Modifier) {
             shown.forEachIndexed { i, f ->
                 val cardShape = RoundedCornerShape(24.dp)
                 // Fanned to the left behind the newest, as in the design.
-                FilePreviewView(f, s, Modifier.size(210.dp, 268.dp).offset(x = (16 + i * 24).dp, y = (40 - i * 14).dp)
-                    .rotate(angles[i] * settle.value).tinted(Color.Black, cardShape, 20.dp).clip(cardShape)
-                    .border(if (i == shown.lastIndex) 2.dp else 1.dp, if (i == shown.lastIndex) V.ok.copy(alpha = settle.value.coerceIn(0f, 1f)) else Color.White.copy(alpha = 0.1f), cardShape),
-                    compact = s.picture(f.name) == null && shown.size > 1)
+                // The picture sits inside its outline (FramedBox), so no edge of it shows past the green line.
+                com.fastshare.android.FramedBox(24.dp, Modifier.size(210.dp, 268.dp).offset(x = (16 + i * 24).dp, y = (40 - i * 14).dp)
+                    .rotate(angles[i] * settle.value).tinted(Color.Black, cardShape, 20.dp),
+                    frame = androidx.compose.foundation.BorderStroke(if (i == shown.lastIndex) 2.dp else 1.dp,
+                        if (i == shown.lastIndex) V.ok.copy(alpha = settle.value.coerceIn(0f, 1f)) else Color.White.copy(alpha = 0.1f))) {
+                    FilePreviewView(f, s, Modifier.fillMaxSize(), compact = s.picture(f.name) == null && shown.size > 1)
+                }
             }
         }
         T("${bytes(s.total)} in ${String.format(Locale.US, if (s.took < 10) "%.1f" else "%.0f", s.took)} seconds.", 17.sp, Modifier.padding(top = 12.dp), weight = FontWeight.Medium)
@@ -608,7 +614,7 @@ private object Liquid {
 }
 
 @Composable
-private fun OpenCard(s: FxState) {
+internal fun OpenCard(s: FxState) {
     val file = s.current ?: s.files.firstOrNull() ?: return
     val (sweep, breath) = sweepOf(s)
     val shape = RoundedCornerShape(24.dp)
@@ -646,15 +652,16 @@ private fun OutlinedPill(label: String, color: Color, modifier: Modifier = Modif
 }
 
 @Composable
-private fun SavedCard(s: FxState, context: Context) {
+internal fun SavedCard(s: FxState, context: Context) {
     val first = s.files.firstOrNull() ?: return
     val shape = RoundedCornerShape(22.dp)
     val media = s.savedToGallery
     Row(Modifier.fillMaxWidth().tinted(V.ok, shape, 16.dp).clip(shape).background(Color(0xFF14151A))
         .border(1.dp, Color.White.copy(alpha = 0.07f), shape).clickable { ReceiveFx.holdOpen() }.padding(10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box {
-            FilePreviewView(first, s, Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)).border(2.dp, V.ok, RoundedCornerShape(14.dp)), compact = s.picture(first.name) == null)
+        // The picture sits inside its green outline (FramedBox), so no edge of it shows past the line.
+        com.fastshare.android.FramedBox(14.dp, Modifier.size(72.dp), frame = androidx.compose.foundation.BorderStroke(2.dp, V.ok)) {
+            FilePreviewView(first, s, Modifier.fillMaxSize(), compact = s.picture(first.name) == null)
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             T("Received", 11.sp, color = V.ok, weight = FontWeight.SemiBold)

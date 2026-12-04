@@ -528,14 +528,16 @@ private fun FanStack(items: List<DevelopItem>, receiving: Boolean) {
                 Modifier.align(Alignment.Center)
                     .offset(x = ((i - (shown.size - 1) / 2f) * 22f).dp, y = ((shown.lastIndex - i) * 8f).dp)
                     .graphicsLayer { rotationZ = angles[i] * settle.value; alpha = settle.value.coerceIn(0f, 1f); val k = 0.9f + 0.1f * settle.value; scaleX = k; scaleY = k }
-                    .size(width = 178.dp, height = 226.dp).shadow(14.dp, shape).clip(shape).background(DPanel)
-                    .then(if (front) Modifier.border(2.dp, DGood, shape) else Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), shape))
+                    .size(width = 178.dp, height = 226.dp).shadow(14.dp, shape).clip(shape)
                     .opensFile(item, true, shape),
-                contentAlignment = Alignment.Center,
             ) {
-                if (picture != null) Image(picture, item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                else PreviewTile(preview, item.name, item.mime, 178.dp, 22.dp)
-                if (item.kind == FileKind.Video && picture != null) PlayMark(Modifier.align(Alignment.Center), 44.dp)
+                // The picture sits inside its outline (FramedBox), so no edge of it shows past the green line.
+                val frame = if (front) androidx.compose.foundation.BorderStroke(2.dp, DGood) else androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                FramedBox(22.dp, Modifier.matchParentSize(), frame, DPanel) {
+                    if (picture != null) FilePicture(picture, video = item.kind == FileKind.Video, radius = 22.dp, modifier = Modifier.fillMaxSize(),
+                        badge = 44.dp, background = Color.Transparent, description = item.name)
+                    else PreviewTile(preview, item.name, item.mime, 178.dp, 22.dp)
+                }
             }
         }
         if (items.size > shown.size) Text("+${items.size - shown.size}", color = DText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,

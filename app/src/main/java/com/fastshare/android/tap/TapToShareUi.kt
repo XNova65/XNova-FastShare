@@ -272,7 +272,7 @@ internal fun TapPreview(file: SelectedFile, side: Dp) {
     if (picture != null) {
         val video = com.fastshare.android.receive.FileKind.of(file.name, file.mimeType) == com.fastshare.android.receive.FileKind.VIDEO
         com.fastshare.android.FilePicture(picture.asImageBitmap(), video = video,
-            shape = shape, modifier = Modifier.size(side), background = Color.White.copy(alpha = 0.10f))
+            radius = side * 0.22f, modifier = Modifier.size(side), background = Color.White.copy(alpha = 0.10f))
     } else Box(Modifier.size(side).clip(shape).background(Color.White.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
         FileIcon(file.name, folder = false, modifier = Modifier.size(side * 0.6f))
     }
