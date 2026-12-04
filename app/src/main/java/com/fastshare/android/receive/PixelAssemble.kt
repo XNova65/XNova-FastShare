@@ -34,7 +34,57 @@ object PixelAssemble {
     data class Tiles(val shown: Int, val extra: Int) { val label get() = if (extra > 0) "+$extra" else "" }
 
     /** Only on the home screen, and only for several files: a single file keeps today's home effect. */
-    fun plays(surface: ReceivedSurface, fileCount: Int): Boolean = surface == ReceivedSurface.HOME_EFFECT && fileCount >= 2
+    /**
+     * Android 10 (API 29) and newer only: below it the saved pictures can't be found while files arrive, so the
+     * cards could never be built from the real files.
+     */
+    fun plays(surface: ReceivedSurface, fileCount: Int, sdk: Int): Boolean =
+        sdk >= MIN_SDK && surface == ReceivedSurface.HOME_EFFECT && fileCount >= 2
+
+    private const val MIN_SDK = 29
+
+    /** Once the receive is done, the cards still queued are built within about this long before the grid. */
+    const val FINISH_SECONDS = 2.5f
+
+    /** What the home screen shows when the receive is done. */
+    enum class DoneView {
+        /** Pixel Assemble was playing: the cards still queued are built quickly, then the grid. */
+        FINISH_BUILD,
+        /** Several files, and the phone reached the home screen only now: the grid straight away, no build from zero. */
+        GRID_NOW,
+        /** One file (or Android 9 and older) on the home screen: today's saved stage. */
+        STAGE,
+        /** Not on the home screen, or Pixel Assemble was tapped away: the liquid bar's own done flow, as today. */
+        BAR,
+    }
+
+    fun atDone(onHome: Boolean, fileCount: Int, sdk: Int, assembling: Boolean, tappedAway: Boolean): DoneView = when {
+        !onHome || tappedAway -> DoneView.BAR
+        fileCount < 2 || sdk < MIN_SDK -> DoneView.STAGE
+        assembling -> DoneView.FINISH_BUILD
+        else -> DoneView.GRID_NOW
+    }
+
+    /** The least speed (cards a second) once done with [left] cards to go, so they all land within [FINISH_SECONDS]. */
+    fun finishSpeed(left: Float): Float = max(1f / 0.9f, left / (FINISH_SECONDS - 0.05f))
+
+    /**
+     * Which saved copy is whose: [found] lists each name's copies newest first, and a name sent twice was saved twice,
+     * the later one last. Keyed by the file's place in the transfer; a copy not found is left out.
+     */
+    fun <T> matchSaved(names: List<String>, found: Map<String, List<T>>): Map<Int, T> {
+        val total = names.groupingBy { it }.eachCount()
+        val seen = HashMap<String, Int>()
+        val out = LinkedHashMap<Int, T>()
+        names.forEachIndexed { i, name ->
+            val k = seen.getOrDefault(name, 0)
+            seen[name] = k + 1
+            val copies = found[name] ?: return@forEachIndexed
+            // The k-th of n files with this name is the (n - 1 - k)-th newest copy.
+            copies.getOrNull(total.getValue(name) - 1 - k)?.let { out[i] = it }
+        }
+        return out
+    }
 
     /** Pieces about [piece] wide across a [cardW] x [cardH] card, made bigger if there would be more than [cap]. */
     fun grid(cardW: Float, cardH: Float, piece: Float, cap: Int = MAX_PIECES): Grid {
@@ -88,9 +138,9 @@ object PixelAssemble {
      * Moves the on-screen position (item number plus how built the card is) toward [target] over [dt] seconds.
      * It never goes back, takes about 0.9 s a card, and speeds up when files arrive faster, but never below 0.35 s a card.
      */
-    fun cursorStep(cursor: Float, target: Float, dt: Float): Float {
+    fun cursorStep(cursor: Float, target: Float, dt: Float, minSpeed: Float = 0f): Float {
         if (target <= cursor) return cursor
-        val speed = ((target - cursor) / 1.2f).coerceIn(1f / 0.9f, 1f / 0.35f)
+        val speed = max(((target - cursor) / 1.2f).coerceIn(1f / 0.9f, 1f / 0.35f), minSpeed)
         return min(target, cursor + speed * dt)
     }
 
@@ -149,7 +199,11 @@ object PixelAssemble {
             count(items.count { it.kind == FileKind.MUSIC }, "song", "songs"),
             count(items.count { it.kind == FileKind.PDF }, "PDF", "PDFs"),
             count(items.count { it.kind !in named }, "file", "files"),
-            count(items.count { it.kind == FileKind.FOLDER }, "folder", "folders"),
+            count(items.count { it.kind == FileKind.FOLDER }, "folder", "folders")?.let { folders ->
+                // What the folders hold, so the parts add up to the file count in the headline.
+                val held = items.filter { it.kind == FileKind.FOLDER }.sumOf { it.files.size }
+                "$folders ($held ${if (held == 1) "file" else "files"})"
+            },
         )
         return (parts + "saved").joinToString(" · ")
     }

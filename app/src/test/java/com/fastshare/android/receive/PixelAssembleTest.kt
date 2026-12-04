@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PixelAssembleTest {
+    private val Q = 29
     private fun surface(home: Boolean = false, front: Boolean = false, locked: Boolean = false) =
         ReceivedSurface.choose(cardOn = true, overlayAllowed = true, locked = locked, onHome = home, appInFront = front)
 
@@ -17,28 +18,28 @@ class PixelAssembleTest {
     /* ------------------------------------------------------------ when it plays */
 
     @Test
-    fun homeScreenWithSeveralFilesPlays() = assertTrue(PixelAssemble.plays(surface(home = true), 2))
+    fun homeScreenWithSeveralFilesPlays() = assertTrue(PixelAssemble.plays(surface(home = true), 2, Q))
 
     @Test
-    fun homeScreenWithManyFilesPlays() = assertTrue(PixelAssemble.plays(surface(home = true), 12))
+    fun homeScreenWithManyFilesPlays() = assertTrue(PixelAssemble.plays(surface(home = true), 12, Q))
 
     @Test
-    fun anotherAppInFrontDoesNotPlay() = assertFalse(PixelAssemble.plays(surface(home = false), 5))
+    fun anotherAppInFrontDoesNotPlay() = assertFalse(PixelAssemble.plays(surface(home = false), 5, Q))
 
     @Test
-    fun fastShareInFrontDoesNotPlay() = assertFalse(PixelAssemble.plays(surface(home = true, front = true), 5))
+    fun fastShareInFrontDoesNotPlay() = assertFalse(PixelAssemble.plays(surface(home = true, front = true), 5, Q))
 
     @Test
-    fun aSingleFileKeepsTodaysHomeEffect() = assertFalse(PixelAssemble.plays(surface(home = true), 1))
+    fun aSingleFileKeepsTodaysHomeEffect() = assertFalse(PixelAssemble.plays(surface(home = true), 1, Q))
 
     @Test
     fun homeUnknownDoesNotPlay() {
         // Without Usage access the phone is never taken to be on the home screen.
-        assertFalse(PixelAssemble.plays(surface(home = false), 3))
+        assertFalse(PixelAssemble.plays(surface(home = false), 3, Q))
     }
 
     @Test
-    fun lockedDoesNotPlay() = assertFalse(PixelAssemble.plays(surface(home = true, locked = true), 3))
+    fun lockedDoesNotPlay() = assertFalse(PixelAssemble.plays(surface(home = true, locked = true), 3, Q))
 
     /* ------------------------------------------------------------ the pieces */
 
@@ -247,13 +248,13 @@ class PixelAssembleTest {
     fun theSummaryCountsEachKind() {
         val files = (1..7).map { file("p$it.jpg") } + (1..3).map { file("v$it.mp4") } +
             file("doc.pdf") + file("a.txt", folder = "Notes") + file("b.txt", folder = "Notes")
-        assertEquals("7 photos · 3 videos · 1 PDF · 1 folder · saved", PixelAssemble.summary(PixelAssemble.items(files)))
+        assertEquals("7 photos · 3 videos · 1 PDF · 1 folder (2 files) · saved", PixelAssemble.summary(PixelAssemble.items(files)))
     }
 
     @Test
     fun theSummaryUsesPlurals() {
         val files = listOf(file("a.pdf"), file("b.pdf"), file("x", folder = "A"), file("y", folder = "B"), file("s.mp3"), file("z.zip"))
-        assertEquals("1 song · 2 PDFs · 1 file · 2 folders · saved", PixelAssemble.summary(PixelAssemble.items(files)))
+        assertEquals("1 song · 2 PDFs · 1 file · 2 folders (2 files) · saved", PixelAssemble.summary(PixelAssemble.items(files)))
     }
 
     @Test

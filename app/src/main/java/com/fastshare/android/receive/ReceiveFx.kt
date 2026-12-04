@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 
 enum class FxPhase { ARRIVING, RECEIVING, DONE, FAILED }
 /** CARD: over another app, once the bar has shown it is done, the received card takes over from it. */
@@ -64,10 +65,14 @@ data class FxState(
     val direct: Boolean = false,
     /** Pixel Assemble (Penpot board 37) plays on the home screen for this receive, under the liquid bar. */
     val assemble: Boolean = false,
-    /** Small pictures of the files that have arrived, for Pixel Assemble only, by file name. */
-    val thumbs: Map<String, ImageBitmap> = emptyMap(),
-    /** Files whose picture could not be had once everything was saved: Pixel Assemble builds them from their type's tile. */
-    val thumbMissing: Set<String> = emptySet(),
+    /** Small pictures of the files that have arrived, for Pixel Assemble only, by the file's place in [files]. */
+    val thumbs: Map<Int, ImageBitmap> = emptyMap(),
+    /** Files (by place) whose picture could not be had once everything was saved: built from their type's tile. */
+    val thumbMissing: Set<Int> = emptySet(),
+    /** Pixel Assemble was tapped away during the build: it stays off for this receive. */
+    val assembleOff: Boolean = false,
+    /** The phone reached the home screen only once the files were saved: Pixel Assemble shows its grid at once. */
+    val gridNow: Boolean = false,
 ) {
     /** "Direct link · 64 MB/s" or "Same Wi-Fi · 12 MB/s". */
     fun linkLabel(): String {
@@ -133,10 +138,11 @@ object ReceiveFx {
         // saved card (H3) takes over at the end.
         val mode = FxMode.BAR
         // Several files with the phone known to be on its home screen: Pixel Assemble plays under the bar.
-        val assemble = files.size >= 2 && PixelAssemble.plays(surface(appContext, onHome = HomeDetector.onHomeScreen(appContext)), files.size)
+        val assemble = files.size >= 2 && PixelAssemble.plays(surface(appContext, onHome = HomeDetector.onHomeScreen(appContext)), files.size, android.os.Build.VERSION.SDK_INT)
         AppLog.i("Receive effect: $mode for ${files.size} file(s) from $sender${if (assemble) ", Pixel Assemble" else ""}")
         startedAt = System.currentTimeMillis()
-        lastHomeCheck = startedAt
+        thumbsLoading = HashSet()
+        thumbsFinalFor = 0L
         _state.value = FxState(
             visible = true, mode = mode, phase = FxPhase.ARRIVING, sender = sender, files = files,
             fromFolder = offered.any { it.folder != null }, total = files.sumOf { it.size }, session = startedAt,
@@ -144,10 +150,16 @@ object ReceiveFx {
             trusted = trusted, senderIsPhone = senderIsPhone, direct = direct, assemble = assemble,
         )
         // A received card still up from the last transfer makes way for this one's bar. Pixel Assemble's layer
-        // goes on first, so the edge light and the bar stay above it, as they are today.
-        main.post { card?.close(); card = null; if (assemble) showAssemble(appContext); showWindows(appContext, mode) }
+        // goes on first; a bar or edge light still up from the last receive is taken down and put back after it,
+        // so both always sit above the layer, as they are today.
+        main.post {
+            card?.close(); card = null
+            if (assemble) { bar?.close(); bar = null; edge?.close(); edge = null; showAssemble(appContext) }
+            showWindows(appContext, mode)
+        }
         FxHaptics.incoming(appContext)
         startDeveloping(appContext)
+        if (assemble) watchHome(appContext, startedAt)
     }
 
     fun progress(progress: TransferProgress) {
@@ -166,7 +178,7 @@ object ReceiveFx {
             val nowMs = System.currentTimeMillis()
             if (nowMs - lastPreviewLoad > 900) { lastPreviewLoad = nowMs; loadArrived(context, files.take(index)) }
             // Each finished photo or video is read at once: its card waits for its real picture.
-            if (now.assemble) loadThumbs(context, files.take(index))
+            if (now.assemble) loadThumbs(context, index)
         }
         val start = files.take(index).sumOf { it.size }
         val size = files.getOrNull(index)?.size ?: 0L
@@ -207,18 +219,24 @@ object ReceiveFx {
             }
             if (!_state.value.visible) return@launch
             _state.update { it.copy(phase = FxPhase.DONE, completed = it.total, fileFraction = 1f) }
-            if (HomeDetector.onHomeScreen(appContext)) {
-                // Several files on the home screen end in Pixel Assemble's grid; one file keeps today's saved card.
-                val assemble = _state.value.files.size >= 2
-                _state.update { it.copy(mode = FxMode.STAGE, expanded = false, assemble = assemble) }
-                if (assemble) loadThumbs(appContext, _state.value.files, final = true)
+            homeWatch?.cancel()
+            val done = _state.value
+            val view = PixelAssemble.atDone(onHome = !done.assembleOff && HomeDetector.onHomeScreen(appContext), fileCount = done.files.size,
+                sdk = android.os.Build.VERSION.SDK_INT, assembling = done.assemble, tappedAway = done.assembleOff)
+            val grid = view == PixelAssemble.DoneView.FINISH_BUILD || view == PixelAssemble.DoneView.GRID_NOW
+            if (view != PixelAssemble.DoneView.BAR) {
+                // Several files on the home screen end in Pixel Assemble's grid (straight away if the phone only
+                // reached the home screen now); one file keeps today's saved card.
+                _state.update { it.copy(mode = FxMode.STAGE, expanded = false, assemble = grid, gridNow = view == PixelAssemble.DoneView.GRID_NOW) }
+                if (grid) loadThumbs(appContext, done.files.size, final = true)
                 bar?.close(); bar = null; edge?.close(); edge = null
                 showWindows(appContext, FxMode.STAGE)
-            } else if (_state.value.assemble) leaveAssemble()
-            AppLog.i("Receive effect: state DONE")
+            } else if (done.assemble) leaveAssemble()
+            AppLog.i("Receive effect: state DONE ($view)")
             FxHaptics.success(appContext)
             main.removeCallbacks(autoHide)
-            main.postDelayed(autoHide, if (_state.value.mode == FxMode.STAGE) 8_000 else 6_000)
+            // Pixel Assemble's grid counts its 8 s from when it appears (gridShown); this is only the backstop.
+            main.postDelayed(autoHide, if (_state.value.mode == FxMode.STAGE) (if (grid) GRID_FALLBACK_MS else HOME_DONE_MS) else 6_000)
             // Over another app the bar shows it is done as always, then steps aside for the received card.
             if (_state.value.mode == FxMode.BAR && surface(appContext) == ReceivedSurface.DROP_CARD) {
                 val session = _state.value.session
@@ -395,10 +413,16 @@ object ReceiveFx {
         main.postDelayed(autoHide, 4_000)
     }
 
-    /** The stage steps aside into the liquid bar. */
+    /**
+     * The stage steps aside into the liquid bar. A tap on Pixel Assemble while it builds turns it off for this
+     * receive: no full-screen grid comes back, and the bar's own done flow follows.
+     */
     fun hide() {
         val context = app ?: return
-        _state.update { it.copy(mode = FxMode.BAR, expanded = false) }
+        val tappedAway = _state.value.assemble && _state.value.phase != FxPhase.DONE
+        _state.update { it.copy(mode = FxMode.BAR, expanded = false, assemble = if (tappedAway) false else it.assemble,
+            assembleOff = it.assembleOff || tappedAway) }
+        if (tappedAway) { homeWatch?.cancel(); clearThumbs() }
         main.post { stage?.close(); stage = null; showWindows(context, FxMode.BAR) }
     }
 
@@ -418,14 +442,27 @@ object ReceiveFx {
 
     fun dismiss() {
         developing?.cancel()
+        homeWatch?.cancel()
         main.removeCallbacks(autoHide)
         _state.update { it.copy(visible = false) }
-        // Let the exit animation play before the windows go.
+        // Let the exit animation play before the windows go; Pixel Assemble's pictures go with them.
         main.postDelayed({
             if (_state.value.visible) return@postDelayed
             stage?.close(); bar?.close(); edge?.close(); card?.close()
             stage = null; bar = null; edge = null; card = null
+            clearThumbs()
         }, 350)
+    }
+
+    /**
+     * Pixel Assemble's grid has just appeared: it stays the same 8 s today's home effect does, counted from now
+     * rather than from when the files were saved.
+     */
+    fun gridShown(session: Long) = main.post {
+        val now = _state.value
+        if (!now.visible || now.session != session || now.mode != FxMode.STAGE) return@post
+        main.removeCallbacks(autoHide)
+        main.postDelayed(autoHide, HOME_DONE_MS)
     }
 
     fun open(context: Context) {
@@ -484,37 +521,96 @@ object ReceiveFx {
         if (_state.value.mode != FxMode.STAGE) { stage?.close(); stage = null }
     }
 
-    @Volatile private var lastHomeCheck = 0L
-    private val thumbsLoading = java.util.Collections.synchronizedSet(HashSet<String>())
-
     /**
-     * Small pictures (the photo, or a video's frame) of files that have arrived, kept apart from the bar's own previews.
-     * A picture not found yet is tried again later; once everything is saved ([final]) it counts as missing, and its
-     * card is built from the file-type tile rather than waiting for ever. Past [MAX_THUMBS] pictures the tile is used too.
+     * Pixel Assemble's look at the home screen, about every 600 ms while files arrive. It reads only the usage events
+     * since the last look, so it stays cheap. Another app in front, or the phone locked, and the layer goes.
      */
-    private fun loadThumbs(context: Context, arrived: List<FxFile>, final: Boolean = false) {
-        val now = _state.value
-        val candidates = arrived.filter { (it.kind == FileKind.PHOTO || it.kind == FileKind.VIDEO) && it.folder == null &&
-            it.name !in now.thumbs && it.name !in now.thumbMissing }
-        val room = (MAX_THUMBS - now.thumbs.size).coerceAtLeast(0)
-        val over = candidates.drop(room).map { it.name }
-        if (over.isNotEmpty()) _state.update { it.copy(thumbMissing = it.thumbMissing + over) }
-        val wanted = candidates.take(room).filter { thumbsLoading.add(it.name) || final }
-        if (wanted.isEmpty()) return
-        val session = now.session
-        scope.launch {
-            try {
-                val saved = runCatching { Previews.findSaved(context, wanted.map { it.name }) }.getOrDefault(emptyMap())
-                val found = wanted.mapNotNull { file ->
-                    saved[file.name]?.let { uri -> Previews.load(context, uri, file.kind)?.let { file.name to shrink(it) } }
-                }.toMap()
-                val missing = if (final) wanted.map { it.name }.filter { it !in found }.toSet() else emptySet()
-                _state.update { if (it.session == session) it.copy(thumbs = it.thumbs + found, thumbMissing = it.thumbMissing + missing) else it }
-            } finally {
-                wanted.forEach { thumbsLoading.remove(it.name) }
+    private fun watchHome(context: Context, session: Long) {
+        homeWatch?.cancel()
+        homeWatch = scope.launch {
+            var since = System.currentTimeMillis() - 1_000
+            while (isActive) {
+                delay(HOME_CHECK_MS)
+                val now = _state.value
+                if (!now.visible || now.session != session || !now.assemble || now.phase == FxPhase.DONE || now.phase == FxPhase.FAILED) break
+                val at = System.currentTimeMillis()
+                if (!HomeDetector.inUse(context) || HomeDetector.leftHomeSince(context, since)) {
+                    AppLog.i("Pixel Assemble: left the home screen")
+                    main.post { leaveAssemble() }
+                    break
+                }
+                since = at - 200
+                // A picture that wasn't readable a moment ago (still being saved) is tried again.
+                loadThumbs(context, now.index)
             }
         }
     }
+
+    private var homeWatch: Job? = null
+
+    /** Files whose pictures are being read for this receive; a new set for each receive. */
+    @Volatile private var thumbsLoading: MutableSet<Int> = HashSet()
+    /** The receive whose files have all been saved: a picture not found from then on counts as missing. */
+    @Volatile private var thumbsFinalFor = 0L
+    /** At most two pictures are read at once. */
+    private val thumbSlots = kotlinx.coroutines.sync.Semaphore(2)
+
+    /** Drops every picture Pixel Assemble holds, and anything still being read. */
+    private fun clearThumbs() {
+        thumbsLoading = HashSet()
+        thumbsFinalFor = 0L
+        _state.update { it.copy(thumbs = emptyMap(), thumbMissing = emptySet()) }
+    }
+
+    /**
+     * Small pictures (the photo, or a video's frame) of the first [upTo] files (those that have arrived, or all once
+     * [final]), kept apart from the bar's own previews and keyed by each file's place in the transfer, so two files
+     * with the same name keep their own pictures. A picture not found yet is tried again later; once everything is
+     * saved it counts as missing, and its card is built from the file-type tile rather than waiting for ever.
+     */
+    private fun loadThumbs(context: Context, upTo: Int, final: Boolean = false) {
+        val now = _state.value
+        val session = now.session
+        val loading = thumbsLoading
+        val candidates = (0 until upTo.coerceAtMost(now.files.size)).filter { i ->
+            val f = now.files[i]
+            (f.kind == FileKind.PHOTO || f.kind == FileKind.VIDEO) && f.folder == null && i !in now.thumbs && i !in now.thumbMissing
+        }
+        val room = (MAX_THUMBS - now.thumbs.size).coerceAtLeast(0)
+        val over = candidates.drop(room)
+        if (over.isNotEmpty()) _state.update { if (it.session == session) it.copy(thumbMissing = it.thumbMissing + over) else it }
+        // Marking the receive done and picking what to read happen together with a job's own end (below), so a
+        // picture is never left both unread and not missing.
+        val wanted = synchronized(loading) {
+            if (final) thumbsFinalFor = session
+            candidates.take(room).filter { loading.add(it) }
+        }
+        if (wanted.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            var found: Map<Int, ImageBitmap> = emptyMap()
+            try {
+                val names = now.files.map { it.name }
+                val counts = wanted.map { names[it] }.distinct().associateWith { n -> names.count { it == n } }
+                val saved = runCatching { Previews.findSavedAll(context, counts) }.getOrDefault(emptyMap())
+                val uris = PixelAssemble.matchSaved(names, saved)
+                found = wanted.mapNotNull { i ->
+                    val uri = uris[i] ?: return@mapNotNull null
+                    thumbSlots.withPermit { Previews.load(context, uri, now.files[i].kind) }?.let { i to shrink(it) }
+                }.toMap()
+            } finally {
+                val missing = synchronized(loading) {
+                    loading.removeAll(wanted.toSet())
+                    if (thumbsFinalFor == session) wanted.filter { it !in found }.toSet() else emptySet()
+                }
+                _state.update { if (it.session == session && it.visible) it.copy(thumbs = it.thumbs + found, thumbMissing = it.thumbMissing + missing) else it }
+            }
+        }
+    }
+
+    private const val HOME_CHECK_MS = 600L
+    private const val HOME_DONE_MS = 8_000L
+    /** If the grid never reports itself (its window couldn't show), the effect still goes after the build's longest time. */
+    private val GRID_FALLBACK_MS = HOME_DONE_MS + (PixelAssemble.FINISH_SECONDS * 1000).toLong() + 2_000
 
     private fun shrink(image: ImageBitmap): ImageBitmap {
         val edge = maxOf(image.width, image.height)
@@ -537,13 +633,6 @@ object ReceiveFx {
                 delay(650)
                 val now = _state.value
                 if (!now.visible || now.phase == FxPhase.DONE || now.phase == FxPhase.FAILED) break
-                // Pixel Assemble only stays while the home screen is in front; checked now and then, as it reads usage history.
-                if (now.assemble && System.currentTimeMillis() - lastHomeCheck > 1_800) {
-                    lastHomeCheck = System.currentTimeMillis()
-                    if (!HomeDetector.onHomeScreen(context)) { AppLog.i("Pixel Assemble: left the home screen"); main.post { leaveAssemble() } }
-                    // A picture that wasn't readable a moment ago (still being saved) is tried again.
-                    else loadThumbs(context, now.files.take(now.index))
-                }
                 if (now.current?.kind != FileKind.PHOTO) continue
                 val uri = PartialFileStore.arriving ?: continue
                 Previews.partialPhoto(context, uri)?.let { bitmap ->

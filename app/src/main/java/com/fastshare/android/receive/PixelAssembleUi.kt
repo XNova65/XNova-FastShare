@@ -31,6 +31,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -98,6 +100,12 @@ private val gridTile = 70.dp
 private val gridGap = 7.dp
 private const val GRID_COLS = 4
 
+/** Paths reused every frame (drawing happens on the main thread only), so no frame allocates new ones. */
+private val tilePath = Path()
+private val playPath = Path()
+private val cardPath = Path()
+private val edgePath = Path()
+
 /** File-type tiles for files without a picture, made once per type: the app's own file icon on a night-blue tile. */
 private val iconTiles = HashMap<String, ImageBitmap>()
 
@@ -122,7 +130,7 @@ private fun iconTile(name: String, folder: Boolean): ImageBitmap {
  * only starts once its picture is in ([PixelAssemble.readyCount]); the tile is for one whose picture couldn't be read.
  */
 private fun imageOf(item: PixelAssemble.Item, s: FxState): ImageBitmap =
-    (if (PixelAssemble.needsPicture(item)) s.thumbs[item.name] else null) ?: iconTile(item.name, item.kind == FileKind.FOLDER)
+    (if (PixelAssemble.needsPicture(item)) s.thumbs[item.files.first()] else null) ?: iconTile(item.name, item.kind == FileKind.FOLDER)
 
 /** A small number from 0 to 1 that is always the same for the same piece. */
 private fun jitter(seed: Int): Float {
@@ -140,21 +148,30 @@ fun PixelAssembleScreen() {
     val items = remember(s.session, s.files) { PixelAssemble.items(s.files) }
     val done = s.phase == FxPhase.DONE
     // Cards are queued: each one starts once its file is fully in and, for a photo or video, its real picture is read.
-    val ready = PixelAssemble.readyCount(items, arrived = s.index, done = done) { it.name in s.thumbs || it.name in s.thumbMissing }
-    val latestTarget by rememberUpdatedState(ready.toFloat())
+    val ready = PixelAssemble.readyCount(items, arrived = s.index, done = done) { it.files.first() in s.thumbs || it.files.first() in s.thumbMissing }
+    val target = rememberUpdatedState(ready.toFloat())
+    val doneNow by rememberUpdatedState(done)
 
     // The on-screen position (cards done plus how far the current one is): it only moves forward, about 0.9 s a card,
-    // faster when the queue grows, but never under 0.35 s a card.
-    var cursor by remember(s.session) { mutableFloatStateOf(0f) }
+    // faster when the queue grows, but never under 0.35 s a card. Reaching the home screen only after the files were
+    // saved starts at the end: the grid straight away.
+    var cursor by remember(s.session) { mutableFloatStateOf(if (s.gridNow) items.size.toFloat() else 0f) }
     LaunchedEffect(s.session, reduce) {
-        var last = 0L
+        // Once done, the cards still to go are built within PixelAssemble.FINISH_SECONDS.
+        var finishSpeed = 0f
         while (true) {
-            withFrameNanos { now ->
-                val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
-                last = now
-                // The same pace with animations removed; then each card only fades (see the drawing below).
-                val next = PixelAssemble.cursorStep(cursor, latestTarget, dt)
-                if (next != cursor) cursor = next
+            // Nothing to do: wait without drawing frames until there is another card to build.
+            snapshotFlow { target.value }.first { it > cursor }
+            var last = 0L
+            while (cursor < target.value) {
+                withFrameNanos { now ->
+                    val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
+                    last = now
+                    if (doneNow && finishSpeed == 0f) finishSpeed = PixelAssemble.finishSpeed(items.size - cursor)
+                    // The same pace with animations removed; then each card only fades (see the drawing below).
+                    val next = PixelAssemble.cursorStep(cursor, target.value, dt, finishSpeed)
+                    if (next != cursor) cursor = next
+                }
             }
         }
     }
@@ -163,6 +180,8 @@ fun PixelAssembleScreen() {
     val n = s.files.size
     val k = PixelAssemble.shownIndex(s.index, s.fraction, n).coerceIn(1, n.coerceAtLeast(1))
     val showGrid = done && finished
+    // The grid's 8 s count from when it appears.
+    LaunchedEffect(s.session, showGrid) { if (showGrid && s.visible) ReceiveFx.gridShown(s.session) }
 
     AnimatedVisibility(s.visible && s.assemble && s.phase != FxPhase.FAILED, enter = fadeIn(tween(280)), exit = fadeOut(tween(240))) {
         BoxWithConstraints(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) {
@@ -184,9 +203,14 @@ fun PixelAssembleScreen() {
             val gridY = h * 0.42f - gridH / 2
             val images = items.map { imageOf(it, s) }
             val gridIn by animateFloatAsState(if (showGrid) 1f else 0f, tween(if (reduce) 300 else 520), label = "grid")
-            val sparkClock = rememberInfiniteTransition(label = "sparks")
-            val drift by sparkClock.animateFloat(0f, 1f, infiniteRepeatable(tween(6_000, easing = LinearEasing)), label = "drift")
+            // The sparks drift only around the grid, and stand still with animations removed: no frames otherwise.
+            val drift = if (showGrid && !reduce) {
+                rememberInfiniteTransition(label = "sparks").animateFloat(0f, 1f, infiniteRepeatable(tween(6_000, easing = LinearEasing)), label = "drift").value
+            } else 0f
             val measurer = rememberTextMeasurer()
+            val plusText = remember(tiles.label) {
+                measurer.measure(tiles.label, TextStyle(color = PA.ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold))
+            }
 
             Canvas(Modifier.fillMaxSize()) {
                 drawRect(PA.night.copy(alpha = 0.86f))
@@ -242,8 +266,7 @@ fun PixelAssembleScreen() {
                         glow(r, 12.dp.toPx(), gridIn * 0.8f)
                         drawRoundRect(Color(0xFF15204F).copy(alpha = gridIn), r.topLeft, r.size, CornerRadius(12.dp.toPx()))
                         drawRoundRect(PA.edge.copy(alpha = gridIn), r.topLeft, r.size, CornerRadius(12.dp.toPx()), style = Stroke(1.5.dp.toPx()))
-                        val text = measurer.measure(tiles.label, TextStyle(color = PA.ink.copy(alpha = gridIn), fontSize = 20.sp, fontWeight = FontWeight.SemiBold))
-                        drawText(text, topLeft = Offset(r.center.x - text.size.width / 2, r.center.y - text.size.height / 2))
+                        drawText(plusText, topLeft = Offset(r.center.x - plusText.size.width / 2, r.center.y - plusText.size.height / 2), alpha = gridIn)
                     }
                     // A few spark squares drifting up around the grid.
                     val area = Rect(gridX.toPx() - 24.dp.toPx(), gridY.toPx() - 50.dp.toPx(), gridX.toPx() + gridW.toPx() + 24.dp.toPx(), gridY.toPx() + gridH.toPx() + 50.dp.toPx())
@@ -316,7 +339,7 @@ private fun DrawScope.drawTile(img: ImageBitmap, r: Rect, radius: Float, alpha: 
     if (alpha <= 0f || r.width <= 0f) return
     glow(r, radius, alpha * glowStrength)
     val src = PixelAssemble.source(PixelAssemble.Grid(1, 1), 0, 0, img.width, img.height, r.width, r.height)
-    val path = Path().apply { addRoundRect(RoundRect(r, CornerRadius(radius))) }
+    val path = tilePath.apply { reset(); addRoundRect(RoundRect(r, CornerRadius(radius))) }
     clipPath(path) {
         drawImage(img, IntOffset(src.left, src.top), IntSize(src.width, src.height),
             IntOffset(r.left.roundToInt(), r.top.roundToInt()), IntSize(r.width.roundToInt(), r.height.roundToInt()), alpha = alpha)
@@ -329,7 +352,7 @@ private fun DrawScope.playMark(center: Offset, d: Float, alpha: Float) {
     drawCircle(Color(0xFF060A24).copy(alpha = 0.45f * alpha), d / 2, center)
     drawCircle(Color.White.copy(alpha = 0.9f * alpha), d / 2, center, style = Stroke(maxOf(1f, d * 0.05f)))
     val t = d * 0.32f
-    val p = Path().apply {
+    val p = playPath.apply { reset();
         moveTo(center.x - t * 0.38f, center.y - t * 0.5f); lineTo(center.x + t * 0.55f, center.y); lineTo(center.x - t * 0.38f, center.y + t * 0.5f); close()
     }
     drawPath(p, Color.White.copy(alpha = alpha))
@@ -355,7 +378,7 @@ private fun DrawScope.drawAssembling(img: ImageBitmap, card: Rect, built: Float,
     // Glow and edge only around whole columns already formed; the rest of the card is not drawn at all.
     val formed = leftmost < card.right
     if (formed) glow(Rect(leftmost, card.top, card.right, card.bottom), radius, alpha)
-    val shape = Path().apply {
+    val shape = cardPath.apply { reset();
         addRoundRect(RoundRect(card, CornerRadius.Zero, CornerRadius(radius), CornerRadius(radius), CornerRadius.Zero))
     }
     // Pieces already in their place.
@@ -376,7 +399,7 @@ private fun DrawScope.drawAssembling(img: ImageBitmap, card: Rect, built: Float,
     }
     if (formed) {
         val placed = Rect(leftmost, card.top, card.right, card.bottom)
-        drawPath(Path().apply { addRoundRect(RoundRect(placed, CornerRadius.Zero, CornerRadius(radius), CornerRadius(radius), CornerRadius.Zero)) },
+        drawPath(edgePath.apply { reset(); addRoundRect(RoundRect(placed, CornerRadius.Zero, CornerRadius(radius), CornerRadius(radius), CornerRadius.Zero)) },
             PA.edge.copy(alpha = alpha), style = Stroke(2.dp.toPx()))
     }
     // Pieces on their way in.

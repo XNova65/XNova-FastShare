@@ -58,6 +58,34 @@ object HomeDetector {
         return power?.isInteractive == true && keyguard?.isKeyguardLocked != true
     }
 
+    /** Apps that came to the front since the last look, oldest first: home was left if the last of them isn't the launcher. */
+    fun leftHome(resumed: List<String>, launcher: String): Boolean = resumed.isNotEmpty() && resumed.last() != launcher
+
+    private fun launcher(context: Context): String? = context.packageManager.resolveActivity(
+        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0,
+    )?.activityInfo?.packageName
+
+    /**
+     * Whether another app came to the front since [sinceMillis]. Reads only the usage events since then, so it is
+     * cheap enough to ask a couple of times a second while Pixel Assemble is up.
+     */
+    fun leftHomeSince(context: Context, sinceMillis: Long): Boolean {
+        val launcher = launcher(context) ?: return true
+        return runCatching {
+            val usage = context.getSystemService(UsageStatsManager::class.java)
+            val events = usage.queryEvents(sinceMillis, System.currentTimeMillis())
+            val event = UsageEvents.Event()
+            val resumed = ArrayList<String>()
+            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) UsageEvents.Event.ACTIVITY_RESUMED
+                else @Suppress("DEPRECATION") UsageEvents.Event.MOVE_TO_FOREGROUND
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                if (event.eventType == type) resumed += event.packageName
+            }
+            leftHome(resumed, launcher)
+        }.getOrDefault(false)
+    }
+
     fun onHomeScreen(context: Context): Boolean {
         if (!hasUsageAccess(context)) return false
         val launcher = context.packageManager.resolveActivity(
