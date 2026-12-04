@@ -161,6 +161,13 @@ class VideoLocationTest {
         assertTrue(plan(ftyp + box("moov", mvhd, box("udta", box("XMP_", latin1(xmp)))) + mdat).malformed)
     }
 
+    @Test fun xmpThatIsNotUtf8FailsClosed() {
+        val utf16 = "<rdf:Description exif:GPSLatitude=\"1,2N\"/>".toByteArray(Charsets.UTF_16LE)
+        assertTrue(plan(ftyp + box("moov", mvhd, box("udta", box("XMP_", utf16)))).malformed)
+        val utf16be = "<rdf:Description exif:GPSLatitude=\"1,2N\"/>".toByteArray(Charsets.UTF_16BE)
+        assertTrue(plan(ftyp + box("moov", mvhd) + box("uuid", VideoLocation.XMP_UUID, utf16be)).malformed)
+    }
+
     // ---- Box sizes ----
 
     @Test fun sixtyFourBitSizesAreFollowed() {

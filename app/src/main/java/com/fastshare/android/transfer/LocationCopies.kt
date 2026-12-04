@@ -133,7 +133,10 @@ class LocationCopies {
      * can't be walked, or still has a location after, is left out.
      */
     private fun cleanVideo(context: Context, file: SelectedFile): SelectedFile? {
-        val before = withPhoto(context, file.uri) { photo -> (photo as? ChannelPhoto)?.let(VideoLocation::plan) }
+        // A provider that gives a pipe (no size, no seeking) can't be read in place: then the copy decides.
+        val before = runCatching {
+            withPhoto(context, file.uri) { photo -> (photo as? ChannelPhoto)?.takeIf { it.size > 0 }?.let(VideoLocation::plan) }
+        }.getOrNull()
         if (before != null) {
             if (before.malformed) return null
             if (before.patches.isEmpty()) {

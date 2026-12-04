@@ -193,6 +193,8 @@ object VideoLocation {
 
         fun xmp(from: Int, to: Int) {
             val text = String(bytes, from, to - from, Charsets.ISO_8859_1)
+            // XMP in UTF-16 or UTF-32 can't be matched as text here: such a video is never sent unchecked.
+            if (WIDE_TEXT.any { text.contains(it) }) throw Malformed()
             val blanked = blankXmp(text)
             // A location left after blanking is written in a way this doesn't follow: never sent.
             if (STILL_LOCATED.containsMatchIn(blanked)) throw Malformed()
@@ -205,7 +207,9 @@ object VideoLocation {
     private const val PREFIX = "[A-Za-z_][\\w.-]*"
     private val ELEMENT = Regex("<($PREFIX):($NAMES)\\b[^>]*?(?:/>|>.*?</\\1:\\2\\s*>)", RegexOption.DOT_MATCHES_ALL)
     private val ATTRIBUTE = Regex("(?<=\\s)$PREFIX:$NAMES\\s*=\\s*(?:\"[^\"]*\"|'[^']*')")
-    private val STILL_LOCATED = Regex("GPS(?:Latitude|Longitude|Position|Altitude|Coordinates)")
+    /** Byte-order marks of UTF-16/32, and "GPS" written two or four bytes a letter (UTF-8 XMP never has these). */
+    private val WIDE_TEXT = listOf("þÿ", "ÿþ", "G\u0000P\u0000S", "G\u0000\u0000\u0000P")
+    private val STILL_LOCATED =Regex("GPS(?:Latitude|Longitude|Position|Altitude|Coordinates)")
 
     /** Overwrites location properties (elements and attributes, name included) with spaces: same length, still valid XML. */
     private fun blankXmp(text: String): String {
