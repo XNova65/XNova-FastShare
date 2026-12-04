@@ -57,6 +57,12 @@ class OfferGate(private val now: () -> Long = System::currentTimeMillis) {
         }
     }
 
+    /** The prompt never came up because another request was waiting: no decline is counted, no cool-down starts. */
+    @Synchronized
+    fun release(sender: String) {
+        entries[sender]?.open = false
+    }
+
     private companion object {
         const val MAX_SENDERS = 512
         const val MAX_OFFERS_PER_WINDOW = 3
@@ -67,3 +73,15 @@ class OfferGate(private val now: () -> Long = System::currentTimeMillis) {
 
 /** One gate for the whole app: a new receiver is created for every transfer, and must not forget who just got turned away. */
 internal val sharedOfferGate = OfferGate()
+
+/**
+ * The answer to a request: [reason] is what the sender is told when it isn't accepted (a PC shows it as the error),
+ * and [linkAnswer] what a direct-link question is answered. BUSY: another request was waiting for an answer, so this
+ * one was never shown; the sender is asked to try again, a direct-link question gets neither yes nor no (so the sender
+ * offers over Wi-Fi as usual), and no decline is counted against it.
+ */
+enum class Approval(val accepted: Boolean, val reason: String?, val linkAnswer: String) {
+    ACCEPTED(true, null, "accepted"),
+    DECLINED(false, "Receiver declined", "declined"),
+    BUSY(false, "Receiver busy, try again", "busy"),
+}

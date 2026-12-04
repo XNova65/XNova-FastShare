@@ -3146,30 +3146,38 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         }
     }
 
-    override fun requestApproval(offer: IncomingOffer): Boolean {
+    override fun requestApproval(offer: IncomingOffer): Boolean = requestDecision(offer).accepted
+
+    override fun requestDecision(offer: IncomingOffer): com.fastshare.android.network.Approval {
         // Debug builds only (set by a test intent): accept without the prompt, for testing on devices
         // that don't allow taps from a computer.
         if (debugAutoAccept) {
             AppLog.i("Debug: auto-accepted ${offer.files.size} file(s) from ${offer.senderName}")
             _state.update { it.copy(lastSender = offer.senderName, incomingFiles = offer.files, error = null, doneTitle = null, turboSummary = null) }
-            return true
+            return com.fastshare.android.network.Approval.ACCEPTED
         }
         val latch = CountDownLatch(1)
-        // One question at a time: the main receiver and the direct link's can each be asked; a second waits its turn
-        // by being turned away (the sender sees it declined and can send again).
+        // One question at a time: the main receiver and the direct link's can each be asked; a second is turned away as
+        // busy (the sender is asked to try again, and no decline is counted against it).
         val offerId = offerGate.open(offer.senderName, latch) ?: run {
             AppLog.i("Turned away a second request while another waits for an answer")
-            return false
+            return com.fastshare.android.network.Approval.BUSY
         }
-        _state.update { it.copy(incomingOffer = offer, lastSender = offer.senderName, incomingFiles = offer.files, error = null, doneTitle = null, turboSummary = null, status = "Review incoming files") }
-        val deadline = android.os.SystemClock.elapsedRealtime() + OFFER_TIMEOUT_MILLIS
-        appContext?.let { ask(it, offer, deadline, offerId) }
         // Only running out of time counts as expired: an interrupt (receiving stopped, the service shut down) doesn't.
         // Cut short by an interrupt, even an Accept doesn't go ahead.
         var timedOut = false
         var interrupted = false
         var end = OfferAnswerGate.End(accepted = false, expired = false)
         try {
+            // Inside the try: whatever goes wrong putting the question up, the offer is always closed again below.
+            _state.update { it.copy(incomingOffer = offer, lastSender = offer.senderName, incomingFiles = offer.files, error = null, doneTitle = null, turboSummary = null, status = "Review incoming files") }
+            val deadline = android.os.SystemClock.elapsedRealtime() + OFFER_TIMEOUT_MILLIS
+            appContext?.let { context ->
+                runCatching { ask(context, offer, deadline, offerId) }.onFailure { error ->
+                    AppLog.w("Couldn't put the accept card up; asking in the notification", error)
+                    runCatching { TransferService.notifyIncoming(context, offer, offerId) }
+                }
+            }
             timedOut = !latch.await(OFFER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
             interrupted = true
@@ -3188,7 +3196,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         }
         // A declined Turbo offer ends the session, so the phone leaves the link straight away.
         if (!end.accepted) turboDone?.countDown()
-        return end.accepted
+        return if (end.accepted) com.fastshare.android.network.Approval.ACCEPTED else com.fastshare.android.network.Approval.DECLINED
     }
 
     /**

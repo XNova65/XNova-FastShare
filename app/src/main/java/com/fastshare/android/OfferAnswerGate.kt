@@ -9,7 +9,7 @@ import java.util.concurrent.CountDownLatch
  * unanswered says the sender stopped waiting. (Not the same as network.OfferGate, which limits how often a stranger
  * may ask at all.)
  */
-class OfferAnswerGate {
+class OfferAnswerGate(firstId: Long = System.currentTimeMillis()) {
     enum class Answer {
         /** The offer was waiting and this is its answer. */
         COUNTED,
@@ -22,7 +22,8 @@ class OfferAnswerGate {
     class End(val accepted: Boolean, val expired: Boolean)
 
     private val lock = Any()
-    private var nextId = 1L
+    // Seeded from the clock, so an Accept left in a notification from a killed process can't match this one's offers.
+    private var nextId = firstId
     private var currentId = 0L
     private var latch: CountDownLatch? = null
     private var decision: Boolean? = null

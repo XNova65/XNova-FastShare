@@ -59,6 +59,8 @@ interface LanServerCallbacks {
     fun onPhoneInvite(peerFingerprint: String?, fromMyDevice: Boolean, ssid: String, passphrase: String, frequency: Int?): PhoneInviteReady? = null
     fun onStatus(message: String)
     fun requestApproval(offer: IncomingOffer): Boolean
+    /** Like [requestApproval], and says when the request wasn't asked at all because another one was waiting. */
+    fun requestDecision(offer: IncomingOffer): Approval = if (requestApproval(offer)) Approval.ACCEPTED else Approval.DECLINED
     fun onProgress(progress: TransferProgress)
     /** A nearby PC offers a direct link. Returns true if this phone will try to join it. */
     fun onTurboOfferReceived(uri: String, fromMyDevice: Boolean, peerFingerprint: String?): Boolean = false
@@ -503,45 +505,47 @@ class LanTransferServer(
             val roomForAll = totalOffered <= freeBytes
             // Accepted a moment ago, when the sender asked before setting up the direct link: these files, this device.
             val grantedEarlier = !trusted && linkGrants.accepts(peerFingerprint, files)
-            val accepted = when {
-                refusedUpFront -> false
+            val approval = when {
+                refusedUpFront -> Approval.DECLINED
                 // Said no before the user is even asked, so a transfer never starts that can't finish.
                 !roomForAll -> {
                     callbacks.onStatus("Not enough space for ${files.size} file(s) from $senderName")
-                    false
+                    Approval.DECLINED
                 }
-                grantedEarlier -> true
+                grantedEarlier -> Approval.ACCEPTED
                 catching -> {
                     callbacks.onStatus("Your turn. Snap twice to catch.")
-                    callbacks.requestApproval(IncomingOffer(senderName, files, peerFingerprint, sentWithSnap = true,
+                    callbacks.requestDecision(IncomingOffer(senderName, files, peerFingerprint, sentWithSnap = true,
                         previews = acceptPreviews(offerMessage, files), paired = trusted))
                 }
-                trusted -> true
-                callbacks.onlyMyDevices() -> false
+                trusted -> Approval.ACCEPTED
+                callbacks.onlyMyDevices() -> Approval.DECLINED
                 else -> {
                     // A stranger gets one prompt at a time, and a cool-down after being declined, so nobody can flood this phone
                     // with prompts or hold its single transfer slot with one nobody answers.
                     val sender = peerAddress ?: "unknown"
                     if (!sharedOfferGate.tryOpen(sender, peerFingerprint)) {
                         callbacks.onStatus("Turned away a request from $senderName: too many requests")
-                        false
+                        Approval.DECLINED
                     } else {
                         callbacks.onStatus("Reviewing ${files.size} file(s) from $senderName")
-                        var answer = false
+                        var answer = Approval.DECLINED
                         try {
                             // Previews are only checked for a prompt that is really shown.
-                            answer = callbacks.requestApproval(IncomingOffer(senderName, files, peerFingerprint, previews = acceptPreviews(offerMessage, files)))
+                            answer = callbacks.requestDecision(IncomingOffer(senderName, files, peerFingerprint, previews = acceptPreviews(offerMessage, files)))
                         } finally {
-                            sharedOfferGate.close(sender, answer)
+                            // Busy (another request was waiting) is not this sender's decline: no cool-down.
+                            if (answer == Approval.BUSY) sharedOfferGate.release(sender) else sharedOfferGate.close(sender, answer.accepted)
                         }
                         answer
                     }
                 }
             }
+            val accepted = approval.accepted
             writeMessage(output, ProtocolMessages.message("decision") {
                 put("sessionId", activeSessionId)
                 put("accepted", accepted)
-                if (!accepted) put("reason", if (!refusedUpFront && !roomForAll) "Not enough space on the receiver" else "Receiver declined")
+                if (!accepted) put("reason", if (!refusedUpFront && !roomForAll) "Not enough space on the receiver" else approval.reason ?: "Receiver declined")
             })
             if (!accepted) return
             phase.accepted = true
@@ -830,15 +834,16 @@ class LanTransferServer(
                 return "declined"
             }
             callbacks.onStatus("Reviewing ${files.size} file(s) from $senderName")
-            var yes = false
+            var answer = Approval.DECLINED
             try {
-                yes = callbacks.requestApproval(IncomingOffer(senderName, files, peerFingerprint, previews = acceptPreviews(message, files)))
+                answer = callbacks.requestDecision(IncomingOffer(senderName, files, peerFingerprint, previews = acceptPreviews(message, files)))
             } finally {
-                sharedOfferGate.close(sender, yes)
+                // Busy (another request was waiting) is not this sender's decline: no cool-down.
+                if (answer == Approval.BUSY) sharedOfferGate.release(sender) else sharedOfferGate.close(sender, answer.accepted)
             }
-            if (!yes) {
+            if (!answer.accepted) {
                 linkGrants.end(peerFingerprint)
-                return "declined"
+                return answer.linkAnswer
             }
             linkGrants.grant(peerFingerprint, files)
             return "accepted"

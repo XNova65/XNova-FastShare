@@ -152,4 +152,13 @@ class OfferAnswerGateTest {
         assertEquals(OfferAnswerGate.Answer.IGNORED, OfferAnswerGate().answer(null, yes = true))
         assertEquals(OfferAnswerGate.Answer.IGNORED, OfferAnswerGate().cancel())
     }
+
+    @Test
+    fun aNewProcessNeverReusesAnEarlierProcesssIds() {
+        // A notification left from a killed process carries an id from 1 up; the new process's first offer isn't 1.
+        val first = OfferAnswerGate().open("MS234", CountDownLatch(1)) ?: error("busy")
+        org.junit.Assert.assertTrue("first id $first", first > 1_000_000L)
+        val seeded = OfferAnswerGate(firstId = 42L).open("MS234", CountDownLatch(1))
+        assertEquals(42L, seeded)
+    }
 }

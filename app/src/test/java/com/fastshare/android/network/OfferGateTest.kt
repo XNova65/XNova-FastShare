@@ -98,4 +98,26 @@ class OfferGateTest {
         gate.blocked = { true }
         assertFalse(gate.isBlocked(null))
     }
+
+    @Test
+    fun aSenderTurnedAwayBecauseThePhoneWasBusyIsNotCooledDown() {
+        // Another request was waiting for an answer: that's not this sender's decline.
+        assertTrue(gate.tryOpen("10.0.0.5")); gate.release("10.0.0.5")
+        assertTrue(gate.tryOpen("10.0.0.5")); gate.release("10.0.0.5")
+        assertTrue(gate.tryOpen("10.0.0.5"))
+    }
+
+    @Test
+    fun busyTellsTheSenderToTryAgainAndCountsNoDecline() {
+        assertTrue(Approval.ACCEPTED.accepted)
+        assertFalse(Approval.DECLINED.accepted)
+        assertFalse(Approval.BUSY.accepted)
+        org.junit.Assert.assertEquals("Receiver declined", Approval.DECLINED.reason)
+        org.junit.Assert.assertEquals("Receiver busy, try again", Approval.BUSY.reason)
+        org.junit.Assert.assertEquals(null, Approval.ACCEPTED.reason)
+        // The direct-link question: a busy phone answers neither yes nor no, so the sender offers over Wi-Fi as usual.
+        org.junit.Assert.assertEquals("accepted", Approval.ACCEPTED.linkAnswer)
+        org.junit.Assert.assertEquals("declined", Approval.DECLINED.linkAnswer)
+        org.junit.Assert.assertEquals("busy", Approval.BUSY.linkAnswer)
+    }
 }

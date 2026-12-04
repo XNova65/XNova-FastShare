@@ -422,7 +422,8 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
                 ?.takeIf { r -> state.trustedDevices.none { it.fingerprint == r.certificateFingerprint } }
             val snap by com.fastshare.android.snap.SnapSettings.prefs.collectAsState()
             var catching by remember { mutableStateOf(false) }
-            LaunchedEffect(offer) { if (offer == null) catching = false } // the sender stopped, or it expired
+            // Any change of offer (answered, stopped, expired, or a new one) ends a catch, so it never accepts the next one.
+            LaunchedEffect(offer) { catching = false }
             IncomingSheet(
                 offer, canTrust = sender != null, onAccept = controller::acceptOffer, onReject = controller::rejectOffer,
                 onAlways = {
