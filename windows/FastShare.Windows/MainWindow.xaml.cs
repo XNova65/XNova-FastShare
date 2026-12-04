@@ -108,10 +108,8 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _transferStop;
     private CancellationTokenSource? _turboSendStop;
     private CancellationTokenSource? _turboReceiveStop;
-    private Stopwatch? _transferClock;
-    private long _transferBytesAtStart;
-    // Seconds from the first byte, bytes moved since then, and the transfer's total, from the latest progress report.
-    private (double Seconds, long Moved, long Total)? _lastMoved;
+    // First byte to last byte of the transfer on screen, from its progress reports (the done screen's and History's time).
+    private readonly Ui.ByteWindow _bytes = new();
     private DeviceRow? _waitingForFiles;
     private string? _sendingTo;
 
@@ -716,8 +714,7 @@ public partial class MainWindow : Window
         // The results of an earlier send to several give way, so this device's own progress shows.
         _severalShown.Clear();
         SetTransferEnabled(false);
-        _transferClock = null;
-        _lastMoved = null;
+        _bytes.Reset();
         _sendingTo = device.Peer.CertificateFingerprint;
         _lastTilePercent = -1;
         SetTileStatus(_sendingTo, "Connecting…");
@@ -744,12 +741,12 @@ public partial class MainWindow : Window
                 var next = NextAdded([device.Peer.CertificateFingerprint], _transferStop.IsCancellationRequested);
                 if (next is null) break;
                 // Files added meanwhile go next, as a send of their own.
-                History.Add(new HistoryEntry(DateTime.Now, false, device.Title, files, result.TotalBytes, seconds));
+                History.Add(new HistoryEntry(DateTime.Now, false, device.Title, files, result.TotalBytes,
+                    Ui.DoneNumbers.Seconds(result.TotalBytes, seconds, _bytes.Last) ?? seconds));
                 AppLog.Info($"Phase: sending {next.Files.Count} added file(s) next");
                 files = next.Files.ToList();
                 folders = new Dictionary<string, string>(_folders, StringComparer.OrdinalIgnoreCase);
-                _transferClock = null;
-                _lastMoved = null;
+                _bytes.Reset();
                 _lastTilePercent = -1;
                 SetTileStatus(device.Peer.CertificateFingerprint, "Connecting…");
                 BeginTransferView(device.Title, received: false,
@@ -760,7 +757,9 @@ public partial class MainWindow : Window
             SetTileStatus(device.Peer.CertificateFingerprint, "Sent");
             var sentTo = device.Peer.CertificateFingerprint;
             _ = Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_ => Dispatcher.InvokeAsync(() => { if (_sendingTo is null) SetTileStatus(sentTo, null); }));
-            History.Add(new HistoryEntry(DateTime.Now, false, device.Title, files, result.TotalBytes, seconds));
+            // History keeps the same time the done screen shows: first byte to last.
+            History.Add(new HistoryEntry(DateTime.Now, false, device.Title, files, result.TotalBytes,
+                Ui.DoneNumbers.Seconds(result.TotalBytes, seconds, _bytes.Last) ?? seconds));
             ShowDone(false, device.Title, files, result.TotalBytes, seconds);
             if (AddedNotice.Length > 0) DoneCaption.Text = $"{AddedNotice}. {DoneCaption.Text}";
             sent = true;
@@ -780,6 +779,7 @@ public partial class MainWindow : Window
         {
             _transferStop?.Dispose();
             _transferStop = null;
+            _bytes.Reset();
             if (_sendingTo is { } fingerprint && _tileStatus.GetValueOrDefault(fingerprint) != "Sent") SetTileStatus(fingerprint, null);
             _sendingTo = null;
             SetTransferEnabled(true);
@@ -1482,11 +1482,6 @@ public partial class MainWindow : Window
 
     private void UpdateProgress(TransferProgress progress)
     {
-        if (_transferClock is null)
-        {
-            _transferClock = Stopwatch.StartNew();
-            _transferBytesAtStart = progress.CompletedBytes;
-        }
         var fraction = progress.TotalBytes <= 0 ? 0 : (double)progress.CompletedBytes / progress.TotalBytes;
         var percent = (int)(fraction * 100);
         if (_sendingTo is { } target && progress.Direction == "Sending" && percent / 5 != _lastTilePercent / 5)
@@ -1497,8 +1492,7 @@ public partial class MainWindow : Window
         ShowTransferProgress(progress);
         // The done screen's time is first byte to last byte, the same window the phone measures, and its average is
         // size / that time (Ui.Sizes), so the three numbers agree on both devices.
-        _lastMoved = (_transferClock.Elapsed.TotalSeconds, progress.CompletedBytes - _transferBytesAtStart, progress.TotalBytes);
-        if (progress.TotalBytes > 0 && progress.CompletedBytes >= progress.TotalBytes) _transferClock = null;
+        _bytes.Report(progress.CompletedBytes, progress.TotalBytes);
     }
 
     private static string FormatSpeed(long bytesPerSecond) => $"{bytesPerSecond / 1_000_000.0:0.0} MB/s";
@@ -1561,8 +1555,7 @@ public partial class MainWindow : Window
             var phone = await rendezvous.WaitForPhoneAsync(token);
             TurboSendStatus.Text = $"Connected to {phone.Name}. Sending…";
             _transferStop = CancellationTokenSource.CreateLinkedTokenSource(token);
-            _transferClock = null;
-            _lastMoved = null;
+            _bytes.Reset();
             var result = await new LanTransferClient(host.Identity).SendAsync(
                 phone.Address, phone.Port, phone.ReceiverSessionId, phone.Fingerprint,
                 host.Name, _selectedFiles, _selectedFiles.Select(path => _fileIds[path]).ToArray(),
@@ -1631,8 +1624,7 @@ public partial class MainWindow : Window
             var uri = TurboOffer.BuildUri(TurboOffer.ModeReceive, link, session.Port,
                 session.SessionId, session.CertificateFingerprint, host.Name);
             TurboReceiveQr.Source = RenderQr(uri);
-            _transferClock = null;
-            _lastMoved = null;
+            _bytes.Reset();
             TurboReceiveStatus.Text = $"Link ready ({BandLabel(link.Band)}). On your phone, choose files, then scan this code.";
             using (token.Register(() => completed.TrySetCanceled()))
                 await completed.Task;

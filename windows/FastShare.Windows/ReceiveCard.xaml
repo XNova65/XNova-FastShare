@@ -9,7 +9,7 @@
     </Window.Resources>
     <!-- The receive effect on the desktop, as on the phone: a liquid pill while files arrive, then the saved card. -->
     <!-- The margin leaves room for the whole shadow: a smaller one cut it off square at the window's edge, which showed
-         as a dark block behind the corners. ReceiveCard.Spill keeps the card itself where it was. -->
+         as a dark block behind the corners. The window stays inside the work area (ReceiveCard.Place). -->
     <Grid x:Name="Card" Margin="32" Opacity="0" RenderTransformOrigin="0.5,1">
         <Grid.RenderTransform><TranslateTransform x:Name="Slide" Y="36" /></Grid.RenderTransform>
         <Grid.Effect><DropShadowEffect BlurRadius="26" ShadowDepth="4" Opacity="0.45" /></Grid.Effect>

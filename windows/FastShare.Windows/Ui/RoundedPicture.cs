@@ -22,6 +22,10 @@ public sealed class RoundedPicture : FrameworkElement
     public static readonly DependencyProperty IconScaleProperty = Register(nameof(IconScale), typeof(double), 1.0);
     public static readonly DependencyProperty ShowsPlayMarkProperty = Register(nameof(ShowsPlayMark), typeof(bool), true);
     public static readonly DependencyProperty WholeProperty = Register(nameof(Whole), typeof(bool), false);
+    public static readonly DependencyProperty VideoProperty = Register(nameof(Video), typeof(bool), false);
+
+    /// <summary>A video even when its name has no video extension (the sender said so): the play mark shows.</summary>
+    public bool Video { get => (bool)GetValue(VideoProperty); set => SetValue(VideoProperty, value); }
 
     private static DependencyProperty Register(string name, Type type, object? value) =>
         DependencyProperty.Register(name, type, typeof(RoundedPicture), new FrameworkPropertyMetadata(value, FrameworkPropertyMetadataOptions.AffectsRender));
@@ -93,7 +97,7 @@ public sealed class RoundedPicture : FrameworkElement
                 dc.PushClip(new RectangleGeometry(picture, r, r));
                 dc.DrawImage(source, picture);
                 dc.Pop();
-                if (ShowsPlayMark && IsVideo(FileName) && Math.Min(iw, ih) >= 40) DrawPlayMark(dc, w, h, Math.Min(iw, ih));
+                if (ShowsPlayMark && (Video || IsVideo(FileName)) && Math.Min(iw, ih) >= 40) DrawPlayMark(dc, w, h, Math.Min(iw, ih));
             }
             else
             {
@@ -106,7 +110,7 @@ public sealed class RoundedPicture : FrameworkElement
                 double iw = source.Width * scale, ih = source.Height * scale;
                 dc.DrawImage(source, new Rect(inner.X + (inner.Width - iw) / 2, inner.Y + (inner.Height - ih) / 2, iw, ih));
                 dc.Pop();
-                if (ShowsPlayMark && IsVideo(FileName) && Math.Min(w, h) >= 40) DrawPlayMark(dc, w, h, Math.Min(w, h));
+                if (ShowsPlayMark && (Video || IsVideo(FileName)) && Math.Min(w, h) >= 40) DrawPlayMark(dc, w, h, Math.Min(w, h));
             }
         }
         if (frame > 0)

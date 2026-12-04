@@ -161,6 +161,8 @@ public partial class MainWindow
         NowStage.RingRadius = picture ? 130 : 105;
         NowFrame.Width = NowFrame.Height = picture ? 230 : 128;
         NowFrame.Background = picture ? (Brush)FindResource("Glass") : Brushes.Transparent;
+        // A PDF's first page or a text page is shown whole, not cropped to fill like a photo.
+        NowImage.Whole = !picture;
         NowStage.InvalidateVisual();
     }
 
@@ -210,8 +212,8 @@ public partial class MainWindow
         DoneTitle.Text = $"{(received ? "Received" : "Sent")} {Plural(paths.Count, "file")}";
         // First byte to last byte when the progress reports saw it (the phone measures the same), however short: the
         // whole send also counts connecting and the wait for Accept. Too quick to time: "Under 1 s" and no speed tile.
-        var (speed, time) = Ui.DoneNumbers.For(bytes, seconds, _lastMoved);
-        _lastMoved = null;
+        var (speed, time) = Ui.DoneNumbers.For(bytes, seconds, _bytes.Last);
+        _bytes.Reset();
         StatSpeed.Text = speed ?? "";
         StatSpeedTile.Visibility = speed is null ? Visibility.Collapsed : Visibility.Visible;
         StatGrid.Columns = speed is null ? 2 : 3;
@@ -259,6 +261,7 @@ public partial class MainWindow
         var rows = offer.Files.Select(file => new FileRow(file.DisplayName, FormatBytes(file.SizeBytes), "")).ToList();
         BeginTransferView(offer.SenderName, received: true, rows, directLink: false);
         _receiveClock = Stopwatch.StartNew();
+        _bytes.Reset();
     });
 
     private Stopwatch? _receiveClock;

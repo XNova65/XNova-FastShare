@@ -9,8 +9,9 @@ using System.Windows.Threading;
 namespace FastShare.Windows.Tests;
 
 /// <summary>
-/// Pictures of the Accept prompt with a photo, a video, an app and a PDF, at 100 and 150%, for checking its tiles by eye.
-/// Runs only when FASTSHARE_PROMPT_SHOTS names a folder (and FASTSHARE_PROMPT_FILES lists the files, split by ';').
+/// A screenshot tool, not a check: it asserts nothing. It saves pictures of the Accept prompt (a photo, a video, an app
+/// and a PDF) and of the Nearby tiles, at 100 and 150%, for looking at by eye. Runs only when FASTSHARE_PROMPT_SHOTS
+/// names a folder (and FASTSHARE_PROMPT_FILES lists the files, split by ';'); a normal test run skips it.
 /// </summary>
 [Collection("MainWindow")]
 public sealed class PromptShotsTests

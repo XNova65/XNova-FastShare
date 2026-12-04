@@ -147,7 +147,7 @@ public partial class PromptWindow : Window
         // The same picture box as everywhere else on the PC: fills and follows the corners, the phone's play mark on a video.
         grid.Children.Add(new Ui.RoundedPicture
         {
-            Source = tile.Picture ?? Ui.FileIcons.Draw(tile.Name, 128), FileName = tile.Name, ShowsPlayMark = tile.Video,
+            Source = tile.Picture ?? Ui.FileIcons.Draw(tile.Name, 128), FileName = tile.Name, Video = tile.Video, ShowsPlayMark = tile.Video,
             CornerRadius = 12,
         });
         if (tile.Warning is { } warning)

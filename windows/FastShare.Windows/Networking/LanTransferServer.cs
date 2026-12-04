@@ -610,6 +610,8 @@ public sealed class LanTransferServer : IAsyncDisposable
                 var remaining = start.LengthBytes;
                 var lastTick = Environment.TickCount64;
                 var lastBytes = completedBytes;
+                // The bytes start now: the done screen times the transfer from this report, not from the first 200 ms one.
+                _progress?.Report(new TransferProgress("Receiving", file.DisplayName, completedBytes, totalBytes, 0));
                 try
                 {
                     while (remaining > 0)
