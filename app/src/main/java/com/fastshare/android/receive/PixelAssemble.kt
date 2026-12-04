@@ -178,6 +178,21 @@ object PixelAssemble {
         return max(ready.toFloat(), if (cursor > whole) whole + 1f else cursor)
     }
 
+    /** Pictures to read now: [fromSaved] from the place each save returned, [lookUp] found through the media store. */
+    class PicturePlan(val fromSaved: List<Int>, val lookUp: List<Int>)
+
+    /**
+     * Which of [candidates] to read now. A file is read from where FastShare [saved] it; the media store is asked only
+     * once all files are saved ([final]), for a file FastShare didn't see saved (one an earlier try already got).
+     * Asking it earlier finds nothing (a file being saved is hidden) and only holds the file up.
+     */
+    fun picturePlan(candidates: List<Int>, saved: Set<Int>, final: Boolean): PicturePlan =
+        PicturePlan(candidates.filter { it in saved }, if (final) candidates.filter { it !in saved } else emptyList())
+
+    /** The pictures a read gives up on (their cards then use the file-type tile): only a read made once all are saved. */
+    fun givenUp(jobWasFinal: Boolean, wanted: List<Int>, found: Set<Int>): Set<Int> =
+        if (jobWasFinal) (wanted - found).toSet() else emptySet()
+
     /** Each file's place in the transfer by its id, built once per receive so a saved file is found without a scan. */
     fun byFileId(ids: List<String>): Map<String, Int> = ids.withIndex().associate { (i, id) -> id to i }
 

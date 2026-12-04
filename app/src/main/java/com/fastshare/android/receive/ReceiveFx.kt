@@ -622,38 +622,56 @@ object ReceiveFx {
         val room = (MAX_THUMBS - now.thumbs.size).coerceAtLeast(0)
         val over = candidates.drop(room)
         if (over.isNotEmpty()) _state.update { if (it.session == session) it.copy(thumbMissing = it.thumbMissing + over) else it }
-        // Marking the receive done and picking what to read happen together with a job's own end (below), so a
-        // picture is never left both unread and not missing.
+        // Read from where each file was saved; the media store only once all are saved. Only what is read now is
+        // held, so a file saved a moment later is never kept waiting behind a lookup.
+        val plan = PixelAssemble.picturePlan(candidates.take(room), written.keys, final)
         val wanted = synchronized(loading) {
             if (final) thumbsFinalFor = session
-            candidates.take(room).filter { loading.add(it) }
+            (plan.fromSaved + plan.lookUp).filter { loading.add(it) }
         }
         if (wanted.isEmpty()) return
         scope.launch(Dispatchers.IO) {
             var found: Map<Int, ImageBitmap> = emptyMap()
+            val names = now.files.map { it.name }
             try {
-                // First the copies FastShare just wrote; only the rest are looked up in the phone's media store.
-                val names = now.files.map { it.name }
                 val unknown = wanted.filter { it !in written }
                 val counts = unknown.map { names[it] }.distinct().associateWith { n -> names.count { it == n } }
                 // Only copies saved by this receive, so a same-named file from an earlier one is never picked.
                 val saved = if (counts.isEmpty()) emptyMap()
                     else runCatching { Previews.findSavedAll(context, counts, addedSinceSeconds = Previews.addedSince(session)) }.getOrDefault(emptyMap())
-                val uris = PixelAssemble.matchSaved(names, saved) + wanted.mapNotNull { i -> written[i]?.let { i to it } }
+                val looked = PixelAssemble.matchSaved(names, saved)
                 found = wanted.mapNotNull { i ->
-                    val uri = uris[i] ?: return@mapNotNull null
-                    thumbSlots.withPermit { Previews.load(context, uri, now.files[i].kind) }?.let { i to shrink(it) }
+                    val exact = written[i]
+                    val from = if (exact != null) "the saved file" else "the media store"
+                    val uri = exact ?: looked[i] ?: run {
+                        AppLog.w("Pixel Assemble: picture ${i + 1} of ${names.size} not loaded (not found in $from)")
+                        return@mapNotNull null
+                    }
+                    var (image, why) = thumbSlots.withPermit { Previews.loadOrWhy(context, uri, now.files[i].kind) }
+                    if (image == null) {
+                        // A just-saved file can be briefly busy; one more try before giving up on it for now.
+                        delay(250)
+                        val again = thumbSlots.withPermit { Previews.loadOrWhy(context, uri, now.files[i].kind) }
+                        image = again.first; why = again.second ?: why
+                    }
+                    if (image == null) AppLog.w("Pixel Assemble: picture ${i + 1} of ${names.size} not loaded from $from ($why)")
+                    image?.let { i to shrink(it) }
                 }.toMap()
             } finally {
-                val missing = synchronized(loading) {
+                val (missing, readAgain) = synchronized(loading) {
                     loading.removeAll(wanted.toSet())
-                    if (thumbsFinalFor == session) wanted.filter { it !in found }.toSet() else emptySet()
+                    // A read begun before all files were saved never gives a picture up; if the end came meanwhile,
+                    // what it didn't get is read once more as part of the end.
+                    val notFound = wanted.filter { it !in found }
+                    PixelAssemble.givenUp(final, wanted, found.keys) to (if (!final && thumbsFinalFor == session) notFound else emptyList())
                 }
+                if (missing.isNotEmpty()) AppLog.w("Pixel Assemble: ${missing.size} of ${names.size} pictures given up, shown as file-type tiles")
                 // A picture landing after a tap-away, a dismiss or a newer receive is let go, not kept.
                 _state.update {
                     if (PixelAssemble.keepLoaded(it.session, session, it.visible, it.assemble)) it.copy(thumbs = it.thumbs + found, thumbMissing = it.thumbMissing + missing)
                     else it
                 }
+                if (readAgain.isNotEmpty()) loadThumbs(context, readAgain, final = true)
             }
         }
     }

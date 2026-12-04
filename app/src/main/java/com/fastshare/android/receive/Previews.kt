@@ -18,14 +18,18 @@ import androidx.compose.ui.graphics.asImageBitmap
 object Previews {
     private const val EDGE = 480
 
-    fun load(context: Context, uri: Uri, kind: FileKind): ImageBitmap? = runCatching {
-        when (kind) {
+    fun load(context: Context, uri: Uri, kind: FileKind): ImageBitmap? = loadOrWhy(context, uri, kind).first
+
+    /** The picture, or null and why not (the kind of error only, never a path). */
+    fun loadOrWhy(context: Context, uri: Uri, kind: FileKind): Pair<ImageBitmap?, String?> = runCatching {
+        val bitmap = when (kind) {
             FileKind.PHOTO, FileKind.VIDEO -> thumbnail(context, uri, kind == FileKind.VIDEO)
             FileKind.MUSIC -> albumArt(context, uri)
             FileKind.PDF -> pdfPage(context, uri)
             else -> null
-        }?.asImageBitmap()
-    }.getOrNull()
+        }
+        bitmap?.asImageBitmap() to (if (bitmap == null) "nothing decoded" else null)
+    }.getOrElse { null to (it.javaClass.simpleName) }
 
     /** The first lines of a text file, for the code preview. */
     fun firstLines(context: Context, uri: Uri, max: Int = 9): List<String> = runCatching {
@@ -58,7 +62,8 @@ object Previews {
 
     private fun thumbnail(context: Context, uri: Uri, video: Boolean): Bitmap? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            runCatching { return context.contentResolver.loadThumbnail(uri, Size(EDGE, EDGE), null) }
+            try { return context.contentResolver.loadThumbnail(uri, Size(EDGE, EDGE), null) }
+            catch (error: Exception) { com.fastshare.android.AppLog.w("Preview: the system thumbnail failed (${error.javaClass.simpleName}), decoding the file itself") }
         }
         // The fallback stays small too: a scaled video frame, and a photo decoded at a fraction of its size.
         if (video) return MediaMetadataRetriever().run {
