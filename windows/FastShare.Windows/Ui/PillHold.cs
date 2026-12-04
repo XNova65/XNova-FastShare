@@ -57,6 +57,17 @@ internal sealed class PillHold
         return true;
     }
 
+    /// <summary>
+    /// The pill's X was pressed: true when the receive should be stopped (it then ends like <see cref="Stopped"/>);
+    /// false once the files are all in, so the held saved card still comes.
+    /// </summary>
+    public bool TryStop()
+    {
+        if (!CanStop) return false;
+        Stopped();
+        return true;
+    }
+
     /// <summary>The receive stopped or failed: it shows at once, and nothing is left held.</summary>
     public void Stopped()
     {

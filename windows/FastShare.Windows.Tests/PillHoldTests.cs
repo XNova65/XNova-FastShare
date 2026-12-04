@@ -94,23 +94,44 @@ public sealed class PillHoldTests
     }
 
     [Fact]
-    public void AStopAfterTheFilesAreInDoesNotCancelTheSavedCard()
+    public void PressingStopAfterTheFilesAreInDoesNotCancelTheSavedCard()
     {
         var hold = new PillHold();
         hold.Shown(Start);
         hold.Finished(Start.AddMilliseconds(200));
         var round = hold.Round;
-        Assert.False(hold.CanStop);
+        Assert.False(hold.TryStop());
+        Assert.True(hold.Finishing);
         Assert.True(hold.Settled(round));
     }
 
     [Fact]
-    public void ThePillCanBeStoppedWhileFilesAreStillArriving()
+    public void PressingStopWhileFilesAreStillArrivingStopsAndEndsTheHold()
     {
         var hold = new PillHold();
         hold.Shown(Start);
-        Assert.True(hold.CanStop);
+        Assert.True(hold.TryStop());
+        Assert.False(hold.CanStop);
+        // A finish that still slips through afterwards isn't held back.
+        Assert.Equal(TimeSpan.Zero, hold.Finished(Start.AddMilliseconds(300)));
     }
+
+    [Fact]
+    public void ASecondStopPressIsIgnored()
+    {
+        var hold = new PillHold();
+        hold.Shown(Start);
+        Assert.True(hold.TryStop());
+        Assert.False(hold.TryStop());
+    }
+
+    [Theory]
+    [InlineData(368, 432, 368)]
+    [InlineData(0, 432, 368)]
+    [InlineData(0, double.NaN, 64)]
+    [InlineData(40, 432, 64)]
+    public void TheFullLiquidUsesThePillWidthOrTheDesignWidthBeforeLayout(double pill, double window, double full) =>
+        Assert.Equal(full, ReceiveCard.FullLiquidWidth(pill, window));
 
     [Theory]
     [InlineData(900, 600)]

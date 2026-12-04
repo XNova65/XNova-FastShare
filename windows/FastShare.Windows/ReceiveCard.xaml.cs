@@ -126,8 +126,18 @@ public partial class ReceiveCard : Window
     /// <summary>The files are all in: the liquid rises to full over [time] and the pill says 100%.</summary>
     private void FillUp(TimeSpan time)
     {
-        Liquid.BeginAnimation(WidthProperty, new DoubleAnimation(Math.Max(64, Pill.ActualWidth), time) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        Liquid.BeginAnimation(WidthProperty, new DoubleAnimation(FullLiquidWidth(Pill.ActualWidth, Width), time) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
         DetailText.Text = $"{_sender} · 100%";
+    }
+
+    /// <summary>
+    /// The liquid's width when full: the pill's laid-out width, or, before layout has run (0), the window's design
+    /// width less the shadow room on each side, so a "100%" pill is really full.
+    /// </summary>
+    internal static double FullLiquidWidth(double pillWidth, double windowWidth)
+    {
+        var full = pillWidth > 0 ? pillWidth : windowWidth - 2 * ShadowRoom;
+        return Math.Max(64, double.IsNaN(full) ? 64 : full);
     }
 
     private void StopHoldTimer()
@@ -155,6 +165,9 @@ public partial class ReceiveCard : Window
         card.SavedScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(480)) { EasingFunction = spring });
         card.SavedScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(480)) { EasingFunction = spring });
         PlaySound("Notification.Default", IntPtr.Zero, SoundAlias | SoundAsync | SoundNoDefault);
+        // A full 9 s from now, even if a stop's shorter countdown was set or running before.
+        card._autoHide.Stop();
+        card._autoHide.Interval = TimeSpan.FromSeconds(9);
         card._autoHide.Start();
     }
 
@@ -236,7 +249,12 @@ public partial class ReceiveCard : Window
     private static ReceiveCard Create()
     {
         var card = new ReceiveCard();
-        card.Closed += (_, _) => { if (_current == card) _current = null; };
+        card.Closed += (_, _) =>
+        {
+            card.StopHoldTimer();
+            card._autoHide.Stop();
+            if (_current == card) _current = null;
+        };
         return card;
     }
 
@@ -275,8 +293,7 @@ public partial class ReceiveCard : Window
     private void Stop_Click(object sender, RoutedEventArgs e)
     {
         // The files are already all in; the pill is only finishing its minimum time, so there's nothing to stop.
-        if (_hold.Finishing) return;
-        _hold.Stopped();
+        if (!_hold.TryStop()) return;
         StopHoldTimer();
         (Application.Current as App)?.Host?.CancelIncoming();
         StopButton.IsEnabled = false;
