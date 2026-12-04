@@ -73,6 +73,8 @@ data class FxState(
     val assembleOff: Boolean = false,
     /** The phone reached the home screen only once the files were saved: Pixel Assemble shows its grid at once. */
     val gridNow: Boolean = false,
+    /** Files fully arrived, for Pixel Assemble's queue; unlike [index] it never goes back (PixelAssemble.arrived). */
+    val arrived: Int = 0,
 ) {
     /** "Direct link · 64 MB/s" or "Same Wi-Fi · 12 MB/s". */
     fun linkLabel(): String {
@@ -143,6 +145,10 @@ object ReceiveFx {
         startedAt = System.currentTimeMillis()
         thumbsLoading = HashSet()
         thumbsFinalFor = 0L
+        val session = startedAt
+        val uris = java.util.concurrent.ConcurrentHashMap<Int, Uri>()
+        savedUris = uris
+        PartialFileStore.saved = { name, uri -> onSaved(appContext, session, uris, name, uri) }
         _state.value = FxState(
             visible = true, mode = mode, phase = FxPhase.ARRIVING, sender = sender, files = files,
             fromFolder = offered.any { it.folder != null }, total = files.sumOf { it.size }, session = startedAt,
@@ -188,7 +194,7 @@ object ReceiveFx {
         _state.update {
             it.copy(phase = phase, completed = progress.completedBytes, total = progress.totalBytes.takeIf { t -> t > 0 } ?: it.total,
                 speed = if (progress.bytesPerSecond > 0) progress.bytesPerSecond else it.speed,
-                index = index, fileFraction = fileFraction, live = if (index != now.index) null else it.live,
+                index = index, arrived = PixelAssemble.arrived(it.arrived, index), fileFraction = fileFraction, live = if (index != now.index) null else it.live,
                 tone = if (index != now.index) files.getOrNull(index)?.let { f -> Content.toneOf(f.kind) } ?: it.tone else it.tone)
         }
     }
@@ -202,7 +208,9 @@ object ReceiveFx {
         if (!_state.value.visible) { cardWithoutBar(appContext, sender, offered, savedUri, savedMime); return }
         developing?.cancel()
         val took = (System.currentTimeMillis() - startedAt) / 1000f
-        _state.update { it.copy(savedUri = savedUri, savedMime = savedMime, took = took) }
+        // Every file is saved now, even while the bar replays the arrival below (its index goes back to the first file).
+        _state.update { it.copy(savedUri = savedUri, savedMime = savedMime, took = took, arrived = it.files.size) }
+        if (_state.value.assemble) loadThumbs(appContext, _state.value.files.size)
         loadContent(appContext, savedUri)
         // Most files arrive faster than the eye can follow. They still land, develop and then settle,
         // so the moment is always seen; big files have already played this along with their progress.
@@ -547,12 +555,29 @@ object ReceiveFx {
                 }
                 since = at - 200
                 // A picture that wasn't readable a moment ago (still being saved) is tried again, at most every 2 s.
-                if (PixelAssemble.mayLookAgain(lastLook, at)) { lastLook = at; loadThumbs(context, now.index) }
+                if (PixelAssemble.mayLookAgain(lastLook, at)) { lastLook = at; loadThumbs(context, maxOf(now.index, now.arrived)) }
             }
         }
     }
 
     private var homeWatch: Job? = null
+
+    /** Where each file of this receive was saved, by its place in the transfer, as FastShare wrote it. */
+    @Volatile private var savedUris: Map<Int, Uri> = emptyMap()
+
+    /**
+     * A file was just saved: it counts as arrived, and Pixel Assemble reads its picture straight from the copy FastShare
+     * wrote, rather than waiting for the phone's media lookup to list it.
+     */
+    private fun onSaved(context: Context, session: Long, uris: MutableMap<Int, Uri>, name: String, uri: Uri) {
+        val now = _state.value
+        if (!now.visible || now.session != session) return
+        val index = synchronized(uris) {
+            PixelAssemble.savedIndex(now.files.map { it.name }, name, uris.keys)?.also { uris[it] = uri }
+        } ?: return
+        _state.update { if (it.session == session) it.copy(arrived = PixelAssemble.arrived(it.arrived, index + 1)) else it }
+        if (now.assemble) loadThumbs(context, index + 1)
+    }
 
     /** Files whose pictures are being read for this receive; a new set for each receive. */
     @Volatile private var thumbsLoading: MutableSet<Int> = HashSet()
@@ -595,11 +620,15 @@ object ReceiveFx {
         scope.launch(Dispatchers.IO) {
             var found: Map<Int, ImageBitmap> = emptyMap()
             try {
+                // First the copies FastShare just wrote; only the rest are looked up in the phone's media store.
+                val written = savedUris
                 val names = now.files.map { it.name }
-                val counts = wanted.map { names[it] }.distinct().associateWith { n -> names.count { it == n } }
+                val unknown = wanted.filter { it !in written }
+                val counts = unknown.map { names[it] }.distinct().associateWith { n -> names.count { it == n } }
                 // Only copies saved by this receive, so a same-named file from an earlier one is never picked.
-                val saved = runCatching { Previews.findSavedAll(context, counts, addedSinceSeconds = Previews.addedSince(session)) }.getOrDefault(emptyMap())
-                val uris = PixelAssemble.matchSaved(names, saved)
+                val saved = if (counts.isEmpty()) emptyMap()
+                    else runCatching { Previews.findSavedAll(context, counts, addedSinceSeconds = Previews.addedSince(session)) }.getOrDefault(emptyMap())
+                val uris = PixelAssemble.matchSaved(names, saved) + wanted.mapNotNull { i -> written[i]?.let { i to it } }
                 found = wanted.mapNotNull { i ->
                     val uri = uris[i] ?: return@mapNotNull null
                     thumbSlots.withPermit { Previews.load(context, uri, now.files[i].kind) }?.let { i to shrink(it) }

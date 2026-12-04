@@ -169,6 +169,25 @@ object PixelAssemble {
         return min(target, cursor + speed * dt)
     }
 
+    /**
+     * Where the frame loop heads: the [ready] cards, and always at least the end of a card already started, so it
+     * never rests with pieces in mid-air.
+     */
+    fun goal(cursor: Float, ready: Int): Float {
+        val whole = floor(cursor)
+        return max(ready.toFloat(), if (cursor > whole) whole + 1f else cursor)
+    }
+
+    /** Which file a just-saved [name] is: the first of that name in the transfer not [matched] already. */
+    fun savedIndex(names: List<String>, name: String, matched: Set<Int>): Int? =
+        names.indices.firstOrNull { names[it] == name && it !in matched }
+
+    /** The current card is drawn only once its picture is in ([ready]), or when it is already on its way. */
+    fun drawsCard(cursor: Float, ready: Int, count: Int): Boolean {
+        val current = floor(cursor).toInt()
+        return current < count && (current < ready || cursor > current)
+    }
+
     /** The part of each item's stretch of the cursor spent building its card; the rest is it shrinking into the row. */
     const val BUILD = 0.8f
 
@@ -177,6 +196,12 @@ object PixelAssemble {
 
     /** How far the whole card at [cursor] has shrunk toward the row, 0 to 1. */
     fun shrunk(cursor: Float): Float = ((cursor - floor(cursor) - BUILD) / (1f - BUILD)).coerceIn(0f, 1f)
+
+    /**
+     * How many files have fully arrived: the files before the one arriving now, and never fewer than before, as the
+     * bar's end-of-receive replay moves its index back to the first file.
+     */
+    fun arrived(previous: Int, index: Int): Int = max(previous, index)
 
     /** A photo or a video is built only from its real picture; anything else from its file-type tile. */
     fun needsPicture(item: Item) = item.kind == FileKind.PHOTO || item.kind == FileKind.VIDEO
