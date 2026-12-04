@@ -1492,7 +1492,8 @@ public partial class MainWindow : Window
         ShowTransferProgress(progress);
         // The done screen's time is first byte to last byte, the same window the phone measures, and its average is
         // size / that time (Ui.Sizes), so the three numbers agree on both devices.
-        _bytes.Report(progress.CompletedBytes, progress.TotalBytes);
+        // Only the transfer on screen times itself: a receive going on behind a send (or the other way) stays out.
+        if ((progress.Direction == "Receiving") == _movingReceived) _bytes.Report(progress.CompletedBytes, progress.TotalBytes);
     }
 
     private static string FormatSpeed(long bytesPerSecond) => $"{bytesPerSecond / 1_000_000.0:0.0} MB/s";

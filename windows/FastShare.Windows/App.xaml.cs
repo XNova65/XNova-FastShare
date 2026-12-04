@@ -140,8 +140,7 @@ public partial class App : Application
             // Every receive goes in History, window open or not.
             var paths = summary.SavedPaths ?? (summary.FirstSavedPath is { } first ? [first] : []);
             if (paths.Count > 0)
-                History.Add(new HistoryEntry(DateTime.Now, true, summary.SenderName, paths, summary.TotalBytes,
-                    receiveStarted is { } started ? (DateTime.Now - started).TotalSeconds : null));
+                History.Add(ReceivedHistory(summary, paths, receiveStarted is { } started ? (DateTime.Now - started).TotalSeconds : null));
             // Text or a link sent from a phone lands on the clipboard, ready to paste (unless turned off in Settings).
             var text = paths.Count == 1 && host.Settings.CopyReceivedText ? FastShare.Windows.Storage.TextShare.Read(paths[0]) : null;
             Dispatcher.InvokeAsync(() => FinishReceiveAsync(summary, paths, text));
@@ -513,4 +512,11 @@ public partial class App : Application
         _instance?.Dispose();
         base.OnExit(e);
     }
+
+    /// <summary>
+    /// The History entry for a receive, timed as the done screen times it: the receiver's own first-to-last-byte time,
+    /// or the time since the offer only when no bytes were timed (every file was already here).
+    /// </summary>
+    internal static HistoryEntry ReceivedHistory(ReceivedSummary summary, IReadOnlyList<string> paths, double? sinceOffer) =>
+        new(DateTime.Now, true, summary.SenderName, paths, summary.TotalBytes, summary.Seconds ?? sinceOffer);
 }

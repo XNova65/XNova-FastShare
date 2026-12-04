@@ -141,9 +141,9 @@ public sealed class WindowShotsTests
                 var rows = samples.Select(path => new FileRow(Path.GetFileName(path), "1.2 MB", path)).ToList();
                 Call(main, "BeginTransferView", "Pixel 9", false, rows, true);
                 break;
-            case "done": Call(main, "ShowDone", true, "Pixel 9", samples, 3_400_000L, (double?)1.4); break;
+            case "done": Call(main, "ShowDone", true, "Pixel 9", samples, 3_400_000L, (double?)1.4, null); break;
             // What the Send page shows once a phone's one file is in: the picture at the top and the list on the right.
-            case "received": Call(main, "ShowDone", true, "Redmi 9 Power", samples.Take(1).ToArray(), 3_700_000L, (double?)1.4); break;
+            case "received": Call(main, "ShowDone", true, "Redmi 9 Power", samples.Take(1).ToArray(), 3_700_000L, (double?)1.4, null); break;
             case "history": Check("HistoryNav"); break;
             case "devices": Check("DevicesNav"); break;
             case "settings": Check("SettingsNav"); HideSaveFolder(main); break;

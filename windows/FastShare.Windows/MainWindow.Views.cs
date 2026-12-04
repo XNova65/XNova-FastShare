@@ -200,7 +200,8 @@ public partial class MainWindow
     }
 
     /// <summary>Finished: the files (real pictures, outlined green), the numbers, and what to do next.</summary>
-    private void ShowDone(bool received, string peer, IReadOnlyList<string> paths, long bytes, double? seconds)
+    private void ShowDone(bool received, string peer, IReadOnlyList<string> paths, long bytes, double? seconds,
+        (double Seconds, long Moved, long Total)? timed = null)
     {
         _movingReceived = received;
         _doneFolder = paths.Select(Path.GetDirectoryName).FirstOrDefault(folder => folder is not null) ?? BackgroundHost.Downloads;
@@ -212,7 +213,7 @@ public partial class MainWindow
         DoneTitle.Text = $"{(received ? "Received" : "Sent")} {Plural(paths.Count, "file")}";
         // First byte to last byte when the progress reports saw it (the phone measures the same), however short: the
         // whole send also counts connecting and the wait for Accept. Too quick to time: "Under 1 s" and no speed tile.
-        var (speed, time) = Ui.DoneNumbers.For(bytes, seconds, _bytes.Last);
+        var (speed, time) = Ui.DoneNumbers.For(bytes, seconds, timed ?? _bytes.Last);
         _bytes.Reset();
         StatSpeed.Text = speed ?? "";
         StatSpeedTile.Visibility = speed is null ? Visibility.Collapsed : Visibility.Visible;
@@ -266,11 +267,16 @@ public partial class MainWindow
 
     private Stopwatch? _receiveClock;
 
+    /// <summary>The receiver's own first-to-last-byte window for a finished receive, or null when it timed none.</summary>
+    internal static (double Seconds, long Moved, long Total)? ReceivedWindow(ReceivedSummary summary) =>
+        summary.Seconds is { } seconds ? (seconds, summary.MovedBytes, summary.TotalBytes) : null;
+
     private void OnReceived(ReceivedSummary summary) => Dispatcher.InvokeAsync(() =>
     {
         if (_transferStop is not null || !_movingReceived || _view != SendView.Transfer) return;
         var paths = summary.SavedPaths ?? (summary.FirstSavedPath is { } first ? [first] : []);
-        ShowDone(true, summary.SenderName, paths, summary.TotalBytes, _receiveClock?.Elapsed.TotalSeconds);
+        // The receiver's own first-to-last-byte time, the same number History keeps.
+        ShowDone(true, summary.SenderName, paths, summary.TotalBytes, _receiveClock?.Elapsed.TotalSeconds, ReceivedWindow(summary));
         _receiveClock = null;
     });
 

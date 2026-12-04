@@ -33,7 +33,7 @@ public partial class PromptWindow : Window
             var area = FastShare.Windows.Background.ScreenPlacement.WorkAreaFor(this);
             var below = ReceiveCard.VisibleHeight + Application.Current.Windows.OfType<PromptWindow>()
                 .Where(other => other != this && other.IsVisible).Sum(other => other.ActualHeight);
-            Left = area.Right - ActualWidth - 8;
+            Left = LeftFor(area, ActualWidth);
             Top = Math.Max(area.Top, area.Bottom - ActualHeight - 8 - below);
             var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
             Card.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)));
@@ -107,6 +107,15 @@ public partial class PromptWindow : Window
     }
 
     private bool _block;
+
+    /// <summary>
+    /// Where the prompt window's left edge goes in [area], for a window [width] wide: its card's right edge lines up
+    /// with the receive card's, which sits <see cref="ReceiveCard.ShadowRoom"/> in from the work area's edge.
+    /// </summary>
+    internal static double LeftFor(Rect area, double width) => area.Right - ReceiveCard.ShadowRoom + CardMargin - width;
+
+    /// <summary>The see-through margin round the prompt's card (its Margin in PromptWindow.xaml).</summary>
+    private const double CardMargin = 12;
 
     private void ShowOffer(OfferPrompt offer)
     {
