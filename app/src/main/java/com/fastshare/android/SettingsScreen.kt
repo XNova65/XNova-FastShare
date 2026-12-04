@@ -244,13 +244,7 @@ fun SettingsScreen(state: UiState, controller: TransferController, onClose: () -
                 }
             }
         }
-        // 27 · 1b / 1c: off by default, so photos and videos go without where they were taken.
-        Section("Privacy", null) {
-            SwitchRow("Send location with photos and videos",
-                if (state.sendLocation) "On: photos and videos go with where they were taken"
-                else "Off: where they were taken is removed before sending",
-                state.sendLocation, controller::setSendLocation)
-        }
+        PrivacySection(state, controller)
         WallpaperSection()
         DoubleSnapSection()
         com.fastshare.android.update.UpdatesSection()
@@ -386,6 +380,35 @@ private fun SwitchRow(title: String, body: String, checked: Boolean, onChange: (
         }
         // The row handles the tap, so the switch only shows the state.
         Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+/**
+ * Penpot 27 · 1b / 1c / 1d: a small grey "Privacy" caption over a glass card holding one switch, off by default. Turned
+ * on, Android is asked to let FastShare see where photos and videos were taken; until it does, the text says so.
+ */
+@Composable
+private fun PrivacySection(state: UiState, controller: TransferController) {
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(TransferController.mediaLocationAllowed(context)) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        allowed = TransferController.mediaLocationAllowed(context)
+        onPauseOrDispose { }
+    }
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
+        allowed = TransferController.mediaLocationAllowed(context)
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Privacy", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
+        Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            SwitchRow("Send location with photos and videos", com.fastshare.android.model.LocationSetting.subtitle(state.sendLocation, allowed),
+                state.sendLocation) { on ->
+                controller.setSendLocation(on)
+                if (on && !allowed && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    ask.launch(android.Manifest.permission.ACCESS_MEDIA_LOCATION)
+                }
+            }
+        }
     }
 }
 

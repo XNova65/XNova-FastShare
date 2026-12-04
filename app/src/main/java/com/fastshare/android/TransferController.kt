@@ -67,7 +67,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         val shared = TransferController()
         private const val PREFS = "settings"
         /** Saved "Send location with photos and videos" (off by default: location is removed). */
-        private const val SEND_LOCATION = "sendLocation"
+        private const val SEND_LOCATION = com.fastshare.android.model.LocationSetting.KEY
 
         fun backgroundEnabled(context: Context): Boolean =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("background", true)
@@ -481,11 +481,13 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             it.copy(trustedDevices = store.all, backgroundEnabled = prefs.getBoolean("background", true),
                 onlyMyDevices = prefs.getBoolean("onlyMine", false), useBluetooth = prefs.getBoolean("bluetooth", true),
                 linkMode = com.fastshare.android.model.LinkMode.of(prefs.getString("linkMode", null)),
-                sendLocation = prefs.getBoolean(SEND_LOCATION, false),
+                sendLocation = com.fastshare.android.model.LocationSetting.load(prefs.all),
                 history = com.fastshare.android.model.HistoryStore.load(app))
         }
         // The earlier "Remove location from photos" switch is gone; its saved value means nothing now.
-        if (prefs.contains("removeLocation")) prefs.edit().remove("removeLocation").apply()
+        com.fastshare.android.model.LocationSetting.staleKeys(prefs.all).takeIf { it.isNotEmpty() }?.let { stale ->
+            prefs.edit().apply { stale.forEach(::remove) }.apply()
+        }
         // Shares that were waiting when FastShare was last ended: their files can't be opened any more. This often starts in the
         // background with no screen, so the note is kept (added to any not shown yet) until the screen has shown it.
         val unsent = com.fastshare.android.model.ShareTargets.mergeUnsent(prefs.getString(UNSENT_SHOW, null), prefs.getString(UNSENT_NOTE, null))
@@ -1664,13 +1666,18 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
      * turned on, a photo or video from the phone's gallery is opened with its location when Android allows it.
      */
     private fun openForSending(context: Context, file: SelectedFile): java.io.InputStream {
-        if (com.fastshare.android.transfer.NoLocationVideos.isOurs(file.uri)) return com.fastshare.android.transfer.NoLocationVideos.open(context, file.uri)
+        val ours = com.fastshare.android.transfer.NoLocationVideos.isOurs(file.uri)
         val sendLocation = _state.value.sendLocation
-        if (!sendLocation && locationCopies.needsCleaning(listOf(file))) {
-            AppLog.i("Phase: location switched off during the send; cleaning ${file.name} now")
-            return locationCopies.openCleanedNow(context, file)
+        val stillOriginal = !ours && locationCopies.needsCleaning(listOf(file))
+        when (com.fastshare.android.model.LocationSetting.howToOpen(ours, sendLocation, stillOriginal)) {
+            com.fastshare.android.model.LocationSetting.Open.WithoutLocation -> return com.fastshare.android.transfer.NoLocationVideos.open(context, file.uri)
+            com.fastshare.android.model.LocationSetting.Open.CleanNow -> {
+                AppLog.i("Phase: location switched off during the send; cleaning ${file.name} now")
+                return locationCopies.openCleanedNow(context, file)
+            }
+            com.fastshare.android.model.LocationSetting.Open.WithLocation -> withLocation(context, file)?.let { return it }
+            com.fastshare.android.model.LocationSetting.Open.AsItIs -> Unit
         }
-        if (sendLocation) withLocation(context, file)?.let { return it }
         return context.contentResolver.openInputStream(file.uri) ?: throw java.io.FileNotFoundException("Could not open ${file.name}")
     }
 
