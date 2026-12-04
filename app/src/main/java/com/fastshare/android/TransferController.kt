@@ -3083,13 +3083,30 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     }
 
     fun acceptOffer() {
+        val latch = offerDecisionLatch
+        if (com.fastshare.android.IncomingPrompt.answerIsStale(offerWaiting = latch != null)) { answeredTooLate(); return }
         offerDecision = true
-        offerDecisionLatch?.countDown()
+        latch?.countDown()
     }
 
     fun rejectOffer() {
+        val latch = offerDecisionLatch
+        if (com.fastshare.android.IncomingPrompt.answerIsStale(offerWaiting = latch != null)) { answeredTooLate(); return }
         offerDecision = false
-        offerDecisionLatch?.countDown()
+        latch?.countDown()
+    }
+
+    /** The sender of the last offer asked, for the message when it is answered after it expired. */
+    @Volatile private var lastOfferSender = ""
+
+    /** Accept or Decline on an offer that already expired: say so, rather than nothing happening. */
+    private fun answeredTooLate() {
+        val context = appContext ?: return
+        AppLog.i("An answer came after the offer expired")
+        TransferService.notifyStoppedWaiting(context, lastOfferSender)
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(context, com.fastshare.android.IncomingPrompt.stoppedMessage(lastOfferSender), android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     /** "Decline and block": this sender's offers are refused without a prompt from now on, until removed in Settings. */
@@ -3137,6 +3154,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         offerDecision = false
         val latch = CountDownLatch(1)
         offerDecisionLatch = latch
+        lastOfferSender = offer.senderName
         _state.update { it.copy(incomingOffer = offer, lastSender = offer.senderName, incomingFiles = offer.files, error = null, doneTitle = null, turboSummary = null, status = "Review incoming files") }
         val deadline = android.os.SystemClock.elapsedRealtime() + OFFER_TIMEOUT_MILLIS
         appContext?.let { ask(it, offer, deadline) }
@@ -3153,13 +3171,18 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             // Cleared first, so a notification still being put up for the accept card sees the offer is gone.
             _state.update { it.copy(incomingOffer = null) }
             appContext?.let(TransferService::clearPrompts)
+            // Nobody answered in time: the request doesn't just vanish, it says the sender stopped waiting.
+            if (latch.count > 0) appContext?.let { context ->
+                AppLog.i("Offer expired without an answer")
+                TransferService.notifyStoppedWaiting(context, offer.senderName)
+            }
         }
     }
 
     /**
-     * Asks wherever the person is looking (Penpot board 30): over another app the card drops from the top and the
-     * notification stays quiet; on the home screen, locked, or without "Display over other apps", the notification
-     * asks as before; with FastShare on screen its own sheet does.
+     * Asks wherever the person is looking (Penpot board 30): over another app or the home screen the card drops from
+     * the top and the notification stays quiet; locked, or without "Display over other apps", the notification asks as
+     * before; with FastShare on screen its own sheet does.
      */
     private fun ask(context: Context, offer: IncomingOffer, deadline: Long) {
         val surface = com.fastshare.android.receive.AcceptSurface.choose(

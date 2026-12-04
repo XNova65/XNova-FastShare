@@ -425,6 +425,21 @@ class TransferService : Service() {
             context.getSystemService(NotificationManager::class.java).notify(46, notification)
         }
 
+        /** "MS234 stopped waiting · Ask them to send again.", in the place of an offer that expired unanswered. */
+        fun notifyStoppedWaiting(context: Context, sender: String) {
+            if (!canNotify(context)) return
+            createChannels(context)
+            val notification = NotificationCompat.Builder(context, CHANNEL_TRANSFERS)
+                .setSmallIcon(com.fastshare.android.R.drawable.ic_stat_fastshare).setColor(0xFF7C5CFF.toInt())
+                .setContentTitle(IncomingPrompt.stoppedTitle(sender))
+                .setContentText(IncomingPrompt.STOPPED_LINE)
+                .setContentIntent(openAppIntent(context))
+                .setAutoCancel(true)
+                .setTimeoutAfter(10 * 60_000L)
+                .build()
+            context.getSystemService(NotificationManager::class.java).notify(INCOMING_ID, notification)
+        }
+
         fun clearPrompts(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java)
             manager.cancel(INCOMING_ID)
