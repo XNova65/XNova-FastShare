@@ -2,7 +2,6 @@ using System.IO;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows;
 using FastShare.Windows.Networking;
@@ -112,12 +111,39 @@ public sealed class ReReviewTests
     public void OnlyListedIconsBindAnImageDirectly()
     {
         string[] allowed = ["Photo"]; // a device's round avatar on its Nearby tile
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "FastShare.Windows"));
         var obj = Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar;
         foreach (var file in Directory.GetFiles(root, "*.xaml", SearchOption.AllDirectories).Where(path => !path.Contains(obj)))
-            foreach (Match match in Regex.Matches(File.ReadAllText(file), @"<(Image|ImageBrush)\b[^>]*?\b(Image)?Source=""\{Binding\s+(?:Path=)?([\w.]+)"))
-                Assert.True(allowed.Contains(match.Groups[3].Value),
-                    $"{Path.GetFileName(file)}: an {match.Groups[1].Value} is bound to {match.Groups[3].Value}; use RoundedPicture, or list a real icon here");
+            foreach (var (element, path) in XamlImageBindings.In(File.ReadAllText(file)))
+            {
+                Assert.True(allowed.Contains(path),
+                    $"{Path.GetFileName(file)}: an {element} is bound to {(path.Length == 0 ? "its whole item" : path)}; use RoundedPicture, or list a real icon here");
+                seen.Add(path);
+            }
+        // The guard really reads the XAML: the one listed avatar binding is found.
+        Assert.Equal(allowed, seen.Order().ToArray());
+    }
+
+    /// <summary>The picture guard reads each real binding, however it is written, and nothing that only looks like one.</summary>
+    [Fact]
+    public void ThePictureGuardReadsEveryWayABindingIsWritten()
+    {
+        (string, string)[] Found(string xaml) => XamlImageBindings.In(xaml).ToArray();
+        Assert.Equal([("Image", "Thumb")], Found(@"<Image Width=""40"" Source=""{Binding Thumb}""/>"));
+        Assert.Equal([("Image", "Thumb")], Found(@"<Image Source=""{Binding Path=Thumb}""/>"));
+        Assert.Equal([("Image", "Thumb")], Found(@"<Image Source=""{Binding Mode=OneWay, Path=Thumb}""/>"));
+        Assert.Equal([("Image", "Thumb")], Found(@"<Image Source=""{Binding Thumb, Converter={StaticResource Pictures}}""/>"));
+        Assert.Equal([("Image", "Thumb")], Found("<Image\n    x:Name=\"Big\"\n    Source = \"{Binding Thumb}\" />"));
+        Assert.Equal([("Image", "")], Found(@"<Image Source=""{Binding}""/>"));
+        Assert.Equal([("ImageBrush", "Picture.Small")], Found(@"<ImageBrush Stretch=""UniformToFill"" ImageSource=""{Binding Picture.Small}""/>"));
+        // Not a picture binding: another element, another attribute, a fixed picture, the wrong attribute for the element.
+        Assert.Empty(Found(@"<ImageButton Source=""{Binding Thumb}""/>"));
+        Assert.Empty(Found(@"<Image IconSource=""{Binding Thumb}"" Source=""Assets/logo.png""/>"));
+        Assert.Empty(Found(@"<Image Tag=""Source={Binding Thumb}""/>"));
+        Assert.Empty(Found(@"<Image ImageSource=""{Binding Thumb}""/>"));
+        Assert.Empty(Found(@"<ImageBrush Source=""{Binding Thumb}""/>"));
+        Assert.Empty(Found(@"<Image Source=""{StaticResource Logo}""/>"));
     }
 
     private static void OnUiThread(Action action)

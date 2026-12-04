@@ -21,6 +21,8 @@ internal static class DoneNumbers
     /// </summary>
     public static (string? Speed, string Time) For(long bytes, double? wholeSeconds, (double Seconds, long Moved, long Total)? window)
     {
+        // Nothing moved (every file empty): no time to show and no speed.
+        if (bytes == 0) return (null, UnderASecond);
         double? seconds = wholeSeconds;
         var moved = bytes;
         if (window is { } w && w.Total == bytes && w.Seconds >= 0) { seconds = w.Seconds; moved = w.Moved; }
@@ -35,7 +37,7 @@ internal static class DoneNumbers
 
     /// <summary>The seconds the done screen shows for [bytes], so History records the same time.</summary>
     public static double? Seconds(long bytes, double? wholeSeconds, (double Seconds, long Moved, long Total)? window) =>
-        window is { } w && w.Total == bytes && w.Seconds >= 0 ? w.Seconds : wholeSeconds;
+        bytes == 0 ? 0 : window is { } w && w.Total == bytes && w.Seconds >= 0 ? w.Seconds : wholeSeconds;
 
     /// <summary>How much of a transfer a short window must have seen for its speed to be shown.</summary>
     private const double MostOfTheBytes = 0.9;

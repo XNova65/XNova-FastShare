@@ -64,6 +64,8 @@ public sealed class LanTransferServer : IAsyncDisposable
     // Lock the PC from a paired phone. Null (tests, code receivers): every request is refused ("failed", not "off", so the
     // phone doesn't point at a switch that is on) and Windows is never asked.
     private readonly PcLockGate? _pcLock;
+    // The direct link's receiver: the only one that takes up a transfer moved over from Wi-Fi half way.
+    private readonly bool _directLink;
     private static readonly TimeSpan IdleLimit = TimeSpan.FromSeconds(60);
     // Connections run side by side, so a waiting prompt or a slow device never blocks the rest.
     private readonly OfferGate _gate;
@@ -105,9 +107,11 @@ public sealed class LanTransferServer : IAsyncDisposable
         Func<bool>? photoPublic = null,
         OfferGate? offerGate = null,
         Func<bool>? mediaToLibraries = null,
-        PcLockGate? pcLock = null)
+        PcLockGate? pcLock = null,
+        bool directLink = false)
     {
         _pcLock = pcLock;
+        _directLink = directLink;
         _mediaToLibraries = mediaToLibraries;
         _gate = offerGate ?? new OfferGate();
         _photoPublic = photoPublic;
@@ -551,6 +555,15 @@ public sealed class LanTransferServer : IAsyncDisposable
         // First byte to last byte of the bodies, as this end saw them: the done screen's and History's time.
         long? firstByteAt = null;
         long lastByteAt = 0, movedBytes = 0;
+        // Moved here from Wi-Fi half way: the transfer started there, so it is timed from its first byte there. Only on
+        // the direct link, and only while the bytes it says it moved are still here (none of a cancelled try counts).
+        var fileIds = offer.Files.Select(file => file.FileId).ToArray();
+        if (_directLink && HandoffClocks.Shared.Take(_sessionId, peerFingerprint, fileIds) is { } carried &&
+            carried.MovedBytes <= completedBytes && carried.MovedBytes <= totalBytes)
+        {
+            firstByteAt = carried.FirstByteAt;
+            movedBytes = carried.MovedBytes;
+        }
         foreach (var file in offer.Files)
         {
             var fileId = Guid.ParseExact(file.FileId, "N");
@@ -617,7 +630,8 @@ public sealed class LanTransferServer : IAsyncDisposable
                 var lastBytes = completedBytes;
                 // The bytes start now: the done screen times the transfer from this report, not from the first 200 ms one.
                 _progress?.Report(new TransferProgress("Receiving", file.DisplayName, completedBytes, totalBytes, 0));
-                firstByteAt ??= System.Diagnostics.Stopwatch.GetTimestamp();
+                // An empty file has no first byte: a batch of them is not timed by its round trips.
+                if (start.LengthBytes > 0) firstByteAt ??= System.Diagnostics.Stopwatch.GetTimestamp();
                 var bodyStartBytes = completedBytes;
                 try
                 {
@@ -632,6 +646,10 @@ public sealed class LanTransferServer : IAsyncDisposable
                             if (ReadType(cancelPayload) == "handoff")
                             {
                                 movedToLink = true;
+                                // Left at once: the link's receiver may already be asking for it.
+                                if (firstByteAt is { } startedAt)
+                                    HandoffClocks.Shared.Leave(_sessionId, peerFingerprint, fileIds, startedAt,
+                                        movedBytes + completedBytes - bodyStartBytes);
                                 break;
                             }
                             if (ReadType(cancelPayload) != "cancel")
@@ -719,7 +737,9 @@ public sealed class LanTransferServer : IAsyncDisposable
             throw new InvalidDataException("Transfer completion did not match the offer");
         phase.GrantSpent = true;
         _status?.Invoke($"Received {offer.Files.Count} verified file(s)");
-        double? seconds = firstByteAt is { } first ? (lastByteAt - first) / (double)System.Diagnostics.Stopwatch.Frequency : null;
+        // Nothing to move (every file empty): no time, rather than the round trips' or the wait for Accept's.
+        double? seconds = totalBytes == 0 ? 0
+            : firstByteAt is { } first && lastByteAt >= first ? (lastByteAt - first) / (double)System.Diagnostics.Stopwatch.Frequency : null;
         _received?.Invoke(new ReceivedSummary(senderName, offer.Files.Count, totalBytes, trusted, firstSaved, savedPaths, seconds, movedBytes));
     }
 
