@@ -24,6 +24,28 @@ public static class ClipboardShortcut
         new("CtrlShiftInsert", Hotkey.ModControl | Hotkey.ModShift, VkInsert),
     ];
 
+    /// <summary>One line of the Settings drop-down: the saved id ("" for Off) and what it shows.</summary>
+    public sealed record MenuItem(string Id, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    public const string Title = "Clipboard shortcut";
+    public const string Detail = "Press it anywhere on the PC to send what you copied to your phone. Off unless you pick one.";
+    public const string SafeNote = "Only safe keys are offered: never Ctrl+Alt or Win.";
+    public const string InUseNote = "While one is on, other apps can't use those keys.";
+
+    /// <summary>The line the card adds under its text: only when the picked keys can't be used; null when off or working.</summary>
+    public static string? Problem(Choice? saved, bool available) =>
+        saved is null || available ? null : $"{saved.Keys} is unavailable: another app uses it";
+
+    /// <summary>The Settings drop-down, in order: Off, then each of <see cref="Choices"/>.</summary>
+    public static readonly IReadOnlyList<MenuItem> Menu = [new("", "Off"), .. Choices.Select(choice => new MenuItem(choice.Id, choice.Keys))];
+
+    /// <summary>Which line of <see cref="Menu"/> the saved setting shows: Off for nothing, or for a value this version doesn't offer.</summary>
+    public static int MenuIndex(string? saved) =>
+        ToRegister(saved) is { } choice ? Menu.ToList().FindIndex(item => item.Id == choice.Id) : 0;
+
     /// <summary>The shortcut to register for the saved setting, or null: off, or a value this version doesn't offer.</summary>
     public static Choice? ToRegister(string? saved) =>
         saved is null ? null : Choices.FirstOrDefault(choice => string.Equals(choice.Id, saved, StringComparison.Ordinal));

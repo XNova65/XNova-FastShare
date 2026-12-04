@@ -18,7 +18,7 @@ namespace FastShare.Windows.Tests;
 public sealed class WindowShotsTests
 {
     private static readonly (int Width, int Height)[] Sizes = [(1280, 800), (1000, 700), (760, 620), (420, 620), (380, 420)];
-    private static readonly string[] Views = ["send", "chosen", "transfer", "done", "history", "devices", "settings"];
+    private static readonly string[] Views = ["send", "chosen", "transfer", "done", "history", "devices", "settings", "shortcut"];
 
     /// <summary>Skipped unless FASTSHARE_SHOTS names a folder for the pictures.</summary>
     private sealed class ShotsFactAttribute : FactAttribute
@@ -138,9 +138,20 @@ public sealed class WindowShotsTests
             case "done": Call(main, "ShowDone", true, "Pixel 9", samples, 3_400_000L, (double?)1.4); break;
             case "history": Check("HistoryNav"); break;
             case "devices": Check("DevicesNav"); break;
-            case "settings": Check("SettingsNav"); break;
+            case "settings": Check("SettingsNav"); HideSaveFolder(main); break;
+            case "shortcut":
+                // Settings, scrolled to the Clipboard shortcut card (design 27).
+                Check("SettingsNav");
+                HideSaveFolder(main);
+                main.UpdateLayout();
+                var card = (FrameworkElement)main.FindName("ClipboardShortcutCard");
+                card.BringIntoView(new Rect(0, 0, card.ActualWidth, card.ActualHeight + 60));
+                break;
         }
     }
+
+    /// <summary>A made-up save folder, so pictures never show the real user folder.</summary>
+    private static void HideSaveFolder(MainWindow main) => ((TextBlock)main.FindName("SaveFolderText")).Text = @"D:\Shared\Downloads";
 
     private static void Call(object target, string method, params object?[] args) =>
         target.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(target, args);

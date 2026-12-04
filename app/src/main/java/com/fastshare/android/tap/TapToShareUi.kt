@@ -67,7 +67,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.fastshare.android.LocalScreenLayout
 import com.fastshare.android.model.ScreenLayout
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.TextButton
@@ -75,7 +74,30 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import com.fastshare.android.FsShape
 import com.fastshare.android.glass
-import com.fastshare.android.groupBytes
+import com.fastshare.android.FileIcon
+import com.fastshare.android.model.SelectedFile
+import android.graphics.Bitmap
+import android.os.Build
+import android.util.Size
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import kotlinx.coroutines.withContext
 import com.fastshare.android.model.UiState
 import com.fastshare.android.receive.ReceiveFx
 
@@ -129,15 +151,20 @@ fun TapToShare(state: UiState) {
         )
     }
     // While this phone listens it can't be read itself, so the other phone must not have files chosen too.
-    AnimatedVisibility(listening && !state.tapHolding, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+    // Once "Send to <name>?" is up, the panel names the touched phone instead of asking to hold steady.
+    val panel = TapConfirmText.holdPanel(state.tapHolding, state.tapConfirm?.displayName, questionHidden = state.incomingOffer != null)
+    var lastPanel by remember { mutableStateOf(panel) }
+    if (panel != null) lastPanel = panel
+    AnimatedVisibility(listening && panel == null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
         Text(
             "Or hold it to another phone to send. That phone shouldn't have files chosen.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
         )
     }
-    AnimatedVisibility(listening && state.tapHolding, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-        HoldSteady()
+    AnimatedVisibility(listening && panel != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+        val (title, line) = lastPanel ?: return@AnimatedVisibility
+        HoldSteady(title, line)
     }
 }
 
@@ -153,7 +180,17 @@ fun TapConfirmSheet(state: UiState, onAnswer: (Boolean) -> Unit) {
     if (target != null) shown = target
     if (target != null) BackHandler { onAnswer(false) }
     AnimatedVisibility(target != null, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)).clickable(remember { MutableInteractionSource() }, null) { onAnswer(false) })
+        // Dims everything but the hold panel, which keeps saying which phone was touched.
+        var origin by remember { mutableStateOf(Offset.Zero) }
+        Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
+            val hole = HoldPanelSpot.bounds
+            if (hole == null) drawRect(Color.Black.copy(alpha = 0.42f))
+            else {
+                val corner = HoldPanelSpot.CORNER_DP.dp.toPx()
+                val cut = Path().apply { addRoundRect(RoundRect(hole.translate(-origin), CornerRadius(corner))) }
+                clipPath(cut, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = 0.42f)) }
+            }
+        }.clickable(remember { MutableInteractionSource() }, null) { onAnswer(false) })
     }
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.BottomCenter) {
         AnimatedVisibility(
@@ -164,23 +201,26 @@ fun TapConfirmSheet(state: UiState, onAnswer: (Boolean) -> Unit) {
             val receiver = shown ?: return@AnimatedVisibility
             val files = state.selectedFiles
             val layout = LocalScreenLayout.current
-            // Same rules as the Accept sheet: at most 480 dp wide; in a short window or with large text the handle goes, the
-            // buttons are smaller and the words scroll above them; sideways the words and the buttons sit side by side.
+            // Same rules as the Accept sheet: at most 480 dp wide; in a short window or with large text the preview, the title and
+            // the buttons are smaller and the words scroll above them; sideways the words and the buttons sit side by side.
             val tight = layout.short || layout.stackButtons
             val sideBySide = tight && layout.heroBeside
-            val count = if (files.size == 1) "1 file" else "${files.size} files"
+            val align = if (sideBySide) TextAlign.Start else TextAlign.Center
+            // Design 27: a preview of what goes, who it goes to, what it is, and that nothing has gone yet.
             val words: @Composable (Modifier) -> Unit = { m ->
                 Column(m.verticalScroll(rememberScrollState()), horizontalAlignment = if (sideBySide) Alignment.Start else Alignment.CenterHorizontally) {
-                    if (!tight) {
-                        Spacer(Modifier.height(12.dp))
-                        Box(Modifier.size(40.dp, 5.dp).clip(CircleShape).background(Color(0x40FFFFFF)))
-                        Spacer(Modifier.height(18.dp))
+                    if (!tight) Spacer(Modifier.height(22.dp))
+                    files.firstOrNull()?.let { first ->
+                        TapPreview(first, if (tight) 52.dp else 80.dp)
+                        Spacer(Modifier.height(if (tight) 8.dp else 14.dp))
                     }
-                    Text("Send to ${receiver.displayName}?", fontWeight = FontWeight.SemiBold, fontSize = if (tight) 18.sp else 22.sp,
-                        lineHeight = if (tight) 23.sp else 28.sp, textAlign = if (sideBySide) TextAlign.Start else TextAlign.Center)
+                    Text(TapConfirmText.title(receiver.displayName), fontWeight = FontWeight.SemiBold, fontSize = if (tight) 18.sp else 22.sp,
+                        lineHeight = if (tight) 23.sp else 28.sp, textAlign = align)
                     Spacer(Modifier.height(6.dp))
-                    Text("Not paired · $count · ${groupBytes(files.sumOf { it.size })}", color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp, textAlign = if (sideBySide) TextAlign.Start else TextAlign.Center)
+                    Text(TapConfirmText.subtitle(files.map { it.mimeType }, files.sumOf { it.size }),
+                        color = Color.White.copy(alpha = 0.82f), fontSize = 13.sp, textAlign = align)
+                    Spacer(Modifier.height(2.dp))
+                    Text(TapConfirmText.QUIET, color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, textAlign = align)
                 }
             }
             val height = if (tight) 46.dp else 54.dp
@@ -206,13 +246,10 @@ fun TapConfirmSheet(state: UiState, onAnswer: (Boolean) -> Unit) {
             } else Column(sheet.padding(vertical = if (tight) 8.dp else 0.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 words(Modifier.weight(1f, fill = false))
                 Spacer(Modifier.height(if (tight) 10.dp else 18.dp))
-                // Side by side as designed; stacked, Send on top, when large text or a narrow window would cut the labels.
-                if (layout.stackButtons) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Stacked as designed, Send on top; sideways they sit beside the words instead (above).
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     send(Modifier.fillMaxWidth())
                     cancel(Modifier.fillMaxWidth())
-                } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    cancel(Modifier.weight(1f))
-                    send(Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(if (tight) 0.dp else 18.dp))
             }
@@ -220,9 +257,31 @@ fun TapConfirmSheet(state: UiState, onAnswer: (Boolean) -> Unit) {
     }
 }
 
-/** Two phones touching: pulsing rings while the other phone is read. */
+/** The first chosen file's real preview, or its type icon when it has none. */
 @Composable
-internal fun HoldSteady() {
+private fun TapPreview(file: SelectedFile, side: Dp) {
+    val context = LocalContext.current
+    val bitmap by produceState<Bitmap?>(null, file.uri) {
+        value = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) withContext(Dispatchers.IO) {
+            runCatching { context.contentResolver.loadThumbnail(file.uri, Size(240, 240), null) }.getOrNull()
+        } else null
+    }
+    Box(Modifier.size(side).clip(RoundedCornerShape(side * 0.22f)).background(Color.White.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
+        val picture = bitmap
+        if (picture != null) Image(picture.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else FileIcon(file.name, folder = false, modifier = Modifier.size(side * 0.6f))
+    }
+}
+
+/** Where the hold panel is on screen, so the dimming behind "Send to <name>?" leaves it bright (design 27). */
+internal object HoldPanelSpot {
+    const val CORNER_DP = 24
+    var bounds by mutableStateOf<Rect?>(null)
+}
+
+/** Two phones touching: pulsing rings while the other phone is read, then its name over "Phones touched" while it is asked about. */
+@Composable
+internal fun HoldSteady(title: String = TapConfirmText.HOLD_STEADY, line: String? = null) {
     val context = LocalContext.current
     val still = remember { ReceiveFx.reduceMotion(context) }
     val pulse by rememberInfiniteTransition(label = "tap").animateFloat(
@@ -232,7 +291,12 @@ internal fun HoldSteady() {
     val layout = LocalScreenLayout.current
     val short = layout.short
     val beside = short && !layout.narrow
-    Box(Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(vertical = if (short) 10.dp else 20.dp, horizontal = 16.dp), contentAlignment = Alignment.Center) {
+    DisposableEffect(Unit) { onDispose { HoldPanelSpot.bounds = null } }
+    Box(
+        Modifier.fillMaxWidth().onGloballyPositioned { HoldPanelSpot.bounds = it.boundsInRoot() }
+            .glass(RoundedCornerShape(HoldPanelSpot.CORNER_DP.dp)).padding(vertical = if (short) 10.dp else 20.dp, horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         val rings: @Composable () -> Unit = {
             Canvas(Modifier.size(if (short) 56.dp else 96.dp)) {
                 val maxRadius = size.minDimension / 2
@@ -246,16 +310,22 @@ internal fun HoldSteady() {
                 drawCircle(Color.White, radius = maxRadius * 0.16f)
             }
         }
-        val words: @Composable () -> Unit = {
-            Text("Hold steady…", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Color.White, textAlign = TextAlign.Center)
+        // Beside the rings the words line up on their left edge; under them they are centred.
+        val align = if (beside) TextAlign.Start else TextAlign.Center
+        val words: @Composable (Modifier) -> Unit = { m ->
+            Column(m, horizontalAlignment = if (beside) Alignment.Start else Alignment.CenterHorizontally) {
+                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Color.White, textAlign = align,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (line != null) Text(line, fontSize = 13.sp, color = Color.White.copy(alpha = 0.72f), textAlign = align)
+            }
         }
         if (beside) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             rings()
-            words()
+            words(Modifier.weight(1f, fill = false))
         } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
             rings()
             Spacer(Modifier.height(if (short) 6.dp else 10.dp))
-            words()
+            words(Modifier)
         }
     }
 }

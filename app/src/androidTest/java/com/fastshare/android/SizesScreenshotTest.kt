@@ -80,4 +80,18 @@ class SizesScreenshotTest {
             com.fastshare.android.tap.HoldSteady()
         }
     }
+
+    /** Design 27: the hold panel names the touched phone while "Send to <name>?" asks. */
+    @Test fun tapSendTo() = shoot("tapsendto") {
+        val name = "Pixel 8"
+        Column(Modifier.fillMaxSize().padding(16.dp).contentColumn()) {
+            com.fastshare.android.tap.HoldSteady(name, com.fastshare.android.tap.TapConfirmText.PHONES_TOUCHED)
+        }
+        com.fastshare.android.tap.TapConfirmSheet(UiState(
+            selectedFiles = listOf(3_000_000L, 3_100_000L).mapIndexed { i, size ->
+                com.fastshare.android.model.SelectedFile(android.net.Uri.parse("content://shots/IMG_$i.jpg"), "IMG_$i.jpg", size, "image/jpeg")
+            },
+            tapConfirm = com.fastshare.android.model.NearbyReceiver("id", name, "10.0.0.2", 1, "s", "f", "android"),
+        )) {}
+    }
 }
