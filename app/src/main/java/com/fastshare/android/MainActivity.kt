@@ -91,7 +91,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.foundation.indication
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
@@ -520,13 +520,30 @@ private fun TabBar(tab: Int, onTab: (Int) -> Unit, layout: ScreenLayout) {
             containerColor = Color.Transparent, tonalElevation = 0.dp,
             windowInsets = if (floating) WindowInsets(0) else androidx.compose.material3.NavigationBarDefaults.windowInsets,
         ) {
-            val itemColors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                selectedIconColor = Color(0xFF101830), selectedTextColor = Color.White,
-                indicatorColor = Color.White, unselectedIconColor = colors.onSurfaceVariant, unselectedTextColor = colors.onSurfaceVariant,
-            )
-            TabNames.forEachIndexed { i, name ->
-                NavigationBarItem(selected = tab == i, onClick = { onTab(i) }, icon = { Icon(TabGlyphs[i], null) },
-                    label = { Text(name, maxLines = 1, softWrap = false) }, colors = itemColors)
+            // Drawn here rather than with NavigationBarItem, so the selected tab is a true capsule (fully round ends).
+            Row(Modifier.fillMaxWidth().selectableGroup()) {
+                TabNames.forEachIndexed { i, name ->
+                    val selected = tab == i
+                    val pill by animateColorAsState(if (selected) Color.White else Color.Transparent, label = "tabPill")
+                    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    Column(
+                        Modifier.weight(1f).heightIn(min = 64.dp)
+                            .selectable(selected, interactionSource = press, indication = null,
+                                role = androidx.compose.ui.semantics.Role.Tab) { onTab(i) },
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                    ) {
+                        Box(
+                            Modifier.size(width = 68.dp, height = 34.dp).clip(CircleShape)
+                                .indication(press, androidx.compose.material3.ripple()).background(pill),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(TabGlyphs[i], null, Modifier.size(24.dp), tint = if (selected) Color(0xFF101830) else colors.onSurfaceVariant)
+                        }
+                        Text(name, Modifier.padding(top = 4.dp), color = if (selected) Color.White else colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1, softWrap = false)
+                    }
+                }
             }
         }
     }
