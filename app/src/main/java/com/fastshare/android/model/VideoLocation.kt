@@ -36,11 +36,20 @@ object VideoLocation {
     /** A [Source] over a stream that can only go forwards, [size] long as its app reports it. */
     class StreamSource(private val input: InputStream, override val size: Long) : Source {
         private var at = 0L
+        private var canSkip = true
+        private val scratch = ByteArray(64 * 1024)
+
         override fun readAt(position: Long, count: Int): ByteArray? {
             if (position < at || count < 0) return null
+            // The media is passed over with skip() (a seek on a file), read only when the stream can't skip. Skipping past
+            // the end of a file is harmless: the next read finds the end, and the video is left out.
             var skip = position - at
-            val scratch = ByteArray(64 * 1024)
             while (skip > 0) {
+                val skipped = if (canSkip) runCatching { input.skip(skip) }.getOrElse { canSkip = false; 0L } else 0L
+                if (skipped > 0) {
+                    skip -= skipped
+                    continue
+                }
                 val n = input.read(scratch, 0, minOf(skip, scratch.size.toLong()).toInt())
                 if (n < 0) return null
                 skip -= n
@@ -511,13 +520,13 @@ object VideoLocation {
                     System.arraycopy(bytes, at, b, off, n)
                     position += n
                     if (at + n == bytes.size) held = null
-                    return n
+                    return handedOut(n)
                 }
                 if (position < zeroEnd) {
                     val n = minOf(len.toLong(), zeroEnd - position).toInt()
                     java.util.Arrays.fill(b, off, off + n, 0)
                     position += n
-                    return n
+                    return handedOut(n)
                 }
                 if (position >= prepared.size) {
                     finish()
@@ -540,7 +549,7 @@ object VideoLocation {
                 if (n < 0) throw EOFException("The video is shorter than when it was checked")
                 if (n == 0) continue
                 position += n
-                return n
+                return handedOut(n)
             }
         }
 
@@ -565,6 +574,15 @@ object VideoLocation {
                 if (n < 0) throw EOFException("The video is shorter than when it was checked")
                 left -= n
             }
+        }
+
+        /**
+         * Hands out [n] bytes. With the last ones, the original must end too: the senders read exactly the size they
+         * announced and never ask past it, so a longer file is caught here, before its last bytes go.
+         */
+        private fun handedOut(n: Int): Int {
+            if (position >= prepared.size) finish()
+            return n
         }
 
         private fun finish() {

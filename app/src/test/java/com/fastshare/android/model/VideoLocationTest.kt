@@ -436,6 +436,35 @@ class VideoLocationTest {
         assertThrows(java.io.IOException::class.java) { streamed(file, original = file.copyOf(file.size - 1)) }
     }
 
+    /** A file stream that can seek: skip() moves without reading, read() counts what it reads. */
+    private class Counting(data: ByteArray) : java.io.ByteArrayInputStream(data) {
+        var readBytes = 0L
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) readBytes += it }
+        override fun read(): Int = super.read().also { if (it >= 0) readBytes++ }
+    }
+
+    @Test fun planningSkipsTheMediaInsteadOfReadingIt() {
+        val media = ByteArray(1024 * 1024) { (it % 251).toByte() }
+        val file = ftyp + box("mdat", media) + box("moov", mvhd, videoTrak, box("udta", xyzBox()))
+        val streams = ArrayList<Counting>()
+        val result = VideoLocation.prepare({ VideoLocation.StreamSource(Counting(file).also { streams.add(it) }, file.size.toLong()) })
+        assertTrue(result is VideoLocation.Prepared)
+        assertTrue("read ${streams.sumOf { it.readBytes }} bytes", streams.sumOf { it.readBytes } < 64 * 1024)
+    }
+
+    @Test fun aLongerVideoIsCaughtEvenWhenOnlyItsSizeIsRead() {
+        // The senders read exactly the announced size and never ask for more.
+        val file = ftyp + box("moov", mvhd, videoTrak) + mdat
+        val prepared = prepare(file) as VideoLocation.Prepared
+        assertThrows(java.io.IOException::class.java) {
+            VideoLocation.PatchedStream((file + byteArrayOf(9)).inputStream(), prepared).use { input ->
+                val buffer = ByteArray(file.size)
+                var filled = 0
+                while (filled < file.size) filled += input.read(buffer, filled, file.size - filled).also { check(it > 0) }
+            }
+        }
+    }
+
     @Test fun theStreamIsCheckedBeforeAnyPlaceIsSent() {
         // moov first: the changed moov is caught before a single byte of it goes out.
         val file = ftyp + box("moov", mvhd, box("udta", xyzBox())) + mdat
