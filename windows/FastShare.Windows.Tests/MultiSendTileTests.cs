@@ -51,6 +51,18 @@ public sealed class MultiSendTileTests
         finally { window.Close(); }
     }
 
+    /// <summary>Screen readers and UI automation hear "Send to (device)" for the tile's button, not an empty name.</summary>
+    [Fact]
+    public void TheTilesSendButtonSaysWhoItSendsTo() => OnUiThread(() =>
+    {
+        Tile(Row("fp1"), tile =>
+        {
+            var button = Find<Button>(tile).Single(b => b.Name == "Tile");
+            var name = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(button).GetName();
+            Assert.Equal($"Send to {((DeviceRow)button.Tag).Title}", name);
+        });
+    });
+
     [Fact]
     public void APickedTileShowsItsVioletRingAndCheck() => OnUiThread(() =>
     {

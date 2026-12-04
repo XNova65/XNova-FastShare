@@ -1,13 +1,16 @@
 <Window x:Class="FastShare.Windows.ReceiveCard"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="FastShare" Width="392" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True"
+        xmlns:ui="clr-namespace:FastShare.Windows.Ui"
+        Title="FastShare" Width="432" SizeToContent="Height" WindowStyle="None" AllowsTransparency="True"
         Background="Transparent" ResizeMode="NoResize" Topmost="True" ShowInTaskbar="False" ShowActivated="False">
     <Window.Resources>
         <ResourceDictionary Source="Theme.xaml" />
     </Window.Resources>
     <!-- The receive effect on the desktop, as on the phone: a liquid pill while files arrive, then the saved card. -->
-    <Grid x:Name="Card" Margin="12" Opacity="0" RenderTransformOrigin="0.5,1">
+    <!-- The margin leaves room for the whole shadow: a smaller one cut it off square at the window's edge, which showed
+         as a dark block behind the corners. The window stays inside the work area (ReceiveCard.Place). -->
+    <Grid x:Name="Card" Margin="32" Opacity="0" RenderTransformOrigin="0.5,1">
         <Grid.RenderTransform><TranslateTransform x:Name="Slide" Y="36" /></Grid.RenderTransform>
         <Grid.Effect><DropShadowEffect BlurRadius="26" ShadowDepth="4" Opacity="0.45" /></Grid.Effect>
 
@@ -23,10 +26,10 @@
                 </Border.Background>
             </Border>
             <DockPanel Margin="10,0,12,0">
-                <Border DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="13" Background="#2EFFFFFF" ClipToBounds="True" VerticalAlignment="Center">
+                <Border DockPanel.Dock="Left" Width="44" Height="44" CornerRadius="13" Background="#2EFFFFFF" VerticalAlignment="Center">
                     <Grid>
                         <Path Data="M5.5,1 H8.5 A1.5,1.5 0 0 1 10,2.5 V11.5 A1.5,1.5 0 0 1 8.5,13 H5.5 A1.5,1.5 0 0 1 4,11.5 V2.5 A1.5,1.5 0 0 1 5.5,1 Z" Width="14" Height="14" Stretch="None" Stroke="{StaticResource Ink}" StrokeThickness="1.4" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        <Image x:Name="PillThumb" Stretch="UniformToFill" />
+                        <ui:RoundedPicture x:Name="PillThumb" CornerRadius="13" ShowsPlayMark="False" />
                     </Grid>
                 </Border>
                 <Button x:Name="StopButton" DockPanel.Dock="Right" Style="{StaticResource RoundButton}" VerticalAlignment="Center" Click="Stop_Click" ToolTip="Stop receiving">
@@ -41,10 +44,10 @@
         </Grid>
 
         <!-- Saved: the first file's real picture outlined in green, the liquid settled green at the bottom. -->
-        <Border x:Name="Actions" Visibility="Collapsed" CornerRadius="24" Background="#F714151A" BorderBrush="#17FFFFFF" BorderThickness="1" ClipToBounds="True" RenderTransformOrigin="0.5,0.5">
+        <Border x:Name="Actions" Visibility="Collapsed" UseLayoutRounding="True" SnapsToDevicePixels="True" CornerRadius="24" Background="#F714151A" BorderBrush="#17FFFFFF" BorderThickness="1" ClipToBounds="True" RenderTransformOrigin="0.5,0.5">
             <Border.RenderTransform><ScaleTransform x:Name="SavedScale" ScaleX="1" ScaleY="1" /></Border.RenderTransform>
             <Grid>
-                <Border VerticalAlignment="Bottom" Height="34" CornerRadius="0,0,24,24">
+                <Border VerticalAlignment="Bottom" Height="34" CornerRadius="0,0,23,23">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                             <GradientStop Color="#0045D38A" Offset="0" />
@@ -53,10 +56,11 @@
                     </Border.Background>
                 </Border>
                 <DockPanel Margin="14">
-                    <Border DockPanel.Dock="Left" Width="84" Height="84" CornerRadius="16" BorderBrush="#45D38A" BorderThickness="2" Background="#1FFFFFFF" ClipToBounds="True">
-                        <!-- The picture is the background of a rounded border, so it follows the corners instead of poking out square. -->
-                        <Border CornerRadius="14" RenderOptions.BitmapScalingMode="HighQuality"><Border.Background><ImageBrush x:Name="SavedThumb" Stretch="UniformToFill" /></Border.Background></Border>
-                    </Border>
+                    <!-- The picture fills the box inside the green frame; a file with no picture shows its type icon whole in the
+                         middle (56 of 84, as on the phone, which shows no play mark here). The base is opaque, so the green glow
+                         at the card's foot never shows through. -->
+                    <ui:RoundedPicture x:Name="SavedPicture" DockPanel.Dock="Left" Width="84" Height="84" VerticalAlignment="Center" CornerRadius="16"
+                                       FrameBrush="#45D38A" FrameThickness="2" Fill="#313236" IconScale="0.667" ShowsPlayMark="False" />
                     <Button DockPanel.Dock="Right" VerticalAlignment="Top" Style="{StaticResource CloseButton}" Click="Close_Click" ToolTip="Close">
                         <Path Data="M 0,0 L 8,8 M 8,0 L 0,8" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="8" Height="8" />
                     </Button>

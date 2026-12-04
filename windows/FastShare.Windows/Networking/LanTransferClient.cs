@@ -179,6 +179,8 @@ public sealed class LanTransferClient
                 var remaining = metadata.SizeBytes - offset;
                 var lastTick = Environment.TickCount64;
                 var lastBytes = completed;
+                // The bytes start now: the done screen times the transfer from this report, not from the first 200 ms one.
+                progress?.Report(new TransferProgress("Sending", metadata.DisplayName, completed, total, 0));
                 while (remaining > 0)
                 {
                     cancellationToken.ThrowIfCancellationRequested();

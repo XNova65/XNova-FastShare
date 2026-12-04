@@ -29,7 +29,7 @@ public sealed class RoundedPictureTests
         window.UpdateLayout();
         try
         {
-            var tile = Find<Border>(items).First(border => border.Width == size && border.Height == size);
+            var tile = Find<FrameworkElement>(items).First(box => box.Width == size && box.Height == size);
             var shot = new RenderTargetBitmap((int)size, (int)size, 96, 96, PixelFormats.Pbgra32);
             var visual = new DrawingVisual();
             using (var draw = visual.RenderOpen()) draw.DrawRectangle(new VisualBrush(tile) { Stretch = Stretch.None }, null, new Rect(0, 0, size, size));
@@ -49,7 +49,7 @@ public sealed class RoundedPictureTests
         var red = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null,
             Enumerable.Repeat(new byte[] { 0, 0, 255, 255 }, 4).SelectMany(p => p).ToArray(), 8);
         red.Freeze();
-        ((ImageBrush)card.FindName("SavedThumb")).ImageSource = red;
+        ReceiveCard.ShowPicture(card, "a.jpg", red);
         // The saved card, as it shows once files are in.
         ((FrameworkElement)card.FindName("Pill")).Visibility = Visibility.Collapsed;
         ((FrameworkElement)card.FindName("Actions")).Visibility = Visibility.Visible;
@@ -59,7 +59,7 @@ public sealed class RoundedPictureTests
         try
         {
             const int size = 84;
-            var tile = Find<Border>(card).First(border => border.Width == size && border.Height == size);
+            var tile = Find<FrameworkElement>(card).First(box => box.Width == size && box.Height == size);
             var shot = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
             var visual = new DrawingVisual();
             using (var draw = visual.RenderOpen()) draw.DrawRectangle(new VisualBrush(tile) { Stretch = Stretch.None }, null, new Rect(0, 0, size, size));

@@ -18,7 +18,7 @@ namespace FastShare.Windows.Tests;
 public sealed class WindowShotsTests
 {
     private static readonly (int Width, int Height)[] Sizes = [(1280, 800), (1000, 700), (760, 620), (420, 620), (380, 420)];
-    private static readonly string[] Views = ["send", "chosen", "transfer", "done", "history", "devices", "settings", "shortcut"];
+    private static readonly string[] Views = ["send", "chosen", "transfer", "done", "received", "history", "devices", "settings", "shortcut"];
 
     /// <summary>Skipped unless FASTSHARE_SHOTS names a folder for the pictures.</summary>
     private sealed class ShotsFactAttribute : FactAttribute
@@ -35,12 +35,18 @@ public sealed class WindowShotsTests
     {
         var folder = Environment.GetEnvironmentVariable("FASTSHARE_SHOTS")!;
         Directory.CreateDirectory(folder);
-        var samples = Samples(folder);
+        // FASTSHARE_SHOTS_FILES (paths split by ';') shows those files instead of the made-up ones; FASTSHARE_SHOTS_SIZES
+        // ("1000x700,420x620") and FASTSHARE_SHOTS_VIEWS ("done,received") pick fewer pictures.
+        var samples = Environment.GetEnvironmentVariable("FASTSHARE_SHOTS_FILES") is { Length: > 0 } files
+            ? files.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(Path.GetFullPath).ToArray() : Samples(folder);
+        var sizes = Environment.GetEnvironmentVariable("FASTSHARE_SHOTS_SIZES") is { Length: > 0 } pick
+            ? pick.Split(',').Select(size => size.Split('x')).Select(wh => (int.Parse(wh[0]), int.Parse(wh[1]))).ToArray() : Sizes;
+        var views = Environment.GetEnvironmentVariable("FASTSHARE_SHOTS_VIEWS") is { Length: > 0 } only ? only.Split(',') : Views;
         var scales = (Environment.GetEnvironmentVariable("FASTSHARE_SHOTS_SCALES") ?? "100,150").Split(',').Select(int.Parse).ToArray();
         OnUiThread(() =>
         {
-            foreach (var (width, height) in Sizes)
-                foreach (var view in Views)
+            foreach (var (width, height) in sizes)
+                foreach (var view in views)
                 {
                     var main = new MainWindow { Width = width, Height = height, Left = -20_000, Top = -20_000, ShowInTaskbar = false, ShowActivated = false };
                     main.Show();
@@ -135,7 +141,9 @@ public sealed class WindowShotsTests
                 var rows = samples.Select(path => new FileRow(Path.GetFileName(path), "1.2 MB", path)).ToList();
                 Call(main, "BeginTransferView", "Pixel 9", false, rows, true);
                 break;
-            case "done": Call(main, "ShowDone", true, "Pixel 9", samples, 3_400_000L, (double?)1.4); break;
+            case "done": Call(main, "ShowDone", true, "Pixel 9", samples, 3_400_000L, (double?)1.4, null); break;
+            // What the Send page shows once a phone's one file is in: the picture at the top and the list on the right.
+            case "received": Call(main, "ShowDone", true, "Redmi 9 Power", samples.Take(1).ToArray(), 3_700_000L, (double?)1.4, null); break;
             case "history": Check("HistoryNav"); break;
             case "devices": Check("DevicesNav"); break;
             case "settings": Check("SettingsNav"); HideSaveFolder(main); break;
@@ -159,7 +167,8 @@ public sealed class WindowShotsTests
     /// <summary>Lets layout, pictures and the page's glide-in animation finish before the picture is taken.</summary>
     private static void Settle(Window window)
     {
-        var until = DateTime.UtcNow.AddMilliseconds(700);
+        // FASTSHARE_SHOTS_SETTLE_MS gives slow previews (videos, PDFs) longer to arrive.
+        var until = DateTime.UtcNow.AddMilliseconds(int.TryParse(Environment.GetEnvironmentVariable("FASTSHARE_SHOTS_SETTLE_MS"), out var wait) ? wait : 700);
         while (DateTime.UtcNow < until)
         {
             var frame = new DispatcherFrame();
@@ -212,7 +221,13 @@ public sealed class WindowShotsTests
     private static void OnUiThread(Action action)
     {
         Exception? failure = null;
-        var thread = new Thread(() => { try { action(); } catch (Exception error) { failure = error; } });
+        // As in the app, pictures that load later come back on the window's own thread (without this, rows filled before
+        // the first frame never showed their pictures here).
+        var thread = new Thread(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+            try { action(); } catch (Exception error) { failure = error; }
+        });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();

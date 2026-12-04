@@ -33,14 +33,15 @@ public partial class ReceiveCard : Window
         {
             var area = FastShare.Windows.Background.ScreenPlacement.WorkAreaFor(this);
             _area = area;
-            Left = area.Right - ActualWidth - 8;
-            Top = area.Bottom - ActualHeight - 8;
+            var at = Place(area, new Size(ActualWidth, ActualHeight));
+            Left = at.X;
+            Top = at.Y;
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
             Card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)));
             Slide.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, new DoubleAnimation(36, 0, TimeSpan.FromMilliseconds(320)) { EasingFunction = ease });
         };
         // Keep it in the corner as it grows when the buttons appear.
-        SizeChanged += (_, _) => Top = _area.Bottom - ActualHeight - 8;
+        SizeChanged += (_, _) => Top = Place(_area, new Size(ActualWidth, ActualHeight)).Y;
     }
 
     /// <summary>Hidden while the main window is in front, since it already shows the transfer.</summary>
@@ -99,9 +100,9 @@ public partial class ReceiveCard : Window
         var name = summary.FirstSavedPath is { } path ? Path.GetFileName(path) : "files";
         card.SavedTitle.Text = summary.FileCount == 1 ? name : $"{summary.FileCount} {Noun(paths.Select(Path.GetFileName).OfType<string>().ToArray())}";
         card.SavedDetail.Text = $"{summary.SenderName} · {MainWindow.FormatBytes(summary.TotalBytes)} · checked";
-        card.SavedThumb.ImageSource = null;
+        ShowPicture(card, null, null);
         if (summary.FirstSavedPath is { } first)
-            _ = Ui.Thumbnails.GetAsync(first, 200).ContinueWith(task => card.Dispatcher.InvokeAsync(() => card.SavedThumb.ImageSource = task.Result), TaskScheduler.Default);
+            _ = Ui.Thumbnails.GetAsync(first, 200).ContinueWith(task => card.Dispatcher.InvokeAsync(() => ShowPicture(card, first, task.Result)), TaskScheduler.Default);
         card.Pill.Visibility = Visibility.Collapsed;
         card.Actions.Visibility = Visibility.Visible;
         // The saved card settles in with a small spring, as on the phone.
@@ -110,6 +111,20 @@ public partial class ReceiveCard : Window
         card.SavedScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(480)) { EasingFunction = spring });
         PlaySound("Notification.Default", IntPtr.Zero, SoundAlias | SoundAsync | SoundNoDefault);
         card._autoHide.Start();
+    }
+
+    /// <summary>The see-through room round the card on every side (its Margin in ReceiveCard.xaml), so the whole shadow fits.</summary>
+    internal const double ShadowRoom = 32;
+
+    /// <summary>
+    /// Puts the first file's picture in the saved card's box, filling it, as the phone does; a file with no picture of
+    /// its own shows its type icon whole in the middle instead. A null [path] empties the box while the picture loads.
+    /// </summary>
+    internal static void ShowPicture(ReceiveCard card, string? path, System.Windows.Media.ImageSource? picture)
+    {
+        if (path is not null && picture is null) picture = Ui.FileIcons.Draw(path, 112);
+        card.SavedPicture.FileName = path;
+        card.SavedPicture.Source = picture;
     }
 
     /// <summary>
@@ -142,7 +157,18 @@ public partial class ReceiveCard : Window
     internal static bool IsShowing => _current is { IsVisible: true };
 
     /// <summary>The card's height on screen, so prompts can sit above it instead of on top of it.</summary>
-    public static double VisibleHeight => _current is { IsVisible: true } card ? card.ActualHeight : 0;
+    public static double VisibleHeight => _current is { IsVisible: true } card ? HeightBelowPrompts(card.ActualHeight) : 0;
+
+    /// <summary>Where the window goes in the bottom-right corner of [area], for a window of [size].</summary>
+    /// The window is flush with the work area's corner and never past it (so it doesn't cover the taskbar or reach the next
+    /// screen); its see-through margin holds the shadow, which puts the card itself 32 px in.
+    internal static Point Place(Rect area, Size size) =>
+        new(Math.Max(area.Left, area.Right - size.Width), Math.Max(area.Top, area.Bottom - size.Height));
+
+    /// <summary>How much room prompts leave below themselves for a card window [windowHeight] tall.</summary>
+    /// A prompt sits 8 px above this, and its own 12 px margin puts its card 24 px above this card, as before the window
+    /// grew to hold the shadow: the card's height, its top margin, less 28.
+    internal static double HeightBelowPrompts(double windowHeight) => Math.Max(0, windowHeight - ShadowRoom + 4);
 
     private bool _leaving;
     private Rect _area = SystemParameters.WorkArea;

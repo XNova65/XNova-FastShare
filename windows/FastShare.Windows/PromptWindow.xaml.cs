@@ -33,7 +33,7 @@ public partial class PromptWindow : Window
             var area = FastShare.Windows.Background.ScreenPlacement.WorkAreaFor(this);
             var below = ReceiveCard.VisibleHeight + Application.Current.Windows.OfType<PromptWindow>()
                 .Where(other => other != this && other.IsVisible).Sum(other => other.ActualHeight);
-            Left = area.Right - ActualWidth - 8;
+            Left = LeftFor(area, ActualWidth);
             Top = Math.Max(area.Top, area.Bottom - ActualHeight - 8 - below);
             var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
             Card.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)));
@@ -108,6 +108,15 @@ public partial class PromptWindow : Window
 
     private bool _block;
 
+    /// <summary>
+    /// Where the prompt window's left edge goes in [area], for a window [width] wide: its card's right edge lines up
+    /// with the receive card's, which sits <see cref="ReceiveCard.ShadowRoom"/> in from the work area's edge.
+    /// </summary>
+    internal static double LeftFor(Rect area, double width) => area.Right - ReceiveCard.ShadowRoom + CardMargin - width;
+
+    /// <summary>The see-through margin round the prompt's card (its Margin in PromptWindow.xaml).</summary>
+    private const double CardMargin = 12;
+
     private void ShowOffer(OfferPrompt offer)
     {
         foreach (var tile in offer.Tiles.Take(4)) TilesPanel.Children.Add(Tile(tile));
@@ -139,32 +148,17 @@ public partial class PromptWindow : Window
         return brush;
     }
 
-    /// <summary>One 76 px tile (four fill the card): the preview, or the file's type icon; a play mark on a video; "⚠ App" / "⚠ Program" on files that run.</summary>
+    /// <summary>One 75.5 px tile (four and three 8 px gaps fill the card's 326 px exactly; 76 cut the last one off by 2 px): the preview, or the file's type icon; a play mark on a video; "⚠ App" / "⚠ Program" on files that run.</summary>
     private static UIElement Tile(OfferTile tile)
     {
-        const double size = 76;
+        const double size = 75.5;
         var grid = new System.Windows.Controls.Grid { Width = size, Height = size };
-        var image = new System.Windows.Controls.Image
+        // The same picture box as everywhere else on the PC: fills and follows the corners, the phone's play mark on a video.
+        grid.Children.Add(new Ui.RoundedPicture
         {
-            Source = tile.Picture ?? Ui.FileIcons.Draw(tile.Name, 128),
-            Stretch = tile.Picture is null ? System.Windows.Media.Stretch.Uniform : System.Windows.Media.Stretch.UniformToFill,
-        };
-        grid.Children.Add(image);
-        if (tile.Picture is not null && tile.Video)
-        {
-            var mark = new System.Windows.Controls.Border
-            {
-                Width = 24, Height = 24, CornerRadius = new CornerRadius(12),
-                Background = Frozen(System.Windows.Media.Color.FromArgb(0x8C, 0, 0, 0)),
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                Child = new System.Windows.Shapes.Path
-                {
-                    Data = System.Windows.Media.Geometry.Parse("M0,0 L8,5 L0,10 Z"), Fill = System.Windows.Media.Brushes.White,
-                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 0, 0),
-                },
-            };
-            grid.Children.Add(mark);
-        }
+            Source = tile.Picture ?? Ui.FileIcons.Draw(tile.Name, 128), FileName = tile.Name, Video = tile.Video, ShowsPlayMark = tile.Video,
+            CornerRadius = 12,
+        });
         if (tile.Warning is { } warning)
         {
             grid.Children.Add(new System.Windows.Controls.Border

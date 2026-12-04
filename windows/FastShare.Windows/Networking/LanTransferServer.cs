@@ -20,8 +20,10 @@ public sealed record ReceiverSession(string DeviceId, string DisplayName, string
 public sealed record IncomingOffer(string SenderName, IReadOnlyList<TransferFile> Files,
     string? PeerFingerprint = null, IReadOnlyList<OfferPreview>? Previews = null);
 
+/// <param name="Seconds">First byte to last byte of the files' bodies, measured where they arrived (null when no bytes moved).</param>
+/// <param name="MovedBytes">The bytes that came over the link in that time (resumed parts and files already here excluded).</param>
 public sealed record ReceivedSummary(string SenderName, int FileCount, long TotalBytes, bool FromMyDevice,
-    string? FirstSavedPath = null, IReadOnlyList<string>? SavedPaths = null);
+    string? FirstSavedPath = null, IReadOnlyList<string>? SavedPaths = null, double? Seconds = null, long MovedBytes = 0);
 
 public sealed record TransferProgress(string Direction, string CurrentFile, long CompletedBytes,
     long TotalBytes, long BytesPerSecond);
@@ -546,6 +548,9 @@ public sealed class LanTransferServer : IAsyncDisposable
 
         var totalBytes = offer.Files.Sum(file => file.SizeBytes);
         long completedBytes = offsets.Sum(item => item.OffsetBytes);
+        // First byte to last byte of the bodies, as this end saw them: the done screen's and History's time.
+        long? firstByteAt = null;
+        long lastByteAt = 0, movedBytes = 0;
         foreach (var file in offer.Files)
         {
             var fileId = Guid.ParseExact(file.FileId, "N");
@@ -610,6 +615,10 @@ public sealed class LanTransferServer : IAsyncDisposable
                 var remaining = start.LengthBytes;
                 var lastTick = Environment.TickCount64;
                 var lastBytes = completedBytes;
+                // The bytes start now: the done screen times the transfer from this report, not from the first 200 ms one.
+                _progress?.Report(new TransferProgress("Receiving", file.DisplayName, completedBytes, totalBytes, 0));
+                firstByteAt ??= System.Diagnostics.Stopwatch.GetTimestamp();
+                var bodyStartBytes = completedBytes;
                 try
                 {
                     while (remaining > 0)
@@ -645,6 +654,8 @@ public sealed class LanTransferServer : IAsyncDisposable
                             lastBytes = completedBytes;
                         }
                     }
+                    lastByteAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                    movedBytes += completedBytes - bodyStartBytes;
                     if (!senderCancelled && !movedToLink && await FileChunkCodec.ReadIntoAsync(tls, chunkBuffer, cancellationToken).ConfigureAwait(false) != 0)
                         throw new InvalidDataException("Expected end of file body");
                 }
@@ -708,7 +719,8 @@ public sealed class LanTransferServer : IAsyncDisposable
             throw new InvalidDataException("Transfer completion did not match the offer");
         phase.GrantSpent = true;
         _status?.Invoke($"Received {offer.Files.Count} verified file(s)");
-        _received?.Invoke(new ReceivedSummary(senderName, offer.Files.Count, totalBytes, trusted, firstSaved, savedPaths));
+        double? seconds = firstByteAt is { } first ? (lastByteAt - first) / (double)System.Diagnostics.Stopwatch.Frequency : null;
+        _received?.Invoke(new ReceivedSummary(senderName, offer.Files.Count, totalBytes, trusted, firstSaved, savedPaths, seconds, movedBytes));
     }
 
     /// <summary>Cancels <paramref name="answer"/> when the other device closes the connection.</summary>
