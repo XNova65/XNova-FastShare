@@ -105,6 +105,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.core.content.pm.ShortcutManagerCompat
 import com.fastshare.android.model.ShareTargets
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -350,6 +351,10 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
         (state.turboActive && state.activeDeviceId == null && state.selectedFiles.isEmpty())
     LaunchedEffect(receiving) { if (receiving) tab = 1 }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    // Opened from the "left out" note's Location settings link: Settings scrolls to the location switch.
+    var settingsAtLocation by rememberSaveable { mutableStateOf(false) }
+    // However Settings closes (Back, Close, files shared in), the next opening starts at the top.
+    LaunchedEffect(showSettings) { if (!showSettings) settingsAtLocation = false }
     // Files just chosen (from the picker or another app's Share menu): show them, wherever you were.
     val hasFiles = state.selectedFiles.isNotEmpty()
     LaunchedEffect(hasFiles) { if (hasFiles) { tab = 0; showSettings = false } }
@@ -390,7 +395,8 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
                     label = "tab",
                 ) { current ->
                     when (current) {
-                        0 -> SendTab(state, controller, onPick = { picker.launch(arrayOf("*/*")) }, onPickFolder = { folderPicker.launch(null) })
+                        0 -> SendTab(state, controller, onPick = { picker.launch(arrayOf("*/*")) }, onPickFolder = { folderPicker.launch(null) },
+                            onLocationSettings = { settingsAtLocation = true; showSettings = true })
                         1 -> ReceiveTab(state, controller, onSeeAll = { tab = 2 }, pickAsked = receivePick, onPickShown = { receivePick = false },
                             onScan = { cameraPermission.launch(Manifest.permission.CAMERA) })
                         else -> HistoryTab(state)
@@ -414,7 +420,7 @@ private fun FastShareApp(controller: TransferController, receivePickAsked: Int) 
                 enter = slideInVertically(spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessLow)) { it / 3 } + fadeIn(tween(180)),
                 exit = slideOutVertically(tween(200)) { it / 4 } + fadeOut(tween(160)),
             ) {
-                SettingsScreen(state, controller, onClose = { showSettings = false })
+                SettingsScreen(state, controller, onClose = { showSettings = false }, atLocation = settingsAtLocation)
             }
             val offer = state.incomingOffer
             // Matched by certificate, never by name: a sender can claim any name.
@@ -581,7 +587,7 @@ private fun Card(modifier: Modifier = Modifier, radius: Int = 24, content: @Comp
 }
 
 @Composable
-private fun SendTab(state: UiState, controller: TransferController, onPick: () -> Unit, onPickFolder: () -> Unit) {
+private fun SendTab(state: UiState, controller: TransferController, onPick: () -> Unit, onPickFolder: () -> Unit, onLocationSettings: () -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp).contentColumn(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -590,7 +596,8 @@ private fun SendTab(state: UiState, controller: TransferController, onPick: () -
         // 26 · 11: the newest photos, a tap chooses or unchooses one.
         RecentPhotosStrip(state.selectedFiles.takeIf { state.doneTitle == null }.orEmpty(), enabled = choosing, controller::originalUri, controller::toggleRecentPhoto)
         FilesCard(state.selectedFiles, enabled = !state.busy && state.doneTitle == null, onPick, controller::clearSelection,
-            controller::removeSelected, controller::removeSelectedFolder)
+            controller::removeSelected, controller::removeSelectedFolder,
+            note = state.leftOutNote, onCloseNote = controller::closeLeftOutNote, onLocationSettings = onLocationSettings)
         state.contactDraft?.let { ContactDraftCard(it, state.contactDraftComplete, controller) }
         com.fastshare.android.tap.TapToShare(state)
         AnimatedVisibility(state.selectedFiles.isEmpty() && !state.busy) {
@@ -695,10 +702,13 @@ private fun pressScale(source: MutableInteractionSource): Float {
 internal fun FilesCard(
     files: List<SelectedFile>, enabled: Boolean, onPick: () -> Unit, onClear: () -> Unit,
     onRemove: (android.net.Uri) -> Unit = {}, onRemoveFolder: (String) -> Unit = {},
+    note: com.fastshare.android.model.LeftOutNote? = null, onCloseNote: () -> Unit = {}, onLocationSettings: () -> Unit = {},
 ) {
     val source = remember { MutableInteractionSource() }
-    Card(Modifier.scale(pressScale(source)).clickable(source, null, enabled = enabled, onClick = onPick)) {
-        Crossfade(files.isEmpty(), label = "files") { empty ->
+    Card(Modifier.scale(pressScale(source))) {
+      Column(Modifier.fillMaxWidth()) {
+        // Only the files part opens the picker: a tap on the note never does.
+        Crossfade(files.isEmpty(), Modifier.clickable(source, null, enabled = enabled, onClick = onPick), label = "files") { empty ->
             Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (empty) {
                     // So narrow (for the text size) that the box would squeeze "Choose files" into broken words: the words keep the room.
@@ -744,6 +754,46 @@ internal fun FilesCard(
                 }
             }
         }
+        // 27 · 3: photos or videos left out for their location; stays until closed or new files are chosen.
+        // The last note shown, kept (outside composition, no state write) so it can fade out after it is closed.
+        val last = remember { arrayOfNulls<com.fastshare.android.model.LeftOutNote>(1) }
+        SideEffect { if (note != null) last[0] = note }
+        AnimatedVisibility(note != null, enter = fadeIn(tween(200)) + expandVertically(), exit = fadeOut(tween(160)) + shrinkVertically()) {
+            (note ?: last[0])?.let { LeftOutNoteBox(it, onCloseNote, onLocationSettings, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) }
+        }
+      }
+    }
+}
+
+/** Design 27 · 3: amber note inside the files card, saying which photos or videos were left out and why. */
+@Composable
+internal fun LeftOutNoteBox(note: com.fastshare.android.model.LeftOutNote, onClose: () -> Unit, onLocationSettings: () -> Unit, modifier: Modifier = Modifier) {
+    val amber = Color(0xFFFFB547)
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier.fillMaxWidth().heightIn(min = 92.dp).clip(shape).background(amber.copy(alpha = 0.14f))
+            .border(1.dp, amber.copy(alpha = 0.45f), shape),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 14.dp, end = 40.dp, bottom = 12.dp)) {
+            Box(Modifier.size(28.dp).clip(CircleShape).background(amber), contentAlignment = Alignment.Center) {
+                Text("!", color = Color(0xFF111318), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, lineHeight = 16.sp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(note.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 19.sp)
+                Text(note.body, color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 17.sp,
+                    modifier = Modifier.padding(top = 2.dp))
+                Text(
+                    "Location settings", color = Color(0xFFFFC877), fontWeight = FontWeight.Bold, fontSize = 13.sp, lineHeight = 17.sp,
+                    modifier = Modifier.padding(top = 3.dp).clip(RoundedCornerShape(6.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onLocationSettings),
+                )
+            }
+        }
+        Box(
+            Modifier.align(Alignment.TopEnd).size(48.dp).clip(CircleShape).clickable(onClick = onClose)
+                .semantics { contentDescription = "Close" },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Glyphs.Close, null, Modifier.size(12.dp), tint = Color.White.copy(alpha = 0.7f)) }
     }
 }
 
