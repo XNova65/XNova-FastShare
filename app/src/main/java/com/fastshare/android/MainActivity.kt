@@ -135,6 +135,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -495,14 +496,19 @@ private val TabGlyphs = listOf(Glyphs.Send, Glyphs.Receive, Glyphs.Clock)
  * gets a thin capsule instead, icon and label on one line, so it keeps room for content.
  */
 @Composable
-private fun TabBar(tab: Int, onTab: (Int) -> Unit, layout: ScreenLayout, modifier: Modifier = Modifier) {
+internal fun TabBar(tab: Int, onTab: (Int) -> Unit, layout: ScreenLayout, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val thin = layout.thinBottomBar
     Box(
         modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = if (thin) 6.dp else 12.dp),
         contentAlignment = Alignment.Center,
     ) {
+        // The glass itself takes every touch, its rim and the gaps between tabs included, so a tap there never reaches
+        // the card scrolled under it: being hit is enough, as Compose then gives the touch to no sibling below. It
+        // consumes nothing, so a tab's own tap is never cancelled by a slight finger move. The margins around the
+        // capsule (this Box's padding) still let touches through.
         val capsule = Modifier.widthIn(max = ScreenLayout.CONTENT_MAX_DP.dp).fillMaxWidth().glass(CircleShape)
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
         if (thin) {
             Row(capsule.padding(horizontal = 6.dp, vertical = 3.dp).selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
                 TabNames.forEachIndexed { i, name ->
@@ -551,9 +557,9 @@ private fun TabBar(tab: Int, onTab: (Int) -> Unit, layout: ScreenLayout, modifie
                     ) {
                         Icon(TabGlyphs[i], null, Modifier.size(24.dp), tint = if (selected) Color(0xFF101830) else colors.onSurfaceVariant)
                     }
-                    Text(name, Modifier.padding(top = 4.dp), color = if (selected) Color.White else colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1, softWrap = false)
+                    // Shrinks to fit its tab rather than run under the next one or the rim (a narrow phone with large text).
+                    FitText(name, 12.sp, Modifier.padding(start = 4.dp, top = 4.dp, end = 4.dp), color = if (selected) Color.White else colors.onSurfaceVariant,
+                        weight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
                 }
             }
         }
