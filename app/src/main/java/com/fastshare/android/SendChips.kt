@@ -74,7 +74,7 @@ private object ChipGlyphs {
     }.build()
 
     val Folder = build("folder", "M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z")
-    val Person = build("person", "M12 12a3.8 3.8 0 1 0 0-7.6 3.8 3.8 0 0 0 0 7.6Z", "M4.5 20a7.5 7.5 0 0 1 15 0")
+    val Person = build("person", "M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z", "M5 20.5a7 7 0 0 1 14 0")
     val Clipboard = build(
         "clipboard", "M9 4.5H7.5a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V6.5a2 2 0 0 0-2-2H15",
         "M10 3h4a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z", "M9 11h6", "M9 15h4",
@@ -96,9 +96,11 @@ fun SendChipsRow(chips: List<SendChip>, onTap: (SendChip) -> Unit, modifier: Mod
     // pills read as a set; it starts again from 14 sp whenever the row's width or its pills change.
     var room by remember { mutableIntStateOf(-1) }
     var shown by remember(chips, room) { mutableStateOf(14.sp) }
-    // Drawn only once every pill fits at this size, so no frame shows a label cut part way through shrinking.
-    val fitted = remember(chips, room, shown) { mutableStateMapOf<SendChip, Boolean>() }
-    val ready = fitted.size == chips.size
+    // The size each pill's label last fitted at. Keyed on the size itself rather than cleared when it changes, so a
+    // layout done at an older size (or a lambda from an earlier composition) can never count: the labels are drawn
+    // only once every pill fits at the size now shown, and no frame shows one cut part way through shrinking.
+    val fitted = remember(chips, room) { mutableStateMapOf<SendChip, Float>() }
+    val ready = chips.all { fitted[it] == shown.value }
     Row(modifier.fillMaxWidth().onSizeChanged { room = it.width }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         chips.forEach { chip ->
             Row(
@@ -118,8 +120,12 @@ fun SendChipsRow(chips: List<SendChip>, onTap: (SendChip) -> Unit, modifier: Mod
                     // Clipped (unseen) while still shrinking, as an ellipsis would hide that it doesn't fit.
                     maxLines = 1, softWrap = false, overflow = if (shown.value > MIN_LABEL_SP) TextOverflow.Clip else TextOverflow.Ellipsis,
                     onTextLayout = { layout ->
-                        if (layout.hasVisualOverflow && shown.value > MIN_LABEL_SP) shown = (shown.value * 0.92f).coerceAtLeast(MIN_LABEL_SP).sp
-                        else fitted[chip] = true
+                        // Shrinks from the size this label was laid out at, so several labels overflowing in one pass
+                        // step down once together instead of compounding.
+                        val laidOut = layout.layoutInput.style.fontSize.value
+                        if (layout.hasVisualOverflow && laidOut > MIN_LABEL_SP) {
+                            shown = minOf(shown.value, laidOut * 0.92f).coerceAtLeast(MIN_LABEL_SP).sp
+                        } else fitted[chip] = laidOut
                     },
                 )
             }
