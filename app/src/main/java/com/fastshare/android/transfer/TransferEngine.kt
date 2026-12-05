@@ -263,7 +263,7 @@ fun selectedFile(context: Context, uri: Uri): SelectedFile {
     var name = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.contains('.') } ?: "shared-file"
     var size = local?.takeIf { it.isFile }?.length() ?: 0L
     var sizeKnown = local?.isFile == true
-    var mime = context.contentResolver.getType(uri)
+    var mime = OtherAppFiles.type(context, uri)
         ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
         ?: "application/octet-stream"
     val projection = arrayOf(
@@ -271,7 +271,7 @@ fun selectedFile(context: Context, uri: Uri): SelectedFile {
         MediaStore.MediaColumns.SIZE,
         MediaStore.MediaColumns.MIME_TYPE,
     )
-    context.contentResolver.query(uri, projection, null, null, null)?.use { cursor: Cursor ->
+    OtherAppFiles.query(context, uri, projection)?.use { cursor: Cursor ->
         if (cursor.moveToFirst()) {
             cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME).takeIf { it >= 0 }
                 ?.let { name = cursor.getString(it) ?: name }
@@ -305,7 +305,7 @@ fun safeFolder(folder: String?): String? {
 
 /** Reads a file's size directly when its app did not report one. */
 fun measuredSize(context: Context, uri: Uri): Long? = runCatching {
-    context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize.takeIf { size -> size >= 0 } }
+    OtherAppFiles.openFile(context, uri)?.use { it.statSize.takeIf { size -> size >= 0 } }
 }.getOrNull()
 
 /** Right-to-left and other direction controls redraw a name ("invoice" + U+202E + "fdp.exe" reads "invoiceexe.pdf"). Shown as "_". */

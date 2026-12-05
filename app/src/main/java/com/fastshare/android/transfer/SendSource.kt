@@ -15,6 +15,6 @@ object SendSource {
 
     fun open(context: Context, file: SelectedFile): InputStream =
         gate?.invoke(context, file)
-            ?: context.contentResolver.openInputStream(file.uri)
+            ?: OtherAppFiles.openInput(context, file.uri)
             ?: throw FileNotFoundException("Could not open ${file.name}")
 }

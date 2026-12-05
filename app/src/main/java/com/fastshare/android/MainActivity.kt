@@ -654,6 +654,7 @@ private fun SendTab(
         val active = state.activeDeviceId != null
         DetailsCard(state.transfer?.takeIf { !it.receiving && active }, state.viaDirectLink)
         DoneLine(state.doneTitle?.takeIf { active }, state.turboSummary)
+        FetchingLine(state.fetching)
         ErrorLine(listOfNotNull(state.error, state.addedNotice).joinToString("\n").ifEmpty { null })
         state.waitingShares.forEach { share -> WaitingShareRow(share, controller) }
         state.unsentNotice?.let { UnsentRow(it, controller) }
@@ -1311,6 +1312,15 @@ private fun DoneLine(title: String?, summary: String?) {
 private fun ErrorLine(error: String?) {
     AnimatedVisibility(error != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
         Text(error.orEmpty(), color = MaterialTheme.colorScheme.error, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(horizontal = 4.dp))
+    }
+}
+
+/** Chosen files being downloaded from a cloud app first: one quiet line, like the error line but not in its colour. */
+@Composable
+private fun FetchingLine(text: String?) {
+    AnimatedVisibility(text != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+        Text(text.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 20.sp,
+            modifier = Modifier.padding(horizontal = 4.dp))
     }
 }
 

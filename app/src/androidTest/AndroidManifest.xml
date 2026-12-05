@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- A stand-in for a cloud app (Jio Cloud) in its own process, which stops while FastShare reads from it. -->
+        <provider
+            android:name="com.fastshare.android.StoppingCloudProvider"
+            android:authorities="fastshare.test.stoppingcloud"
+            android:process=":stoppingcloud"
+            android:exported="true" />
+    </application>
+</manifest>

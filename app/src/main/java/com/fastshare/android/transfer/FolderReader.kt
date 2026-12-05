@@ -27,7 +27,7 @@ object FolderReader {
             DocumentsContract.Document.COLUMN_SIZE,
         )
         val subfolders = ArrayList<Pair<String, String>>()
-        context.contentResolver.query(children, projection, null, null, null)?.use { cursor ->
+        OtherAppFiles.query(context, children, projection)?.use { cursor ->
             while (cursor.moveToNext() && out.size < MAX_FILES) {
                 val id = cursor.getString(0) ?: continue
                 val name = safeFileName(cursor.getString(1) ?: "shared-file")
@@ -51,7 +51,7 @@ object FolderReader {
     }
 
     private fun displayName(context: Context, uri: Uri): String? = runCatching {
-        context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+        OtherAppFiles.query(context, uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME))
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
     }.getOrNull()
 }
