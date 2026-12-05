@@ -8,6 +8,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
+import android.provider.DocumentsContract
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -53,10 +54,27 @@ object OtherAppFiles {
         provider.applicationInfo.loadLabel(pm).toString().ifBlank { null }
     }.getOrNull() ?: "The app that has this file"
 
-    /** Like ContentResolver.openInputStream. */
-    fun openInput(context: Context, uri: Uri): InputStream? {
+    /** Like ContentResolver.openInputStream; [type] asks a virtual document for that kind of file ([exportFor]). */
+    fun openInput(context: Context, uri: Uri, type: String = "*/*"): InputStream? {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) return context.contentResolver.openInputStream(uri)
-        return openAsset(context, uri)?.createInputStream()
+        return openAsset(context, uri, type)?.createInputStream()
+    }
+
+    /** The real file a virtual document (Google Docs, Sheets, Slides) is downloaded as: its type and extension. */
+    class Export(val mimeType: String, val extension: String)
+
+    /** How to download [uri] if it is a virtual document, or null for an ordinary file. */
+    fun exportFor(context: Context, uri: Uri): Export? {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT || !DocumentsContract.isDocumentUri(context, uri)) return null
+        val flags = runCatching {
+            query(context, uri, arrayOf(DocumentsContract.Document.COLUMN_FLAGS))
+                ?.use { if (it.moveToFirst() && !it.isNull(0)) it.getInt(0) else 0 } ?: 0
+        }.getOrDefault(0)
+        if (flags and DocumentsContract.Document.FLAG_VIRTUAL_DOCUMENT == 0) return null
+        val offered = withApp(context, uri) { it.getStreamTypes(uri, "*/*") }?.toList().orEmpty()
+        val type = CloudExport.pick(offered) ?: throw FileNotFoundException("This file can't be downloaded as a regular file")
+        val extension = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type) ?: "bin"
+        return Export(type, extension)
     }
 
     /** Like ContentResolver.openFileDescriptor(uri, "r"): only a whole file, never part of one. */
@@ -80,9 +98,9 @@ object OtherAppFiles {
         return runCatching { withApp(context, uri) { it.getType(uri) } }.getOrNull()
     }
 
-    private fun openAsset(context: Context, uri: Uri): AssetFileDescriptor? =
+    private fun openAsset(context: Context, uri: Uri, type: String = "*/*"): AssetFileDescriptor? =
         // "r" is what ContentResolver.openAssetFileDescriptor asks for, as a file of any type.
-        withApp(context, uri) { it.openTypedAssetFileDescriptor(uri, "*/*", null) }
+        withApp(context, uri) { it.openTypedAssetFileDescriptor(uri, type, null) }
 
     private inline fun <T> withApp(context: Context, uri: Uri, read: (ContentProviderClient) -> T): T {
         val client = context.contentResolver.acquireUnstableContentProviderClient(uri)
@@ -115,10 +133,11 @@ object OtherAppFiles {
      * [expected] is the size the app gave, or null: a copy that ends short of it (the app stopped and its pipe just
      * closed) is an error, never a smaller file sent as if whole.
      */
-    fun download(context: Context, uri: Uri, into: File, expected: Long? = null, progress: (Long) -> Unit = {}): Long {
+    fun download(context: Context, uri: Uri, into: File, expected: Long? = null, type: String = "*/*",
+                 progress: (Long) -> Unit = {}): Long {
         into.parentFile?.mkdirs()
         try {
-            val input = openInput(context, uri) ?: throw FileNotFoundException("Couldn't open the file")
+            val input = openInput(context, uri, type) ?: throw FileNotFoundException("Couldn't open the file")
             var copied = 0L
             input.use { from ->
                 into.outputStream().use { to ->

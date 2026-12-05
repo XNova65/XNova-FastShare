@@ -1498,18 +1498,27 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
         var shown = -1L
         try {
             for (file in cloud) {
-                val into = OtherAppFiles.downloadFile(context, file.name)
+                // A Google Docs, Sheets or Slides file is downloaded as a real file (an Office file or a PDF); the size
+                // its app gave is the document's, not the export's, so it isn't held to it.
+                val export = runCatching { OtherAppFiles.exportFor(context, file.uri) }
+                val into = OtherAppFiles.downloadFile(context,
+                    export.getOrNull()?.let { com.fastshare.android.transfer.CloudExport.nameFor(file.name, it.extension) } ?: file.name)
                 runCatching {
-                    OtherAppFiles.download(context, file.uri, into, expected = file.size.takeIf { file.sizeKnown && it > 0 }) { copied ->
+                    val asked = export.getOrThrow()
+                    OtherAppFiles.download(context, file.uri, into,
+                        expected = file.size.takeIf { asked == null && file.sizeKnown && it > 0 },
+                        type = asked?.mimeType ?: "*/*") { copied ->
                         // Whole percents when every size is known, otherwise megabytes so far.
-                        val now = if (sized) (before + copied) * 100 / total else (before + copied) / 1_000_000
+                        val now = if (sized) minOf(99L, (before + copied) * 100 / total) else (before + copied) / 1_000_000
                         if (now != shown) {
                             shown = now
                             _state.update { it.copy(fetching = if (sized) "$title $now%" else "$title $now MB") }
                         }
                     }
                 }.onSuccess { size ->
-                    done[file.uri] = file.copy(uri = Uri.fromFile(into), size = size, sizeKnown = true)
+                    val asked = export.getOrNull()
+                    done[file.uri] = file.copy(uri = Uri.fromFile(into), name = into.name, size = size, sizeKnown = true,
+                        mimeType = asked?.mimeType ?: file.mimeType)
                     before += size
                 }.onFailure { error ->
                     AppLog.w("Couldn't download a chosen file from a cloud app", error)
