@@ -41,8 +41,23 @@ public class NetSpeedTests
     public void ACounterThatWentBackwardsIsZero() => Assert.Equal(0, NetSpeed.Rate(5_000, 100, 1));
 
     private static AdapterReading Reading(string id, long sent, long received,
-        OperationalStatus status = OperationalStatus.Up, NetworkInterfaceType type = NetworkInterfaceType.Ethernet) =>
-        new(id, status, type, sent, received);
+        OperationalStatus status = OperationalStatus.Up, NetworkInterfaceType type = NetworkInterfaceType.Ethernet,
+        bool hasAddress = true) =>
+        new(id, status, type, sent, received, hasAddress);
+
+    [Fact]
+    public void DriverLayersWithoutAnAddressAreNotCountedAgain()
+    {
+        // Seen on a Windows PC with .NET 10: the Wi-Fi adapter is listed six times, itself plus five filter layers
+        // (QoS, WFP, VirtualBox...) with the same counters and no IP address. Only the adapter itself counts.
+        var counted = NetSpeed.Counted([
+            Reading("wifi", 10, 20, type: NetworkInterfaceType.Wireless80211),
+            Reading("wifi-qos", 10, 20, type: NetworkInterfaceType.Wireless80211, hasAddress: false),
+            Reading("wifi-wfp", 10, 20, type: NetworkInterfaceType.Wireless80211, hasAddress: false),
+            Reading("wan-miniport", 5, 5, hasAddress: false),
+        ]);
+        Assert.Equal(["wifi"], counted.Keys);
+    }
 
     [Fact]
     public void OnlyAdaptersThatAreUpAndNotLoopbackOrTunnelAreCounted()

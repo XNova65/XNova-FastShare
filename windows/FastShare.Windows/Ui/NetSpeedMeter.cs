@@ -100,7 +100,7 @@ public sealed class NetSpeedMeter : Window
         }
     }
 
-    /// <summary>Up and down byte counters of every network interface that is up, except loopback and tunnels.</summary>
+    /// <summary>Up and down byte counters of every network adapter that is up and has an address, except loopback and tunnels.</summary>
     private static Dictionary<string, (long Sent, long Received)> Counters()
     {
         var readings = new List<AdapterReading>();
@@ -110,8 +110,10 @@ public sealed class NetSpeedMeter : Window
             try
             {
                 // The IP statistics use 64-bit counters (the IPv4 ones wrap every 4 GB).
+                // Filter layers on an adapter have no address and repeat its counters: skipped before reading them.
+                if (adapter.GetIPProperties().UnicastAddresses.Count == 0) continue;
                 var statistics = adapter.GetIPStatistics();
-                readings.Add(new AdapterReading(adapter.Id, adapter.OperationalStatus, adapter.NetworkInterfaceType, statistics.BytesSent, statistics.BytesReceived));
+                readings.Add(new AdapterReading(adapter.Id, adapter.OperationalStatus, adapter.NetworkInterfaceType, statistics.BytesSent, statistics.BytesReceived, HasAddress: true));
             }
             catch (NetworkInformationException) { }
         }
