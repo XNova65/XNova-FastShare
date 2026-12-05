@@ -60,6 +60,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1433,18 +1434,30 @@ private fun ScannerScreen(onOffer: (TurboOffer) -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         TurboScanner(Modifier.fillMaxSize(), onOffer)
-        // The aiming frame sits in the camera area above the sheet, never on it: the reader looks at the whole
-        // picture, so this only shows where to point. It shrinks on short screens, down to 160 dp.
-        Column(Modifier.fillMaxSize()) {
-            androidx.compose.foundation.layout.BoxWithConstraints(
-                Modifier.weight(1f).fillMaxWidth().statusBarsPadding().padding(16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                val side = minOf(248.dp, maxWidth, maxHeight).coerceAtLeast(160.dp)
-                ViewfinderCorners(Modifier.size(side))
+        // The aiming frame sits in the camera area beside or above the sheet, never on it: the reader looks at the
+        // whole picture, so the frame only shows where to point, and it shrinks to whatever room there is.
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+            if (maxWidth > maxHeight && maxWidth >= 480.dp) {
+                // Sideways: the camera on the start side, the instructions in a solid panel on the end side.
+                Row(Modifier.fillMaxSize()) {
+                    AimingArea(Modifier.weight(1f).fillMaxHeight().statusBarsPadding().navigationBarsPadding())
+                    ScannerSheet(onClose, Modifier.widthIn(max = 400.dp).fillMaxWidth(0.48f).fillMaxHeight(), sideways = true)
+                }
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    AimingArea(Modifier.weight(1f).fillMaxWidth().statusBarsPadding())
+                    ScannerSheet(onClose, Modifier.fillMaxWidth().heightIn(max = 520.dp), sideways = false)
+                }
             }
-            ScannerSheet(onClose)
         }
+    }
+}
+
+@Composable
+private fun AimingArea(modifier: Modifier) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.padding(16.dp), contentAlignment = Alignment.Center) {
+        val side = minOf(248.dp, maxWidth, maxHeight)
+        if (side >= 48.dp) ViewfinderCorners(Modifier.size(side))
     }
 }
 
@@ -1465,11 +1478,13 @@ private fun ViewfinderCorners(modifier: Modifier) {
 }
 
 @Composable
-private fun ScannerSheet(onClose: () -> Unit) {
+private fun ScannerSheet(onClose: () -> Unit, modifier: Modifier, sideways: Boolean) {
+        val shape = if (sideways) RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp) else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        // Solid, so the camera picture never shows through the text (the theme's colour is see-through).
         Column(
-            Modifier.fillMaxWidth().heightIn(max = 520.dp).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerLowest).verticalScroll(rememberScrollState())
-                .navigationBarsPadding().padding(24.dp),
+            modifier.clip(shape).background(Color.Black).background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                .verticalScroll(rememberScrollState())
+                .then(if (sideways) Modifier.statusBarsPadding() else Modifier).navigationBarsPadding().padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text("Scan a FastShare code", fontWeight = FontWeight.Bold, fontSize = 20.sp)
