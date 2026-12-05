@@ -79,6 +79,8 @@ private const val QR_LOG_TAG = "FastShareQr"
 private class FrameBuffer {
     var bytes = ByteArray(0)
     val scratch = QrScratch()
+    /** Whether a code that isn't FastShare's was already logged for this scanner, so it is logged once. */
+    var warned = false
 }
 
 private fun analyze(
@@ -104,7 +106,12 @@ private fun analyze(
             Log.d(QR_LOG_TAG, "QR frame ${image.width}x${image.height}: ${(System.nanoTime() - start) / 1_000_000} ms, ${if (text != null) "read" else "none"}")
         }
         if (text == null) return
-        val offer = TurboOffer.parse(text) ?: return
+        val offer = TurboOffer.parse(text)
+        if (offer == null) {
+            // Read, but not a FastShare code (or one this version can't use). Only its length is logged, never its text.
+            if (!frame.warned) { frame.warned = true; com.fastshare.android.AppLog.w("Scanner: read a code that isn't a FastShare code (${text.length} chars)") }
+            return
+        }
         if (delivered.compareAndSet(false, true)) onOffer(offer)
     } catch (_: RuntimeException) {
         // A bad frame is skipped; the next one comes a moment later.
