@@ -1433,7 +1433,24 @@ private fun ScannerScreen(onOffer: (TurboOffer) -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         TurboScanner(Modifier.fillMaxSize(), onOffer)
-        Canvas(Modifier.size(248.dp).align(Alignment.Center)) {
+        // The aiming frame sits in the camera area above the sheet, never on it: the reader looks at the whole
+        // picture, so this only shows where to point. It shrinks on short screens, down to 160 dp.
+        Column(Modifier.fillMaxSize()) {
+            androidx.compose.foundation.layout.BoxWithConstraints(
+                Modifier.weight(1f).fillMaxWidth().statusBarsPadding().padding(16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val side = minOf(248.dp, maxWidth, maxHeight).coerceAtLeast(160.dp)
+                ViewfinderCorners(Modifier.size(side))
+            }
+            ScannerSheet(onClose)
+        }
+    }
+}
+
+@Composable
+private fun ViewfinderCorners(modifier: Modifier) {
+        Canvas(modifier) {
             val l = 44.dp.toPx()
             val r = 20.dp.toPx()
             val s = this.size.width
@@ -1445,9 +1462,14 @@ private fun ScannerScreen(onOffer: (TurboOffer) -> Unit, onClose: () -> Unit) {
             }
             drawPath(corners, Color.White, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round))
         }
+}
+
+@Composable
+private fun ScannerSheet(onClose: () -> Unit) {
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerLowest).navigationBarsPadding().padding(24.dp),
+            Modifier.fillMaxWidth().heightIn(max = 520.dp).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest).verticalScroll(rememberScrollState())
+                .navigationBarsPadding().padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text("Scan a FastShare code", fontWeight = FontWeight.Bold, fontSize = 20.sp)
@@ -1457,7 +1479,6 @@ private fun ScannerScreen(onOffer: (TurboOffer) -> Unit, onClose: () -> Unit) {
                 fontSize = 14.sp, lineHeight = 20.sp)
             QuietButton("Cancel", onClose)
         }
-    }
 }
 
 private fun timeLeft(transfer: TransferProgress): String? {
