@@ -1,5 +1,6 @@
 package com.fastshare.android
 
+import com.fastshare.android.transfer.OtherAppFiles
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -1089,15 +1090,22 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             }
             // Files that may have to wait (a send runs, or the phone is busy) keep their access while they do.
             if (addedFiles.waiting != null || _state.value.busy) sharedGrants.hold(fleeting).forEach { SharedFilesService.hold(context, it) }
-            val readable = uris.mapNotNull { uri ->
+            var stoppedApp: String? = null
+            val found = uris.mapNotNull { uri ->
                 runCatching {
                     resolveSize(context, selectedFile(context, uri))
-                }.onFailure { AppLog.w("Couldn't read a chosen file", it) }.getOrNull()
+                }.onFailure {
+                    AppLog.w("Couldn't read a chosen file", it)
+                    if (it is com.fastshare.android.transfer.OtherAppFiles.AppStopped) stoppedApp = it.app
+                }.getOrNull()
             }
+            val fetched = downloadFromClouds(context, found)
+            val readable = fetched.files
             val cleaned = withoutLocation(context, readable)
             val selected = cleaned.files
             val unreadable = uris.size - readable.size
-            val notice = if (unreadable > 0) "FastShare couldn't read $unreadable of the chosen files." else null
+            val notice = fetched.problem ?: stoppedApp?.let { stoppedMessage(it, unreadable) }
+                ?: if (unreadable > 0) "FastShare couldn't read $unreadable of the chosen files." else null
             // Read once: asking clears the "no space" reason.
             val leftOut = locationNote(cleaned)
             if (selected.isEmpty()) {
@@ -1105,10 +1113,9 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 if (addedFiles.waiting != null) noteLeftOut(com.fastshare.android.model.LeftOutNote.unreadable(uris.size, leftOut), leftOut)
                 else {
                     // Every chosen file was left out: the note shows on its own (this choice's, in place of any older one).
-                    if (leftOut != null) {
-                        setLeftOutNote(com.fastshare.android.model.LeftOutNote.Event.Chosen(leftOut))
-                        if (notice != null) _state.update { it.copy(error = notice) }
-                    }
+                    if (leftOut != null) setLeftOutNote(com.fastshare.android.model.LeftOutNote.Event.Chosen(leftOut))
+                    // Said even with no note: nothing chosen and no word why looked like choosing didn't work at all.
+                    if (notice != null) _state.update { it.copy(error = notice) }
                 }
             }
             else {
@@ -1423,14 +1430,15 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
                 _state.update { it.copy(error = "Choose a folder with up to 10,000 files") }
             } else {
                 // A file that can't be read is left out (and said so) rather than stopping the whole folder.
-                val readable = files.mapNotNull { file -> runCatching { resolveSize(context, file) }.getOrNull() }
-                if (readable.isEmpty()) _state.update { it.copy(error = "FastShare couldn't read the files in that folder") }
+                val fetched = downloadFromClouds(context, files.mapNotNull { file -> runCatching { resolveSize(context, file) }.getOrNull() })
+                val readable = fetched.files
+                if (readable.isEmpty()) _state.update { it.copy(error = fetched.problem ?: "FastShare couldn't read the files in that folder") }
                 else {
                     // Folder photos are not cleaned (a folder can hold thousands): said plainly while the switch is on.
                     val keepsLocation = !_state.value.sendLocation && readable.any { com.fastshare.android.model.PhotoPrivacy.isCleanable(it.name, it.mimeType) }
                     val aside = if (keepsLocation) com.fastshare.android.model.PhotoPrivacy.FOLDER_NOTICE else null
                     applySelection(readable, notice = listOfNotNull(
-                        if (readable.size < files.size) "Left out ${files.size - readable.size} files FastShare couldn't read." else null,
+                        fetched.problem ?: if (readable.size < files.size) "Left out ${files.size - readable.size} files FastShare couldn't read." else null,
                         aside,
                     ).joinToString(" ").ifEmpty { null }, unreadable = files.size - readable.size, aside = aside)
                 }
@@ -1443,12 +1451,13 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
      * resort, the file is copied into private storage first so it can still be sent and verified.
      */
     private fun resolveSize(context: Context, file: SelectedFile): SelectedFile {
-        if (file.sizeKnown) return file
+        // A file in a cloud is downloaded whole before it goes (downloadFromClouds), which measures it.
+        if (file.sizeKnown || !com.fastshare.android.transfer.OtherAppFiles.isOnThisPhone(context, file.uri)) return file
         measuredSize(context, file.uri)?.let { return file.copy(size = it, sizeKnown = true) }
         return runCatching {
             val directory = java.io.File(context.cacheDir, "shared/${UUID.randomUUID()}").apply { mkdirs() }
             val copy = java.io.File(directory, file.name)
-            requireNotNull(context.contentResolver.openInputStream(file.uri)).use { input ->
+            requireNotNull(com.fastshare.android.transfer.OtherAppFiles.openInput(context, file.uri)).use { input ->
                 copy.outputStream().use { output -> input.copyTo(output, 1024 * 1024) }
             }
             file.copy(uri = Uri.fromFile(copy), size = copy.length(), sizeKnown = true)
@@ -1456,6 +1465,76 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             // Nothing could be read at all: say so now instead of showing "0 B" and failing at send.
             throw java.io.IOException("Couldn't read ${file.name}", error)
         }
+    }
+
+    /** The chosen files after [downloadFromClouds]; [problem] says why some are missing, or null. */
+    private class Fetched(val files: List<SelectedFile>, val problem: String?)
+
+    private fun stoppedMessage(app: String, count: Int): String =
+        "$app stopped while FastShare was getting ${if (count == 1) "a file" else "$count files"} from it. Choose ${if (count == 1) "it" else "them"} again."
+
+    /**
+     * Files in a cloud (Jio Cloud, Google Drive, Google Photos...) are downloaded into FastShare's own storage first, then
+     * sent from there, so a send never depends on the cloud app staying up. Files already on this phone are kept as they
+     * are. "Downloading 2 files from Jio Cloud… 40%" shows meanwhile. A file that can't be downloaded is left out.
+     */
+    private fun downloadFromClouds(context: Context, files: List<SelectedFile>): Fetched {
+        val cloud = files.filterNot { OtherAppFiles.isOnThisPhone(context, it.uri) }
+        if (cloud.isEmpty()) return Fetched(files, null)
+        val app = OtherAppFiles.appName(context, cloud.first().uri)
+        val sized = cloud.all { it.sizeKnown && it.size > 0 }
+        val total = if (sized) cloud.sumOf { it.size } else 0L
+        val count = if (cloud.size == 1) "a file" else "${cloud.size} files"
+        if (sized && total > context.cacheDir.usableSpace - 200L * 1024 * 1024) {
+            return Fetched(files - cloud.toSet(), "There isn't enough space on this phone to download $count from $app first.")
+        }
+        val title = "Downloading $count from $app…"
+        _state.update { it.copy(fetching = title) }
+        AppLog.i("Phase: downloading ${cloud.size} file(s) from a cloud app first")
+        val done = HashMap<Uri, SelectedFile>()
+        var stopped = 0
+        var failed = 0
+        var before = 0L
+        var shown = -1L
+        try {
+            for (file in cloud) {
+                // A Google Docs, Sheets or Slides file is downloaded as a real file (an Office file or a PDF); the size
+                // its app gave is the document's, not the export's, so it isn't held to it.
+                val export = runCatching { OtherAppFiles.exportFor(context, file.uri) }
+                val into = OtherAppFiles.downloadFile(context,
+                    export.getOrNull()?.let { com.fastshare.android.transfer.CloudExport.nameFor(file.name, it.extension) } ?: file.name)
+                runCatching {
+                    val asked = export.getOrThrow()
+                    OtherAppFiles.download(context, file.uri, into,
+                        expected = file.size.takeIf { asked == null && file.sizeKnown && it > 0 },
+                        type = asked?.mimeType ?: "*/*") { copied ->
+                        // Whole percents when every size is known, otherwise megabytes so far.
+                        val now = if (sized) minOf(99L, (before + copied) * 100 / total) else (before + copied) / 1_000_000
+                        if (now != shown) {
+                            shown = now
+                            _state.update { it.copy(fetching = if (sized) "$title $now%" else "$title $now MB") }
+                        }
+                    }
+                }.onSuccess { size ->
+                    val asked = export.getOrNull()
+                    done[file.uri] = file.copy(uri = Uri.fromFile(into), name = into.name, size = size, sizeKnown = true,
+                        mimeType = asked?.mimeType ?: file.mimeType)
+                    before += size
+                }.onFailure { error ->
+                    AppLog.w("Couldn't download a chosen file from a cloud app", error)
+                    if (error is OtherAppFiles.AppStopped) stopped++ else failed++
+                    before += file.size
+                }
+            }
+        } finally {
+            _state.update { it.copy(fetching = null) }
+        }
+        val problem = when {
+            stopped > 0 -> stoppedMessage(app, stopped + failed)
+            failed > 0 -> "FastShare couldn't download ${if (failed == 1) "a file" else "$failed files"} from $app."
+            else -> null
+        }
+        return Fetched(files.mapNotNull { if (OtherAppFiles.isOnThisPhone(context, it.uri)) it else done[it.uri] }, problem)
     }
 
     /** [files] wait in line for [target]; [notice] says what for. */
@@ -1685,7 +1764,10 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
     private fun dropUnusedCopies() {
         selectionWorker.execute {
             val s = _state.value
-            if (!s.busy && !s.cleaningPhotos) locationCopies.deleteUnused(inUse(s.selectedFiles))
+            if (!s.busy && !s.cleaningPhotos) {
+                locationCopies.deleteUnused(inUse(s.selectedFiles))
+                appContext?.let { com.fastshare.android.transfer.OtherAppFiles.deleteUnusedDownloads(it, inUse(s.selectedFiles)) }
+            }
         }
     }
 
@@ -1747,7 +1829,7 @@ class TransferController private constructor() : LanServerCallbacks, LanClientCa
             com.fastshare.android.model.LocationSetting.Open.WithLocation -> withLocation(context, file)?.let { return it }
             com.fastshare.android.model.LocationSetting.Open.AsItIs -> Unit
         }
-        return context.contentResolver.openInputStream(file.uri) ?: throw java.io.FileNotFoundException("Could not open ${file.name}")
+        return com.fastshare.android.transfer.OtherAppFiles.openInput(context, file.uri) ?: throw java.io.FileNotFoundException("Could not open ${file.name}")
     }
 
     /**

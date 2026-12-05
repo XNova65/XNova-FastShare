@@ -112,6 +112,8 @@ data class UiState(
     val sending: Boolean = false,
     val transfer: TransferProgress? = null,
     val error: String? = null,
+    /** Chosen files being downloaded from a cloud app before they can go, such as "Downloading 2 files from Jio Cloud… 40%". */
+    val fetching: String? = null,
     /**
      * Photos and videos left out of the chosen files because their location could not be removed. Stays until closed,
      * new files are chosen or the choice is cleared; sends, errors and status changes leave it alone.
