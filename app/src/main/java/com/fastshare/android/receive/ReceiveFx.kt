@@ -463,6 +463,8 @@ object ReceiveFx {
         homeWatch?.cancel()
         main.removeCallbacks(autoHide)
         _state.update { it.copy(visible = false) }
+        // The card is on its way out: its safety check must not bring it back in.
+        main.post { card?.cancelArrival() }
         // Let the exit animation play before the windows go; Pixel Assemble's pictures go with them.
         main.postDelayed({
             if (_state.value.visible) return@postDelayed
