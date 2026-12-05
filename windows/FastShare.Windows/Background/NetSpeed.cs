@@ -2,8 +2,11 @@ using System.Net.NetworkInformation;
 
 namespace FastShare.Windows.Background;
 
-/// <summary>One network adapter's byte counters at one moment.</summary>
-public readonly record struct AdapterReading(string Id, OperationalStatus Status, NetworkInterfaceType Type, long Sent, long Received);
+/// <summary>
+/// One network adapter's byte counters at one moment. [HasAddress]: it has an IP address of its own. The filter layers
+/// Windows stacks on an adapter (QoS, WFP, VirtualBox...) are listed as interfaces too, with the same counters and no address.
+/// </summary>
+public readonly record struct AdapterReading(string Id, OperationalStatus Status, NetworkInterfaceType Type, long Sent, long Received, bool HasAddress = true);
 
 /// <summary>Pure helpers for the network speed meter on the taskbar.</summary>
 public static class NetSpeed
@@ -17,12 +20,15 @@ public static class NetSpeed
         return (currentBytes - previousBytes) / seconds;
     }
 
-    /// <summary>The counters of the adapters that count: up, and not loopback or a tunnel. Keyed by adapter id.</summary>
+    /// <summary>
+    /// The counters of the adapters that count: up, not loopback or a tunnel, and with an IP address (so each adapter's
+    /// traffic is counted once, not again for every filter layer on it). Keyed by adapter id.
+    /// </summary>
     public static Dictionary<string, (long Sent, long Received)> Counted(IEnumerable<AdapterReading> readings)
     {
         var counted = new Dictionary<string, (long Sent, long Received)>();
         foreach (var reading in readings)
-            if (IsCounted(reading.Status, reading.Type)) counted[reading.Id] = (reading.Sent, reading.Received);
+            if (reading.HasAddress && IsCounted(reading.Status, reading.Type)) counted[reading.Id] = (reading.Sent, reading.Received);
         return counted;
     }
 
