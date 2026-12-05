@@ -147,6 +147,22 @@ The slower radio of the two devices sets the ceiling. A single-antenna Wi-Fi 5 p
 app; FastShare reaches about 87–89% of that raw limit on our test pair. Two Wi-Fi 6 devices with two antennas go far
 beyond it. The full measurements and research are in [`reports/`](reports).
 
+### Tested devices
+
+Real sends on real devices, timed by the receiver. Your pair isn't here? [Tell us how it went](https://github.com/XNova65/XNova-FastShare/issues/new?template=device_report.yml),
+whether it worked or not, and it goes in this table.
+
+| From | To | Direct link | Speed |
+|---|---|---|---|
+| Windows 11 PC (Intel BE200, Wi-Fi 7) | Galaxy M35 (Android 17) | Yes, every time | 74–89 MB/s (1.05 GB in 14 s) |
+| Galaxy M35 | Windows 11 PC (Intel BE200) | Yes | 58 MB/s |
+| Galaxy M35 | Redmi 9 Power | Yes, every time (about 2.5 s to set up) | 33–37 MB/s |
+| Redmi 9 Power | Galaxy M35 | Yes; the first try sometimes stalls and the retry links (3 s usually, 6–8 s when it stalls) | 31–36 MB/s |
+| Redmi 9 Power on 2.4 GHz Wi-Fi | Galaxy M35 on 5 GHz | Yes, the link itself runs on 5 GHz | 13–18 MB/s |
+| Any two phones on different Wi-Fi networks | | Not yet: both need the same Wi-Fi to find each other | |
+
+Both phones here have one-antenna Wi-Fi 5 radios, which is why phone to phone tops out in the 30s.
+
 ## Docs, protocol and research
 
 The wire format is in [`docs/protocol/FASTSHARE_V1.md`](docs/protocol/FASTSHARE_V1.md). Design notes live in
@@ -178,6 +194,13 @@ Android and Windows. The numbers above are measured, not promised.
 <summary><b>What happens if the connection drops?</b></summary>
 <br/>
 The transfer stops cleanly and resumes from where it stopped next time. Incomplete files stay private until they finish.
+
+A resumed file is still checked whole: the receiver runs SHA-256 over every byte, the ones saved before the drop and
+the new ones, and compares it with the sender's. If it doesn't match, the saved bytes are thrown away so no retry can
+build on them.
+
+A device that isn't paired gets a fresh two minutes after a drop to try again, for the same files only. Anything new
+needs a new Accept.
 </details>
 
 <details>
