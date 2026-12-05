@@ -1,0 +1,55 @@
+name: Worked (or didn't) on my devices
+description: Tell us how FastShare did on your phone and PC, for the tested devices table in the README.
+labels: [device report]
+body:
+  - type: markdown
+    attributes:
+      value: Every report adds a row to the tested devices table. Reports where it worked are just as useful as ones where it failed.
+  - type: input
+    id: sender
+    attributes:
+      label: Sending device
+      description: Phone model and Android version, or Windows version and Wi-Fi adapter.
+      placeholder: Galaxy M35 (Android 17)
+    validations:
+      required: true
+  - type: input
+    id: receiver
+    attributes:
+      label: Receiving device
+      placeholder: Windows 11 PC, Intel BE200 Wi-Fi
+    validations:
+      required: true
+  - type: dropdown
+    id: link
+    attributes:
+      label: Did the direct link come up?
+      options:
+        - "Yes, every time"
+        - "Sometimes"
+        - "No, it went through the router"
+        - "No, nothing was sent"
+    validations:
+      required: true
+  - type: input
+    id: speed
+    attributes:
+      label: Size and time
+      description: For example 1 GB in 20 s. Shown at the end of a send.
+  - type: input
+    id: band
+    attributes:
+      label: Wi-Fi band
+      description: 2.4 GHz or 5 GHz (or 6 GHz), on each device if you know.
+  - type: input
+    id: version
+    attributes:
+      label: FastShare version
+      placeholder: "0.3.10"
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: A dropped link that resumed, a stall, a phone that had to stay on screen. No file names or personal details needed.
