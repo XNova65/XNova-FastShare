@@ -77,10 +77,10 @@ object ReceivedDropCard {
         val app = context.applicationContext
         val density = app.resources.displayMetrics.density
         val screen = app.resources.displayMetrics.widthPixels
-        // As with the Accept card: the window is 4 dp in from each side and the card 6 dp inside it, so the card sits
+        // As with the Accept card: the window spans the screen and the card sits 10 dp inside it, so the card is
         // 10 dp from the edges with room for its shadow, and only the card takes touches.
-        val width = minOf(screen - (8 * density).roundToInt(), (520 * density).roundToInt())
-        val top = maxOf((46 * density).roundToInt(), statusBarHeight(app) + (8 * density).roundToInt())
+        val width = minOf(screen, (532 * density).roundToInt())
+        val top = maxOf((36 * density).roundToInt(), statusBarHeight(app) - (2 * density).roundToInt())
         val reduce = ReceiveFx.reduceMotion(app)
         val holder = Holder()
         return OverlayWindow(app, OverlayWindow.drop(width, -(360 * density).roundToInt()), arriveAt = top) { Host(holder, top, reduce) }
@@ -123,7 +123,7 @@ object ReceivedDropCard {
         if (s.files.isEmpty()) return
         Box(
             Modifier
-                .padding(start = 6.dp, end = 6.dp, bottom = 14.dp)
+                .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 18.dp)
                 .onSizeChanged { if (height == 0) height = it.height }
                 .graphicsLayer {
                     translationY = drag.value
@@ -159,7 +159,7 @@ object ReceivedDropCard {
         Column(
             Modifier
                 .fillMaxWidth()
-                .shadow(22.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+                .shadow(10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
                 .clip(shape)
                 .background(CARD)
                 .border(1.dp, GREEN.copy(alpha = 0.55f), shape)

@@ -105,10 +105,10 @@ object AcceptDropCard {
             closeNow()
             val density = app.resources.displayMetrics.density
             val screen = app.resources.displayMetrics.widthPixels
-            // The window is 4 dp in from each side and the card 6 dp inside it, so the card sits 10 dp from the edges
+            // The window spans the screen and the card sits 10 dp inside it (10 dp above, 18 dp below), so the card is 10 dp from the edges
             // with room left for its shadow.
-            val width = minOf(screen - (8 * density).roundToInt(), (520 * density).roundToInt())
-            val top = maxOf((46 * density).roundToInt(), statusBarHeight(app) + (8 * density).roundToInt())
+            val width = minOf(screen, (532 * density).roundToInt())
+            val top = maxOf((36 * density).roundToInt(), statusBarHeight(app) - (2 * density).roundToInt())
             val hidden = -(320 * density).roundToInt()
             val reduce = ReceiveFx.reduceMotion(app)
             val shown = Shown()
@@ -192,7 +192,7 @@ object AcceptDropCard {
 
         Box(
             Modifier
-                .padding(start = 6.dp, end = 6.dp, bottom = 14.dp)
+                .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 18.dp)
                 .onSizeChanged { if (height == 0) height = it.height }
                 .graphicsLayer {
                     translationY = drag.value
@@ -232,7 +232,7 @@ object AcceptDropCard {
         Column(
             Modifier
                 .fillMaxWidth()
-                .shadow(22.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+                .shadow(10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
                 .clip(shape)
                 .background(CARD)
                 .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
