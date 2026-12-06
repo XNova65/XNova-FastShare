@@ -17,12 +17,6 @@ local.properties
 *.iml
 *.user
 
-# Assistant and tool caches
-.opencode/
-.freebuff/
-.superpowers/
-opencode.jsonc
-
 # Old debug captures and screenshots in the project root
 /fastshare*.png
 /fastshare.xml
@@ -32,8 +26,6 @@ opencode.jsonc
 # Test tool output
 tools/interop/logs/
 
-# CodeGraph's local index (per machine)
-.codegraph/
 
 __pycache__/
 
