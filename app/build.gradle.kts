@@ -77,8 +77,8 @@ android {
 }
 
 dependencies {
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
-    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
@@ -88,21 +88,21 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     // Installs the baseline profiles Compose ships, so screens run compiled from the first launch.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
-    implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("androidx.camera:camera-camera2:1.4.1")
-    implementation("androidx.camera:camera-lifecycle:1.4.1")
-    implementation("androidx.camera:camera-view:1.4.1")
+    implementation("androidx.appcompat:appcompat:1.8.0")
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
     // Double Snap (optional, off by default): hand tracking on the device, and the phone's own lock for the owner check.
-    implementation("com.google.mediapipe:tasks-vision:0.10.14") {
+    implementation("com.google.mediapipe:tasks-vision:1.3.0") {
         // MediaPipe lists AutoValue's code generator as a run-time library; it is only used when compiling, never in the app.
         exclude(group = "com.google.auto.value", module = "auto-value")
     }
-    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.biometric:biometric:1.4.0")
     // Location is taken out of a private copy of a photo before it is sent (unless "Send location with photos and videos" is on).
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.12.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
